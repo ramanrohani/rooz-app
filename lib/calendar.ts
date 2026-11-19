@@ -1,0 +1,20 @@
+export type Member={id:string;slot:number;name:string;available_start:string;available_end:string;free_until?:string};
+export type Event={color?:string;id:string;owner_id:string;title:string;date:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;reminder_minutes?:number;invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string};
+export const fa=(n:number|string)=>new Intl.NumberFormat('fa-IR',{useGrouping:false}).format(Number(n));
+export const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+export const parse=(s:string)=>new Date(s+'T12:00:00');
+export const today=()=>parse(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+export const add=(d:Date,n:number)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+export const parts=(d:Date,cal='persian')=>Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-'+cal,{year:'numeric',month:'numeric',day:'numeric'}).formatToParts(d).map(p=>[p.type,Number(p.value)]));
+export const startMonth=(d:Date,cal='persian')=>add(d,1-parts(d,cal).day);
+export const startWeek=(d:Date)=>add(d,-((d.getDay()+1)%7));
+export const fmt=(d:Date,opts:Intl.DateTimeFormatOptions={},cal='persian')=>new Intl.DateTimeFormat(cal==='persian'?'fa-IR':'en-GB',{calendar:cal,...opts}).format(d);
+export const minutes=(t:string)=>Number(t.slice(0,2))*60+Number(t.slice(3));
+export const clock=(m:number)=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+export function freeSlots(members:Member[],events:Event[],date:string,duration=30){
+ if(members.length!==2)return [];
+ let a=360,b=1440;
+ const current=key(today());if(date<current)return [];if(date===current){let time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());a=Math.max(a,Math.ceil(minutes(time)/30)*30)}
+ const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined').map(e=>[minutes(e.start),minutes(e.end)]).sort((x,y)=>x[0]-y[0]);
+ let free:number[][]=[],p=a;for(const [s,e] of busy){if(e<=p||s>=b)continue;if(s>p&&s-p>=duration)free.push([p,Math.min(s,b)]);p=Math.max(p,e);if(p>=b)break}if(b-p>=duration)free.push([p,b]);return free;
+}

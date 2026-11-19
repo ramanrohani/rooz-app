@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794950501543,
+      "tag": "0000_wandering_joshua_kane",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1794951357218,
+      "tag": "0001_open_hobgoblin",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1794953497576,
+      "tag": "0002_melted_captain_britain",
+      "breakpoints": true
+    }
+  ]
+}

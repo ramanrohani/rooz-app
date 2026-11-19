@@ -1,0 +1,24 @@
+{
+  "name": "rooz-staging",
+  "main": "../dist/server/index.js",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "assets": {
+    "directory": "../dist/client"
+  },
+  "vars": {
+    "AUTH_MODE": "multiuser",
+    "APP_ENV": "staging"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rooz-staging",
+      "database_id": "STAGING_DATABASE_ID_REQUIRED",
+      "migrations_dir": "../staging-migrations"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+import {Event,Member,add,parse,key,parts,today,minutes,clock,freeSlots} from './calendar';
+export type Task={id:string;title:string;created_by:string;assignee:string;due:string;done:number;revision:number};
+export type Comment={id:string;event_id:string;owner_id:string;body:string;created_at:string};
+export type Milestone={id:string;title:string;date:string;calendar:string;annual:number;owner_id:string};
+export type PersonalTask={id:string;title:string;remind_at:string;reminder_count:number;interval_minutes:number;done:number;revision:number};
+export type ExtraData={personal_tasks:PersonalTask[];tasks:Task[];comments:Comment[];milestones:Milestone[]};
+export function expandEvents(rows:Event[],from:string,to:string){
+ const result:Event[]=[];
+ for(const e of rows){
+  if(!e.repeat_rule||e.repeat_rule==='none'){if(e.date>=from&&e.date<=to)result.push(e);continue}
+  const start=parse(e.date),last=e.repeat_until&&e.repeat_until<to?e.repeat_until:to;
+  if(last<from)continue;
+  for(let i=0;i<=366;i++){let d=add(start,i),k=key(d);if(k>last)break;if(k<from)continue;
+   if(e.repeat_rule==='daily'||e.repeat_rule==='daily_except_friday'&&d.getDay()!==5||e.repeat_rule==='weekly'&&i%7===0||e.repeat_rule==='monthly'&&d.getDate()===start.getDate())result.push({...e,date:k,source_date:e.date});
+  }
+ }
+ return result.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+}
+export function conflictsFor(draft:Partial<Event>,events:Event[],me:string){
+ if(!draft.date||!draft.start||!draft.end)return [];
+ return events.filter(e=>e.id!==draft.id&&e.invitation_status!=='declined'&&e.date===draft.date&&e.start<draft.end!&&e.end>draft.start!&&(draft.shared||e.owner_id===me||e.shared&&['none','accepted'].includes(e.invitation_status||'none')));
+}
+export function nextMilestone(m:Milestone,base=today()){
+ if(!m.annual)return m.date>=key(base)?{date:m.date,days:Math.round((+parse(m.date)-+base)/86400000)}:null;
+ const p=parts(parse(m.date),m.calendar);for(let i=0;i<1462;i++){let d=add(base,i),q=parts(d,m.calendar);if(q.month===p.month&&q.day===p.day)return{date:key(d),days:i}}return null;
+}
+export const normalize=(s:string)=>s.replace(/[۰-۹٠-٩]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.includes(c)?'۰۱۲۳۴۵۶۷۸۹'.indexOf(c):'٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/‌/g,' ').replace(/\s+/g,' ').trim();
+const numberWords:Record<string,string>={'یک':'1','دو':'2','سه':'3','چهار':'4','پنج':'5','شش':'6','هفت':'7','هشت':'8','نه':'9','ده':'10','یازده':'11','دوازده':'12'};
+const withNumbers=(s:string)=>s.replace(/\b___\b/g,'').split(' ').map(w=>numberWords[w]||w).join(' ');
+export function quickParse(input:string,base=today()){
+ let s=withNumbers(normalize(input).replace(/سه شنبه/g,'سهشنبه').replace(/دو شنبه/g,'دوشنبه').replace(/یک شنبه/g,'یکشنبه')),date=key(base),foundDay=false,warnings:string[]=[];
+ const explicit=s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+ if(explicit){const [_,y,m,d]=explicit;let candidate='';if(+y>=1700){candidate=`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;if(Number.isNaN(Date.parse(candidate))||new Date(candidate).toISOString().slice(0,10)!==candidate)candidate=''}else{const begin=new Date(+y+621,1,15,12);for(let i=0;i<410;i++){let dt=add(begin,i),p=parts(dt);if(p.year===+y&&p.month===+m&&p.day===+d){candidate=key(dt);break}}}if(!candidate)return{error:'تاریخ نوشته‌شده معتبر نیست.'};date=candidate;foundDay=true;s=s.replace(explicit[0],'')}
+ else if(s.includes('پس فردا')){date=key(add(base,2));s=s.replace('پس فردا','');foundDay=true}
+ else if(s.includes('فردا')){date=key(add(base,1));s=s.replace('فردا','');foundDay=true}
+ else if(s.includes('امروز')){s=s.replace('امروز','');foundDay=true}
+ else{const days=[['پنجشنبه',4],['پنج شنبه',4],['چهارشنبه',3],['چهار شنبه',3],['سهشنبه',2],['دوشنبه',1],['دو شنبه',1],['یکشنبه',0],['یک شنبه',0],['جمعه',5],['شنبه',6]] as const;for(const [name,day] of days){if(s.includes(name)){let delta=(day-base.getDay()+7)%7;if(s.includes('هفته آینده')||s.includes('هفته بعد'))delta+=7;date=key(add(base,delta));s=s.replace(name,'').replace(/هفته (آینده|بعد)/,'');foundDay=true;break}}}
+ let range=s.match(/(?:ساعت\s*)?(\d{1,2})(?::(\d{2}))?\s*(?:تا|الی|-)\s*(\d{1,2})(?::(\d{2}))?/);
+ let single=s.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?/);if(!range&&!single)return{error:'ساعت را مشخص کن؛ مثلاً «فردا ساعت ۱۸ تا ۲۰ پیاده‌روی».'};
+ let sh=Number(range?.[1]??single?.[1]),sm=Number(range?.[2]??single?.[2]??0),eh=range?Number(range[3]):sh+1,em=range?Number(range[4]||0):sm;
+ const evening=/عصر|شب|شام|بعد از ظهر/.test(s);if(evening){if(sh<12)sh+=12;if(eh<12)eh+=12}else if(sh<12)warnings.push('ساعت کمتر از ۱۲ به‌صورت صبح در نظر گرفته شده؛ قبل از ثبت بررسی کن.');
+ if(sh>23||eh>23||sm>59||em>59||eh*60+em<=sh*60+sm)return{error:'بازهٔ ساعت معتبر نیست؛ شروع و پایان باید در همان روز باشند.'};
+ s=s.replace((range||single)![0],'').replace(/عصر|شب|بعد از ظهر|صبح|برای|با هم|دونفره/g,'').trim();if(!foundDay)warnings.push('تاریخ مشخص نشده؛ امروز انتخاب شده است.');
+ return{draft:{title:s||'برنامهٔ جدید',date,start:clock(sh*60+sm),end:clock(eh*60+em)},warnings};
+}
+export function parsePlanner(input:string){const s=withNumbers(normalize(input));const h=s.match(/(\d+)\s*ساعت/),m=s.match(/(\d+)\s*دقیقه/);let duration=h?+h[1]*60:m?+m[1]:60;if(/نیم ساعت/.test(s))duration=30;if(duration<15||duration>720)return{error:'مدت را بین ۱۵ دقیقه و ۱۲ ساعت انتخاب کن.'};return{duration,nextWeek:/هفته آینده|هفته بعد/.test(s),evening:/عصر|شب/.test(s)}}
+export function suggestedSlots(members:Member[],rows:Event[],duration:number,nextWeek=false,evening=false){
+ const base=today(),offset=nextWeek?7-((base.getDay()+1)%7):0,first=add(base,offset),last=add(first,nextWeek?6:6-((base.getDay()+1)%7));
+ const events=expandEvents(rows,key(first),key(last)),result:{date:string;range:number[]}[]=[];
+ for(let d=first;d<=last;d=add(d,1)){for(let [a,b] of freeSlots(members,events,key(d),duration)){if(evening)a=Math.max(a,17*60);if(b-a>=duration)result.push({date:key(d),range:[a,a+duration]})}}
+ return result.slice(0,6);
+}
