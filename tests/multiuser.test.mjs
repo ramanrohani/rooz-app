@@ -16,16 +16,21 @@ try{
   },
   async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const result=[];for(const statement of statements)result.push(await statement.run());sql.exec('COMMIT');return result}catch(error){sql.exec('ROLLBACK');throw error}}
  };
- const {authRequest,currentUser,digest,appOrigin}=await import(temp+'/multiuser-auth.mjs');
+ const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await import(temp+'/multiuser-auth.mjs');
  const {dataRequest}=await import(temp+'/multiuser-data.mjs');
  const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
- const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',MAIL_API_KEY:'test',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
- const mail=new Map();let messages=[];
+ const mail=new Map();let messages=[],mailCount=0;
  globalThis.fetch=async(url,init)=>{
   const body=JSON.parse(init.body);
-  if(url.includes('resend.com'))mail.set(body.to[0],body.text.split('\n')[1]);
+  if(url.includes('resend.com')){
+   assert.equal(url,'https://api.resend.com/emails');assert.equal(init.method,'POST');
+   assert.equal(init.headers.Authorization,'Bearer '+env.RESEND_API_KEY);assert.equal(body.from,env.MAIL_FROM);
+   assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);
+   mail.set(body.to[0],body.text.split('\n')[1]);mailCount++;
+  }
   if(url.endsWith('/sendMessage'))messages.push(body);
   return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:url.endsWith('/getUpdates')?[]:{}});
  };
@@ -37,6 +42,16 @@ try{
  for(const [name,email] of [['الف','a@example.test'],['ب','b@example.test'],['تنها','c@example.test']]){
   assert.equal((await auth('register',{name,email,password:'A strong passphrase 123'})).status,200);
   assert.equal((await auth('login',{email,password:'A strong passphrase 123'})).status,401);
+  if(email==='a@example.test'){
+   const expired=new URL(mail.get(email)).hash.slice(1);
+   sql.prepare('UPDATE mu_tokens SET expires=0 WHERE hash=?').run(await digest(expired));
+   assert.equal((await auth('verify',{token:expired})).status,400);
+   const resent=await auth('resend',{email});assert.equal(resent.status,200);
+   assert.notEqual(new URL(mail.get(email)).hash.slice(1),expired);
+   const before=mailCount;
+   const unknown=await auth('resend',{email:'unknown@example.test'});assert.equal(unknown.status,200);
+   assert.deepEqual(await unknown.json(),await resent.json());assert.equal(mailCount,before);
+  }
   const verification=new URL(mail.get(email));
   assert.equal(verification.origin,env.APP_ORIGIN);assert.equal(verification.search,'?mode=verify');
   const token=verification.hash.slice(1);
@@ -108,11 +123,17 @@ try{
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM mu_members WHERE kind='couple'").get().n,2);
  // Mail reset invalidates all old sessions and is single-use.
  assert.equal((await auth('forgot',{email:c.email})).status,200);
+ const expiredReset=new URL(mail.get(c.email)).hash.slice(1);
+ sql.prepare('UPDATE mu_tokens SET expires=0 WHERE hash=?').run(await digest(expiredReset));
+ assert.equal((await auth('reset',{token:expiredReset,password:'A new strong passphrase 123'})).status,400);
+ assert.equal((await auth('forgot',{email:c.email})).status,200);
  const reset=new URL(mail.get(c.email)).hash.slice(1);
  assert.equal(new URL(mail.get(c.email)).origin,env.APP_ORIGIN);assert.equal(new URL(mail.get(c.email)).search,'?mode=reset');
  assert.equal((await auth('reset',{token:reset,password:'A new strong passphrase 123'})).status,200);
  assert.equal(await currentUser(c.cookie,env),null);
  assert.equal((await auth('reset',{token:reset,password:'Another password 123'})).status,400);
+ assert.equal((await auth('login',{email:c.email,password:'A strong passphrase 123'})).status,401);
+ assert.equal((await auth('login',{email:c.email,password:'A new strong passphrase 123'})).status,200);
  const crossOrigin=request('/api/calendar',{action:'invite'},a.cookie);
  crossOrigin.headers.set('Origin','https://attacker.test');
  assert.equal((await dataRequest(crossOrigin,env)).status,403);
@@ -133,4 +154,29 @@ try{
  assert.equal(messages.length,1);assert.equal(messages[0].chat_id,'111');
  assert.equal((await telegramRequestMulti(request('/api/telegram',null,'','GET'),env)).status,401);
  console.log('PASS: Telegram owner-only task delivery and duplicate suppression; mocked email/Telegram transports');
+ // Adapter compatibility and failure paths use synthetic values only.
+ let adapterCalls=0;
+ globalThis.fetch=async(url,init)=>{
+  adapterCalls++;assert.equal(url,'https://api.resend.com/emails');
+  assert.equal(init.headers.Authorization,'Bearer '+(adapterCalls===1?'synthetic-resend-key':'legacy-test'));
+  return Response.json({id:'synthetic-mail'});
+ };
+ const link=env.APP_ORIGIN+'/account?mode=verify#'+'a'.repeat(64);
+ await sendAccountMail({...env,MAIL_API_KEY:'ignored-legacy'},a.email,link);
+ await sendAccountMail({...env,RESEND_API_KEY:undefined,MAIL_API_KEY:'legacy-test'},a.email,link);
+ await assert.rejects(sendAccountMail({...env,RESEND_API_KEY:undefined},a.email,link),/MAIL_NOT_CONFIGURED/);
+ await assert.rejects(sendAccountMail({...env,MAIL_FROM:undefined},a.email,link),/MAIL_NOT_CONFIGURED/);
+ globalThis.fetch=async()=>new Response('provider details must not escape',{status:403});
+ await assert.rejects(sendAccountMail(env,a.email,link),error=>error.message==='MAIL_FAILED');
+ globalThis.fetch=async()=>{throw Error('synthetic timeout')};
+ const logs=[],originalError=console.error;console.error=(...args)=>logs.push(args);
+ try{
+  const failure=await auth('resend',{email:'failed@example.test',name:'test'});
+  assert.equal(failure.status,200);assert.equal(logs.length,0);
+  // An eligible unverified account exercises the safe log path.
+  sql.prepare('UPDATE mu_users SET verified=0 WHERE id=?').run(b.id);
+  assert.equal((await auth('resend',{email:b.email})).status,200);
+  assert.deepEqual(logs,[['Account mail delivery failed']]);
+ }finally{console.error=originalError}
+ console.log('PASS: RESEND_API_KEY priority, legacy fallback, configured sender, missing configuration, provider rejection, safe failure logging, expired verification resend and expired reset recovery');
 }finally{rmSync(temp,{recursive:true,force:true})}

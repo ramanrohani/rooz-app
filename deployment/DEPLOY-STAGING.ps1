@@ -28,6 +28,7 @@ try {
   name='rooz-staging';account_id=$account;main='../dist/server/index.js'
   compatibility_date='2026-05-15';compatibility_flags=@('nodejs_compat')
   workers_dev=$true;routes=@(@{pattern='therealraman.shop';custom_domain=$true});keep_vars=$true
+  secrets=@{required=@('RESEND_API_KEY')}
   assets=@{directory='../dist/client'}
   vars=@{AUTH_MODE='multiuser';APP_ENV='staging';APP_ORIGIN='https://therealraman.shop'}
   d1_databases=@(@{binding='DB';database_name='rooz-staging';database_id=$database;migrations_dir='../staging-migrations'})
@@ -42,13 +43,13 @@ try {
  Run-Wrangler -Arguments @('d1','export','rooz-staging','--remote','--output',$backup,'--config',$path)
  Run-Wrangler -Arguments @('d1','migrations','apply','rooz-staging','--remote','--config',$path)
  Run-Wrangler -Arguments @('deploy','--config',$path)
- Write-Host 'Register/reset require MAIL_API_KEY and MAIL_FROM. Enter only a verified sender from your existing Resend account.'
+ Write-Host 'Register/reset require RESEND_API_KEY and MAIL_FROM. Enter only a verified sender from your existing Resend account.'
  $mailFrom=Read-Host 'Sender email (Enter to configure later)'
  if($mailFrom){
   $mailFrom | & npx --yes wrangler@4.92.0 secret put MAIL_FROM --config $path
   if($LASTEXITCODE -ne 0){throw 'Sender setup failed'}
   Write-Host 'Paste the Resend key when Wrangler prompts. It is stored only as a staging secret.'
-  Run-Wrangler -Arguments @('secret','put','MAIL_API_KEY','--config',$path)
+  Run-Wrangler -Arguments @('secret','put','RESEND_API_KEY','--config',$path)
  }
  Write-Host 'Telegram must use a separate staging bot. Never enter the production bot token.'
  $telegram=Read-Host 'Configure separate staging bot? Type YES'

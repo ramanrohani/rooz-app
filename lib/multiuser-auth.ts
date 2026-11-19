@@ -1,5 +1,5 @@
 import {scrypt as nodeScrypt, timingSafeEqual} from 'node:crypto';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string};
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string};
 export const sessionCookie='__Host-rooz_staging';
 export function appOrigin(env:MultiEnv){
  const origin=env.APP_ORIGIN;
@@ -30,8 +30,9 @@ export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:numb
  return !!result&&result.count<=max;
 }
 export async function sendAccountMail(env:MultiEnv,email:string,url:string){
- if(!env.MAIL_API_KEY||!env.MAIL_FROM)throw Error('MAIL_NOT_CONFIGURED');
- const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.MAIL_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:'روز — تأیید حساب یا بازیابی رمز',text:'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
+ const key=env.RESEND_API_KEY||env.MAIL_API_KEY;
+ if(!key||!env.MAIL_FROM)throw Error('MAIL_NOT_CONFIGURED');
+ const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:'روز — تأیید حساب یا بازیابی رمز',text:'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
  if(!result.ok)throw Error('MAIL_FAILED');
 }
 export async function readBody(req:Request){
@@ -66,7 +67,7 @@ export async function authRequest(req:Request,env:MultiEnv){
  const validPassword=typeof body.password==='string'&&body.password.length>=12&&body.password.length<=128;
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
  if(action==='register'||action==='forgot'||action==='resend'){
-  if(!env.MAIL_API_KEY||!env.MAIL_FROM)return reply({error:'ارسال ایمیل هنوز در این محیط تنظیم نشده است.'},503);
+  if(!(env.RESEND_API_KEY||env.MAIL_API_KEY)||!env.MAIL_FROM)return reply({error:'ارسال ایمیل هنوز در این محیط تنظیم نشده است.'},503);
   if(!await rateLimit(env,'mail:'+email,3,3600000))return reply({ok:true,message:'اگر حساب واجد شرایط باشد، ایمیل ارسال می‌شود.'});
   let user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();
   if(action==='register'){

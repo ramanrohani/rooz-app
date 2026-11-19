@@ -13,6 +13,10 @@ try{
  };
  assert.equal(check(baseline),0);
  const mutations=[
+  c=>c.keep_vars=false,
+  c=>delete c.secrets,
+  c=>c.vars.RESEND_API_KEY='synthetic-test-value',
+  c=>c.vars.MAIL_API_KEY='synthetic-test-value',
   c=>c.name='rooz-together',
   c=>c.routes[0].pattern='raman.life',
   c=>c.routes[0].pattern='*.therealraman.shop',
@@ -31,5 +35,5 @@ try{
   c=>c.r2_buckets=[{binding:'BUCKET',bucket_name:'rooz'}],
  ];
  for(const mutate of mutations){const config=structuredClone(baseline);mutate(config);assert.notEqual(check(config),0)}
- console.log('PASS: approved staging configuration and 16 unsafe domain/Worker/D1/override mutations rejected');
+ console.log('PASS: approved staging configuration and '+mutations.length+' unsafe domain/Worker/D1/secret mutations rejected');
 }finally{rmSync(temp,{recursive:true,force:true})}

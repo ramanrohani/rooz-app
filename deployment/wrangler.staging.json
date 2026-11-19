@@ -7,6 +7,9 @@
   ],
   "workers_dev": true,
   "keep_vars": true,
+  "secrets": {
+    "required": ["RESEND_API_KEY"]
+  },
   "assets": {
     "directory": "../dist/client"
   },

@@ -1,6 +1,9 @@
 import {readFileSync} from 'node:fs';
 const config=JSON.parse(readFileSync(new URL('./wrangler.staging.json',import.meta.url),'utf8'));
 const failures=[];
+if(config.keep_vars!==true)failures.push('Existing staging variables must be preserved');
+if(!config.secrets?.required?.includes('RESEND_API_KEY'))failures.push('RESEND_API_KEY must be declared as a required secret');
+if(['RESEND_API_KEY','MAIL_API_KEY','TELEGRAM_BOT_TOKEN'].some(key=>Object.hasOwn(config.vars||{},key)))failures.push('Secret values must never be stored in Wrangler vars');
 if(config.name!=='rooz-staging')failures.push('Worker must be rooz-staging');
 const routes=config.routes;
 if(!Array.isArray(routes)||routes.length!==1||routes[0]?.pattern!=='therealraman.shop'||routes[0]?.custom_domain!==true||Object.keys(routes[0]).some(key=>!['pattern','custom_domain'].includes(key)))failures.push('Only the approved therealraman.shop Custom Domain is allowed');
