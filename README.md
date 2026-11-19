@@ -33,3 +33,7 @@ The current deployment preserves owner-only access until the owner provides the 
 - iOS form changes: no input autofocus, dialog initially focuses the close control, all input/select/textarea text is at least 16px, body scroll is locked while the sheet is open, and pinch-to-zoom remains allowed. Browser QA verifies the form at mobile width; physical iPhone/Safari behavior has not been device-tested.
 
 Migration 0000 remains immutable. Migration 0001 adds the new tables and constant-default columns without modifying existing records. Tests use both migrations and cover invitation responses/counter-proposals, comment permissions, task conflicts, recurrence boundaries, Persian parsing, and milestones in addition to the prior security and availability checks. Local UI QA used temporary fixture data only; it was removed before the production build.
+
+## Staging deployment check
+
+This branch targets only the existing `rooz-staging` Worker and its independent D1 database. See `STAGING-README.md` for the multi-user beta and verification steps. This documentation update tests the connected Cloudflare automatic build.
