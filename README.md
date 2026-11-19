@@ -37,3 +37,5 @@ Migration 0000 remains immutable. Migration 0001 adds the new tables and constan
 ## Staging deployment check
 
 This branch targets only the existing `rooz-staging` Worker and its independent D1 database. See `STAGING-README.md` for the multi-user beta and verification steps. This documentation update tests the connected Cloudflare automatic build.
+
+Staging build retry: use the explicit `deployment/wrangler.staging.json` deployment configuration. Application source is unchanged by this documentation-only retry.
