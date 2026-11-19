@@ -21,7 +21,7 @@ for(const entry of entries){
  if(bytes.includes(0))continue;
  let source=bytes.toString();
  // Explicit synthetic legacy test fixture, never used by deployment.
- if(path==='tests/internal-auth.test.mjs')source=source.replace(/SESSION_SECRET:\s*'test[^']*'/g,'SESSION_SECRET: testFixture');
+ if(path==='tests/internal-auth.test.mjs')source=source.replace(/SESSION_SECRET:\s*'(?:test-only-secret|changed-secret)-abcdefghijklmnopqrstuvwxyz'/g,'SESSION_SECRET: testFixture');
  for(const [type,pattern] of patterns){pattern.lastIndex=0;if(pattern.test(source))findings.push({path,type})}
 }
 console.log(JSON.stringify({objectsChecked:checked.size,findings},null,2));
