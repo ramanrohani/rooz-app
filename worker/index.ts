@@ -1,4 +1,4 @@
-import {welcomePage} from '../lib/welcome-page';
+import {welcomePage,welcomePreviewScript} from '../lib/welcome-page';
 import {stagingHealth} from '../lib/staging-health';
 import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
@@ -19,6 +19,7 @@ const worker = {
      try{
       if(multi.APP_ENV!=='staging')return reply({error:'Staging configuration required'},503);
       if(path==='/health')return stagingHealth(multi);
+      if(path==='/welcome-preview.js')return new Response(welcomePreviewScript,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'public, max-age=0, must-revalidate'}});
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/auth/continue')return Response.redirect(new URL('/account?mode=login',request.url).href,302);
       if(path==='/login'||path==='/account'){
@@ -68,4 +69,5 @@ const worker = {
 };
 
 export default worker;
+
 
