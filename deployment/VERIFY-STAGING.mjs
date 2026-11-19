@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline/promises';
-const origin='https://rooz-staging.wtframanwtf.workers.dev';
+const origin='https://therealraman.shop';
 const cli=createInterface({input:process.stdin,output:process.stdout});
 async function request(path,body,cookie=''){
  const response=await fetch(origin+path,{method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},...(body?{body:JSON.stringify(body)}:{})});

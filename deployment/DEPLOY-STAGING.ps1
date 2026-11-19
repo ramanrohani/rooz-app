@@ -21,15 +21,15 @@ try {
  $binding=@($settings.result.bindings | Where-Object {$_.name -eq 'DB' -and $_.type -eq 'd1'})
  if($binding.Count -ne 1){throw 'Existing staging DB binding not found'}
  $database=$binding[0].id
- if($database -notmatch '^[a-fA-F0-9-]{36}$'){throw 'Invalid staging D1 ID'}
+ if($database -cne '025e94e3-8371-4dd3-8d61-b5f32070f355'){throw 'D1 does not match the approved staging ID'}
  $metadata=Invoke-RestMethod -Uri "$base/d1/database/$database" -Headers $headers
  if(-not $metadata.success -or $metadata.result.name -ne 'rooz-staging'){throw 'D1 identity does not match rooz-staging. No changes performed.'}
  $config=@{
   name='rooz-staging';account_id=$account;main='../dist/server/index.js'
   compatibility_date='2026-05-15';compatibility_flags=@('nodejs_compat')
-  workers_dev=$true;routes=@();keep_vars=$true
+  workers_dev=$true;routes=@(@{pattern='therealraman.shop';custom_domain=$true});keep_vars=$true
   assets=@{directory='../dist/client'}
-  vars=@{AUTH_MODE='multiuser';APP_ENV='staging';APP_ORIGIN='https://rooz-staging.wtframanwtf.workers.dev'}
+  vars=@{AUTH_MODE='multiuser';APP_ENV='staging';APP_ORIGIN='https://therealraman.shop'}
   d1_databases=@(@{binding='DB';database_name='rooz-staging';database_id=$database;migrations_dir='../staging-migrations'})
   triggers=@{crons=@('* * * * *')}
  }
@@ -53,7 +53,7 @@ try {
  Write-Host 'Telegram must use a separate staging bot. Never enter the production bot token.'
  $telegram=Read-Host 'Configure separate staging bot? Type YES'
  if($telegram -ceq 'YES'){Run-Wrangler -Arguments @('secret','put','TELEGRAM_BOT_TOKEN','--config',$path)}
- $health=Invoke-RestMethod -Uri 'https://rooz-staging.wtframanwtf.workers.dev/health'
+ $health=Invoke-RestMethod -Uri 'https://therealraman.shop/health'
  if($health.status -ne 'ok' -or $health.environment -ne 'staging'){throw 'Remote health check failed'}
  Write-Host 'Staging health passed. Full remote verification is still required. Open /account?mode=register.'
 } finally {

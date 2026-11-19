@@ -13,7 +13,7 @@
   "vars": {
     "AUTH_MODE": "multiuser",
     "APP_ENV": "staging",
-    "APP_ORIGIN": "https://rooz-staging.wtframanwtf.workers.dev"
+    "APP_ORIGIN": "https://therealraman.shop"
   },
   "d1_databases": [
     {
@@ -27,5 +27,11 @@
     "crons": [
       "* * * * *"
     ]
-  }
+  },
+  "routes": [
+    {
+      "pattern": "therealraman.shop",
+      "custom_domain": true
+    }
+  ]
 }

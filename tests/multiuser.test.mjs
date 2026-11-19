@@ -16,10 +16,12 @@ try{
   },
   async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const result=[];for(const statement of statements)result.push(await statement.run());sql.exec('COMMIT');return result}catch(error){sql.exec('ROLLBACK');throw error}}
  };
- const {authRequest,currentUser,digest}=await import(temp+'/multiuser-auth.mjs');
+ const {authRequest,currentUser,digest,appOrigin}=await import(temp+'/multiuser-auth.mjs');
  const {dataRequest}=await import(temp+'/multiuser-data.mjs');
  const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
- const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',MAIL_API_KEY:'test',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',MAIL_API_KEY:'test',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
+ assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
+ for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
  const mail=new Map();let messages=[];
  globalThis.fetch=async(url,init)=>{
   const body=JSON.parse(init.body);
@@ -35,7 +37,9 @@ try{
  for(const [name,email] of [['الف','a@example.test'],['ب','b@example.test'],['تنها','c@example.test']]){
   assert.equal((await auth('register',{name,email,password:'A strong passphrase 123'})).status,200);
   assert.equal((await auth('login',{email,password:'A strong passphrase 123'})).status,401);
-  const token=new URL(mail.get(email)).hash.slice(1);
+  const verification=new URL(mail.get(email));
+  assert.equal(verification.origin,env.APP_ORIGIN);assert.equal(verification.search,'?mode=verify');
+  const token=verification.hash.slice(1);
   assert.equal((await auth('verify',{token})).status,200);
   assert.equal((await auth('verify',{token})).status,400);
   const login=await auth('login',{email,password:'A strong passphrase 123'});
@@ -58,6 +62,7 @@ try{
  assert.equal((await get(c.cookie)).events.length,0);
  assert.equal((await post(c.cookie,{action:'delete',id:eventId,revision:1})).status,404);
  const invite=await (await post(a.cookie,{action:'invite'})).json(),token=new URL(invite.url).hash.slice(1);
+ assert.equal(new URL(invite.url).origin,env.APP_ORIGIN);assert.equal(new URL(invite.url).search,'?mode=invite');
  assert.equal((await post(a.cookie,{action:'accept',token})).status,409);
  assert.equal((await post(b.cookie,{action:'accept',token})).status,200);
  assert.equal((await post(c.cookie,{action:'accept',token})).status,409);
@@ -104,12 +109,16 @@ try{
  // Mail reset invalidates all old sessions and is single-use.
  assert.equal((await auth('forgot',{email:c.email})).status,200);
  const reset=new URL(mail.get(c.email)).hash.slice(1);
+ assert.equal(new URL(mail.get(c.email)).origin,env.APP_ORIGIN);assert.equal(new URL(mail.get(c.email)).search,'?mode=reset');
  assert.equal((await auth('reset',{token:reset,password:'A new strong passphrase 123'})).status,200);
  assert.equal(await currentUser(c.cookie,env),null);
  assert.equal((await auth('reset',{token:reset,password:'Another password 123'})).status,400);
  const crossOrigin=request('/api/calendar',{action:'invite'},a.cookie);
  crossOrigin.headers.set('Origin','https://attacker.test');
  assert.equal((await dataRequest(crossOrigin,env)).status,403);
+ const authCrossOrigin=request('/api/auth/forgot',{email:a.email});authCrossOrigin.headers.set('Origin','https://attacker.test');
+ assert.equal((await authRequest(authCrossOrigin,env)).status,403);
+ console.log('PASS: canonical email verification, reset and invitation origins independent of request hostname; invalid origins rejected; auth CSRF preserved');
  assert.equal((await auth('logout',{},a.cookie)).status,200);
  assert.equal(await currentUser(a.cookie,env),null);
  sql.prepare('UPDATE mu_sessions SET expires=0 WHERE user_id=?').run(b.id);

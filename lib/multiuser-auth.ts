@@ -1,6 +1,13 @@
 import {scrypt as nodeScrypt, timingSafeEqual} from 'node:crypto';
 export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string};
 export const sessionCookie='__Host-rooz_staging';
+export function appOrigin(env:MultiEnv){
+ const origin=env.APP_ORIGIN;
+ if(!origin)throw Error('APP_ORIGIN_NOT_CONFIGURED');
+ const url=new URL(origin);
+ if(url.protocol!=='https:'||url.origin!==origin||url.username||url.password)throw Error('APP_ORIGIN_INVALID');
+ return origin;
+}
 export const randomToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
 export const digest=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
 export const reply=(body:unknown,status=200,headers:Record<string,string>={})=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',...headers}});
@@ -78,7 +85,7 @@ export async function authRequest(req:Request,env:MultiEnv){
   if(user&&(kind==='reset'||!user.verified)){
    const token=randomToken();
    await env.DB.prepare('INSERT INTO mu_tokens(hash,user_id,kind,expires) VALUES(?,?,?,?)').bind(await digest(token),user.id,kind,Date.now()+1800000).run();
-   try{await sendAccountMail(env,email,url.origin+'/account?mode='+kind+'#'+token)}catch{console.error('Account mail delivery failed')}
+   try{await sendAccountMail(env,email,appOrigin(env)+'/account?mode='+kind+'#'+token)}catch{console.error('Account mail delivery failed')}
   }
   return reply({ok:true,message:'اگر حساب واجد شرایط باشد، ایمیل ارسال می‌شود.'});
  }

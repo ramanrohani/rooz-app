@@ -1,4 +1,4 @@
-import {currentUser,readBody,digest,randomToken,reply,rateLimit,type MultiEnv} from './multiuser-auth';
+import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
 
 
@@ -36,7 +36,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(couple)return reply({error:'ابتدا اتصال فعلی را قطع کن.'},409);
   const token=randomToken();
   await db.prepare('INSERT INTO mu_invites(hash,owner,expires,space_id) VALUES(?,?,?,?)').bind(await digest(token),user.id,now+86400000,crypto.randomUUID()).run();
-  return reply({ok:true,url:url.origin+'/account?mode=invite#'+token});
+  return reply({ok:true,url:appOrigin(env)+'/account?mode=invite#'+token});
  }
  if(b.action==='accept'){
   if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر'},400);
