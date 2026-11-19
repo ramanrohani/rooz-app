@@ -6,19 +6,26 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "keep_vars": true,
   "assets": {
     "directory": "../dist/client"
   },
   "vars": {
     "AUTH_MODE": "multiuser",
-    "APP_ENV": "staging"
+    "APP_ENV": "staging",
+    "APP_ORIGIN": "https://rooz-staging.wtframanwtf.workers.dev"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "rooz-staging",
-      "database_id": "STAGING_DATABASE_ID_REQUIRED",
+      "database_id": "025e94e3-8371-4dd3-8d61-b5f32070f355",
       "migrations_dir": "../staging-migrations"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  }
 }
