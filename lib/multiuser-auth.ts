@@ -29,10 +29,10 @@ export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:numb
  const result=await env.DB.prepare('INSERT INTO mu_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count').bind(await digest(key),now+windowMs,now,now).first<{count:number}>();
  return !!result&&result.count<=max;
 }
-export async function sendAccountMail(env:MultiEnv,email:string,url:string){
+export async function sendAccountMail(env:MultiEnv,email:string,url:string,code?:string){
  const key=env.RESEND_API_KEY||env.MAIL_API_KEY;
  if(!key||!env.MAIL_FROM)throw Error('MAIL_NOT_CONFIGURED');
- const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:'روز — تأیید حساب یا بازیابی رمز',text:'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
+ const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:code?'روز — کد تأیید ایمیل':'روز — تأیید حساب یا بازیابی رمز',text:code?'کد تأیید روز: '+code+'\nاین کد تا ۱۰ دقیقه معتبر است.':'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
  if(!result.ok)throw Error('MAIL_FAILED');
 }
 export async function readBody(req:Request){
@@ -66,6 +66,49 @@ export async function authRequest(req:Request,env:MultiEnv){
  if(['login','register','forgot','resend'].includes(action||'')&&!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
  const validPassword=typeof body.password==='string'&&body.password.length>=12&&body.password.length<=128;
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
+ if(action==='signup-start'||action==='signup-resend'){
+  if(!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
+  if(!(env.RESEND_API_KEY||env.MAIL_API_KEY)||!env.MAIL_FROM)return reply({error:'ارسال ایمیل تنظیم نشده است.'},503);
+  if(!await rateLimit(env,'signup:'+email,5,3600000))return reply({error:'برای دریافت کد تازه کمی بعد تلاش کن.'},429);
+  const now=Date.now();
+  const existing=await env.DB.prepare('SELECT resend_after FROM mu_signup_codes WHERE email=?').bind(email).first<{resend_after:number}>();
+  if(existing&&existing.resend_after>now)return reply({error:'برای ارسال مجدد کد یک دقیقه صبر کن.'},429);
+  const known=await env.DB.prepare('SELECT id FROM mu_users WHERE email=?').bind(email).first();
+  if(known)return reply({ok:true,message:'اگر ایمیل قابل ثبت‌نام باشد، کد ارسال می‌شود.'});
+  const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
+  const hash=await digest((env.RESEND_API_KEY||env.MAIL_API_KEY)+':'+email+':'+code);
+  await env.DB.prepare('INSERT INTO mu_signup_codes(email,code_hash,expires,attempts,resend_after,verified_hash,verified_until) VALUES(?,?,?,?,?,NULL,NULL) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires,attempts=0,resend_after=excluded.resend_after,verified_hash=NULL,verified_until=NULL').bind(email,hash,now+600000,0,now+60000).run();
+  try{await sendAccountMail(env,email,appOrigin(env),code)}catch{console.error('Signup mail delivery failed');return reply({error:'ارسال کد انجام نشد؛ دوباره تلاش کن.'},503)}
+  return reply({ok:true,message:'کد شش‌رقمی به ایمیل ارسال شد.'});
+ }
+ if(action==='signup-verify'){
+  if(!validEmail||typeof body.code!=='string'||!/^\d{6}$/.test(body.code))return reply({error:'کد شش‌رقمی را بررسی کن.'},400);
+  const now=Date.now(),hash=await digest((env.RESEND_API_KEY||env.MAIL_API_KEY)+':'+email+':'+body.code),ticket=randomToken();
+  const result=await env.DB.prepare('UPDATE mu_signup_codes SET attempts=attempts+1,verified_hash=CASE WHEN code_hash=? THEN ? ELSE NULL END,verified_until=CASE WHEN code_hash=? THEN ? ELSE NULL END WHERE email=? AND expires>? AND attempts<5 AND verified_hash IS NULL RETURNING verified_hash').bind(hash,await digest(ticket),hash,now+900000,email,now).first<{verified_hash:string|null}>();
+  if(result?.verified_hash)return reply({ok:true,ticket,message:'ایمیل تأیید شد.'});
+  return reply({error:'کد اشتباه، منقضی یا بیش از حد استفاده شده است.'},400);
+ }
+ if(action==='signup-complete'){
+  if(!validEmail||!validPassword||typeof body.ticket!=='string'||!/^[a-f0-9]{64}$/.test(body.ticket)||typeof body.name!=='string'||!body.name.trim()||body.name.length>40)return reply({error:'اطلاعات حساب را بررسی کن.'},400);
+  if(body.password!==body.confirmPassword)return reply({error:'تکرار رمز عبور یکسان نیست.'},400);
+  const gender=body.gender===undefined||body.gender===''?null:body.gender;
+  if(gender!==null&&!['female','male','other','undisclosed'].includes(gender))return reply({error:'گزینه جنسیت نامعتبر است.'},400);
+  const birth=body.birthDate===undefined||body.birthDate===''?null:body.birthDate;
+  if(birth!==null){const date=new Date(birth+'T00:00:00Z');if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==birth||date.getTime()>Date.now()||date.getUTCFullYear()<1900)return reply({error:'تاریخ تولد معتبر نیست.'},400)}
+  if(typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
+  const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password);
+  try{
+   const results=await env.DB.batch([
+    env.DB.prepare('DELETE FROM mu_signup_codes WHERE email=? AND verified_hash=? AND verified_until>? RETURNING email').bind(email,ticketHash,now),
+    env.DB.prepare('INSERT INTO mu_users(id,email,name,password,verified) SELECT ?,?,?,?,1 WHERE changes()=1').bind(id,email,body.name.trim(),password),
+    env.DB.prepare("INSERT INTO mu_spaces(id,kind) SELECT ?,'solo' WHERE changes()=1").bind(space),
+    env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT ?,?,'solo' WHERE changes()=1").bind(id,space),
+    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,birth_date,period_tracker) SELECT ?,?,?,? WHERE changes()=1').bind(id,gender,birth,body.periodTracker?1:0)
+   ]);
+   if(!results[0].meta.changes)return reply({error:'تأیید ایمیل منقضی شده است.'},400);
+  }catch{return reply({error:'ساخت حساب انجام نشد؛ ایمیل یا کد را دوباره بررسی کن.'},409)}
+  return reply({ok:true,message:'حساب ساخته شد؛ وارد شو.'});
+ }
  if(action==='register'||action==='forgot'||action==='resend'){
   if(!(env.RESEND_API_KEY||env.MAIL_API_KEY)||!env.MAIL_FROM)return reply({error:'ارسال ایمیل هنوز در این محیط تنظیم نشده است.'},503);
   if(!await rateLimit(env,'mail:'+email,3,3600000))return reply({ok:true,message:'اگر حساب واجد شرایط باشد، ایمیل ارسال می‌شود.'});

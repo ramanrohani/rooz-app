@@ -9,7 +9,7 @@ try{
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));
+ const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));
  const db={
   prepare(query){
    let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){const r=sql.prepare(query).run(...params);return {meta:{changes:Number(r.changes)}}}};
@@ -28,8 +28,7 @@ try{
   if(url.includes('resend.com')){
    assert.equal(url,'https://api.resend.com/emails');assert.equal(init.method,'POST');
    assert.equal(init.headers.Authorization,'Bearer '+env.RESEND_API_KEY);assert.equal(body.from,env.MAIL_FROM);
-   assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);
-   mail.set(body.to[0],body.text.split('\n')[1]);mailCount++;
+   if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
   return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:url.endsWith('/getUpdates')?[]:{}});
@@ -38,6 +37,27 @@ try{
  async function auth(action,body,cookie=''){return authRequest(request('/api/auth/'+action,body,cookie),env)}
  async function post(cookie,body){return dataRequest(request('/api/calendar',body,cookie),env)}
  async function get(cookie){return (await dataRequest(request('/api/calendar',null,cookie,'GET'),env)).json()}
+ const wizardEmail='wizard@example.test';
+ assert.equal((await auth('signup-start',{email:wizardEmail})).status,200);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_users WHERE email=?').get(wizardEmail).n,0);
+ assert.equal((await auth('signup-resend',{email:wizardEmail})).status,429);
+ const code=mail.get(wizardEmail);
+ assert.equal((await auth('signup-verify',{email:wizardEmail,code:'000001'})).status,400);
+ sql.prepare('UPDATE mu_signup_codes SET expires=0 WHERE email=?').run(wizardEmail);
+ assert.equal((await auth('signup-verify',{email:wizardEmail,code})).status,400);
+ sql.prepare('UPDATE mu_signup_codes SET resend_after=0 WHERE email=?').run(wizardEmail);
+ assert.equal((await auth('signup-resend',{email:wizardEmail})).status,200);
+ const fresh=mail.get(wizardEmail);
+ const ticket=(await (await auth('signup-verify',{email:wizardEmail,code:fresh})).json()).ticket;
+ const details={email:wizardEmail,ticket,name:'آزمایشی',password:'A strong passphrase 123',confirmPassword:'A strong passphrase 123',gender:'female',birthDate:'2001-05-10',periodTracker:true};
+ assert.equal((await auth('signup-complete',{...details,birthDate:'2026-02-30'})).status,400);
+ assert.equal((await auth('signup-complete',details)).status,200);
+ assert.equal((await auth('signup-complete',details)).status,400);
+ assert.equal((await auth('login',{email:wizardEmail,password:details.password})).status,200);
+ const privateRow=sql.prepare('SELECT * FROM mu_private_preferences WHERE user_id=(SELECT id FROM mu_users WHERE email=?)').get(wizardEmail);
+ assert.equal(privateRow.period_tracker,1);assert.equal(privateRow.gender,'female');
+ console.log('PASS: staged signup code expiry, resend cooldown, server verification, private preferences, replay and existing login');
+ sql.prepare('DELETE FROM mu_limits WHERE key=?').run(await digest('auth:local')); 
  const accounts=[];
  for(const [name,email] of [['الف','a@example.test'],['ب','b@example.test'],['تنها','c@example.test']]){
   assert.equal((await auth('register',{name,email,password:'A strong passphrase 123'})).status,200);
