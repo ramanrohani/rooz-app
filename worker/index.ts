@@ -1,11 +1,35 @@
+import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
+import {dataRequest} from '../lib/multiuser-data';
+import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
+import {accountPage,accountScript} from '../lib/multiuser-pages';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) { ctx.waitUntil(runTelegram(env as unknown as TelegramEnv).catch(()=>console.error("Telegram scheduled delivery failed"))); },
+  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) { ctx.waitUntil(((env as unknown as MultiEnv).AUTH_MODE==='multiuser'?runTelegramMulti(env as unknown as MultiEnv):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed"))); },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+
+    const multi=env as unknown as MultiEnv;
+    if(multi.AUTH_MODE==='multiuser'){
+     const path=new URL(request.url).pathname;
+     try{
+      if(multi.APP_ENV!=='staging')return reply({error:'Staging configuration required'},503);
+      if(path==='/health'){await multi.DB.prepare('SELECT 1 FROM mu_users LIMIT 1').first();return reply({status:'ok',environment:'staging',version:'multiuser-beta'})}
+      if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
+      if(path==='/auth/continue')return Response.redirect(new URL('/account?mode=login',request.url).href,302);
+      if(path==='/login'||path==='/account')return accountPage();
+      if(path.startsWith('/api/')){
+       if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
+       if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
+       if(path==='/api/calendar')return await dataRequest(request,multi);
+       if(path==='/api/telegram')return await telegramRequestMulti(request,multi);
+       return reply({error:'یافت نشد'},404);
+      }
+      if(path==='/'&&!await currentUser(request.headers.get('cookie')||'',multi))return Response.redirect(new URL('/account?mode=login',request.url).href,302);
+     }catch(error){return error instanceof RangeError?reply({error:error.message},400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
+    }
     if(new URL(request.url).pathname==='/api/telegram')return telegramRequest(request,env as unknown as TelegramEnv);
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and

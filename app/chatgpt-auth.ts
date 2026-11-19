@@ -1,3 +1,4 @@
+import {currentUser,type MultiEnv} from '../lib/multiuser-auth';
 import {sessionUser,type InternalConfig} from "../lib/internal-auth";
 import { env } from "cloudflare:workers";
 import {verifyAccess,type AccessConfig} from "../lib/access-auth";
@@ -24,6 +25,7 @@ const CALLBACK_PATH = "/callback";
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
   const config=env as unknown as AccessConfig;
+  if(config.AUTH_MODE==='multiuser'){const user=await currentUser(requestHeaders.get('cookie')||'',env as unknown as MultiEnv);return user?{userId:user.id,email:user.email,displayName:user.name,fullName:user.name}:null}
   if(config.AUTH_MODE==='internal')return sessionUser(requestHeaders.get('cookie')||'',env as unknown as InternalConfig);
   if(config.AUTH_MODE==='cloudflare-access')return verifyAccess(requestHeaders.get('cf-access-jwt-assertion')||'',config);
   const userId = requestHeaders.get(USER_ID_HEADER);

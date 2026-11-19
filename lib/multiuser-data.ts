@@ -1,0 +1,161 @@
+import {currentUser,readBody,digest,randomToken,reply,rateLimit,type MultiEnv} from './multiuser-auth';
+import {expandEvents} from './features';
+
+
+const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const validTime=(v:unknown)=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const text=(v:unknown,max:number)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+export async function coupleFor(env:MultiEnv,id:string){
+ return env.DB.prepare("SELECT m.space_id FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.kind='couple' AND s.active=1").bind(id).first<{space_id:string}>();
+}
+export async function dataRequest(req:Request,env:MultiEnv){
+ const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
+ const db=env.DB,url=new URL(req.url),couple=await coupleFor(env,user.id);
+ const solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
+ if(!solo)return reply({error:'فضای شخصی پیدا نشد.'},503);
+ const spaces=[solo.space_id,...(couple?[couple.space_id]:[])],placeholders=spaces.map(()=>'?').join(',');
+ if(req.method==='GET'){
+  const members=couple?(await db.prepare('SELECT u.id,u.name,u.available_start,u.available_end,u.free_until FROM mu_users u JOIN mu_members m ON m.user_id=u.id WHERE m.space_id=?').bind(couple.space_id).all<any>()).results:[user];
+  const safeMembers=members.map((m:any)=>({id:m.id,name:m.name,slot:m.id===user.id?1:2,available_start:m.available_start,available_end:m.available_end,free_until:m.free_until}));
+  const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
+  if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
+  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
+  const page=records.slice(0,500),data:any={me:user.id,members:safeMembers,events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
+  for(const record of page){
+   const value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
+   if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){value.title='زمان مشغول';value.notes='';value.category='personal'}
+   if(Array.isArray(data[record.kind]))data[record.kind].push(value);
+  }
+  return reply(data);
+ }
+ if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر'},403);
+ if(!await rateLimit(env,'data:'+user.id,120,60000))return reply({error:'کمی صبر کن.'},429);
+ const b=await readBody(req),now=Date.now();
+ if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
+ if(b.action==='invite'){
+  if(couple)return reply({error:'ابتدا اتصال فعلی را قطع کن.'},409);
+  const token=randomToken();
+  await db.prepare('INSERT INTO mu_invites(hash,owner,expires,space_id) VALUES(?,?,?,?)').bind(await digest(token),user.id,now+86400000,crypto.randomUUID()).run();
+  return reply({ok:true,url:url.origin+'/account?mode=invite#'+token});
+ }
+ if(b.action==='accept'){
+  if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر'},400);
+  const hash=await digest(b.token);
+  const invite=await db.prepare('SELECT * FROM mu_invites WHERE hash=? AND expires>? AND accepted_by IS NULL AND owner<>?').bind(hash,now,user.id).first<any>();
+  if(!invite||couple)return reply({error:'دعوت منقضی، استفاده‌شده یا حساب متصل است.'},409);
+  try{
+   // Each conditional statement uses the same claim. Unique memberships make simultaneous invitations roll back.
+   const result=await db.batch([
+    db.prepare("INSERT INTO mu_spaces(id,kind) SELECT space_id,'couple' FROM mu_invites WHERE hash=? AND expires>? AND accepted_by IS NULL AND owner<>?").bind(hash,now,user.id),
+    db.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT owner,space_id,'couple' FROM mu_invites WHERE hash=? AND accepted_by IS NULL AND EXISTS(SELECT 1 FROM mu_spaces WHERE id=mu_invites.space_id)").bind(hash),
+    db.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT ?,space_id,'couple' FROM mu_invites WHERE hash=? AND accepted_by IS NULL AND EXISTS(SELECT 1 FROM mu_members WHERE space_id=mu_invites.space_id AND user_id=mu_invites.owner)").bind(user.id,hash),
+    db.prepare('UPDATE mu_invites SET accepted_by=? WHERE hash=? AND accepted_by IS NULL AND EXISTS(SELECT 1 FROM mu_members WHERE space_id=mu_invites.space_id AND user_id=?)').bind(user.id,hash,user.id)
+   ]);
+   return result[3].meta.changes?reply({ok:true}):reply({error:'دعوت دیگر معتبر نیست.'},409);
+  }catch{return reply({error:'یکی از حساب‌ها قبلاً متصل شده است.'},409)}
+ }
+ if(b.action==='disconnect'){
+  if(!couple||b.confirm!==true)return reply({error:'تأیید قطع اتصال لازم است.'},400);
+  await db.batch([
+   db.prepare('DELETE FROM mu_invites WHERE owner IN (SELECT user_id FROM mu_members WHERE space_id=?)').bind(couple.space_id),
+   db.prepare('UPDATE mu_spaces SET active=0 WHERE id=?').bind(couple.space_id),
+   db.prepare('DELETE FROM mu_members WHERE space_id=?').bind(couple.space_id)
+  ]);
+  return reply({ok:true});
+ }
+ if(b.action==='profile'){
+  if(!text(b.name,40))return reply({error:'نام نامعتبر'},400);
+  await db.prepare('UPDATE mu_users SET name=? WHERE id=?').bind(b.name.trim(),user.id).run();return reply({ok:true});
+ }
+ if(b.action==='free_now'){
+  if(![0,30,60,120,180].includes(b.minutes))return reply({error:'زمان نامعتبر'},400);
+  await db.prepare('UPDATE mu_users SET free_until=? WHERE id=?').bind(b.minutes?new Date(now+b.minutes*60000).toISOString():'',user.id).run();return reply({ok:true});
+ }
+ let kind='',value:any={},id=b.id,scope=solo.space_id;
+ if(b.action==='save'){
+  const e=b.event;if(!e||!text(e.title,100)||!validDate(e.date)||!validTime(e.start)||!validTime(e.end)||e.start>=e.end||!['personal','work','learn','health'].includes(e.category))return reply({error:'اطلاعات رویداد نامعتبر'},400);
+  if(!['none','daily','daily_except_friday','weekly','monthly'].includes(e.repeat_rule||'none')||e.repeat_rule&&e.repeat_rule!=='none'&&(!validDate(e.repeat_until)||e.repeat_until<e.date||Date.parse(e.repeat_until)-Date.parse(e.date)>366*86400000))return reply({error:'تکرار نامعتبر'},400);
+  if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean')return reply({error:'رویداد نامعتبر'},400);
+  kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
+  value={title:e.title.trim(),date:e.date,start:e.start,end:e.end,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none'};
+ }
+ if(b.action==='task_save'){
+  if(!text(b.title,150)||!couple||!await db.prepare('SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?').bind(b.assignee,couple.space_id).first()||b.due&&!validDate(b.due))return reply({error:'کار نامعتبر'},400);
+  kind='tasks';scope=couple.space_id;value={title:b.title.trim(),created_by:user.id,assignee:b.assignee,due:b.due||'',done:0};
+ }
+ if(b.action==='personal_save'){
+  if(!text(b.title,150)||!Number.isInteger(b.reminder_count)||b.reminder_count<0||b.reminder_count>10||![15,30,60,120,1440].includes(b.interval_minutes)||b.reminder_count&&(!validDate(b.date)||!validTime(b.time)))return reply({error:'یادآوری نامعتبر'},400);
+  const remind_at=b.reminder_count?b.date+'T'+b.time+':00+03:30':'';
+  if(remind_at&&Date.parse(remind_at)<=now)return reply({error:'زمان آینده را انتخاب کن.'},400);
+  kind='personal_tasks';value={title:b.title.trim(),remind_at,reminder_count:b.reminder_count,interval_minutes:b.interval_minutes,done:0};
+ }
+ if(b.action==='milestone_save'){
+  if(!text(b.title,100)||!validDate(b.date)||!['persian','gregory'].includes(b.calendar)||typeof b.annual!=='boolean')return reply({error:'مناسبت نامعتبر'},400);
+  kind='milestones';value={title:b.title.trim(),date:b.date,calendar:b.calendar,annual:b.annual?1:0};
+  scope=couple?.space_id||solo.space_id;
+ }
+
+ if(b.action==='preferences'){
+  if(!['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo'].includes(b.theme)||!['persian','gregory'].includes(b.calendar))return reply({error:'تنظیم نامعتبر'},400);
+  kind='preferences';id='preferences:'+user.id;value={theme:b.theme,calendar:b.calendar};
+ }
+ if(b.action==='mood'){
+  const labels=['دلم بغل می‌خواد','دلم خیلی تنگ شده، لطفاً همو ببینیم','غم اومده خونه‌م، انگشت رو در می‌زنه','خیلی دوستت دارم','خوشحالم'];
+  if(!couple||!labels.includes(b.mood))return reply({error:'برای حس‌وحال مشترک پارتنر را دعوت کن.'},400);
+  kind='moods';scope=couple.space_id;id='mood:'+scope+':'+user.id;value={mood:b.mood,user_id:user.id};
+ }
+ if(kind){
+  if(!scope)return reply({error:'پارتنر متصل نیست.'},409);
+  if(id){
+   const old=await db.prepare(`SELECT * FROM mu_records WHERE id=? AND space_id IN (${placeholders}) AND kind=? AND owner_id=?`).bind(id,...spaces,kind,user.id).first<any>();
+   if(old){
+    const revision=['moods','preferences'].includes(kind)?old.revision:b.event?.revision??b.revision;
+    if(kind==='tasks'){const previous=JSON.parse(old.body);value.done=previous.done}
+    const result=await db.prepare('UPDATE mu_records SET body=?,space_id=?,revision=revision+1,updated=? WHERE id=? AND owner_id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=mu_records.owner_id AND space_id=mu_records.space_id) AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(JSON.stringify(value),scope,now,id,user.id,revision,user.id,scope).run();
+    return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+   }
+   if(kind!=='events'&&kind!=='moods'&&kind!=='preferences')return reply({error:'یافت نشد'},404);
+   if(await db.prepare('SELECT id FROM mu_records WHERE id=?').bind(id).first())return reply({error:'یافت نشد'},404);
+  }
+  // Server IDs prevent overwriting or probing another tenant's object.
+  id=kind==='moods'?'mood:'+scope+':'+user.id:kind==='preferences'?'preferences:'+user.id:crypto.randomUUID();
+  const result=await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope).run();
+  return result.meta.changes?reply({ok:true,id}):reply({error:'دسترسی تغییر کرده است.'},409);
+ }
+ if(['delete','personal_delete','task_delete','milestone_delete','comment_delete','personal_toggle','task_toggle','respond','comment_add'].includes(b.action)){
+  const record=await db.prepare(`SELECT * FROM mu_records WHERE id=? AND space_id IN (${placeholders})`).bind(b.action==='comment_add'?b.event_id:id,...spaces).first<any>();
+  if(!record)return reply({error:'یافت نشد'},404);
+  value=JSON.parse(record.body);
+  const expectedKind=b.action==='delete'||b.action==='respond'||b.action==='comment_add'?'events':b.action.startsWith('personal_')?'personal_tasks':b.action.startsWith('task_')?'tasks':b.action==='milestone_delete'?'milestones':'comments';
+  if(record.kind!==expectedKind)return reply({error:'نوع نامعتبر'},400);
+  if(b.action==='comment_add'){
+   if(!text(b.body,1500)||value.visibility==='busy'&&record.owner_id!==user.id)return reply({error:'پیام نامعتبر'},403);
+   await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(crypto.randomUUID(),record.space_id,user.id,'comments',JSON.stringify({event_id:record.id,body:b.body.trim(),created_at:new Date().toISOString()}),now,user.id,record.space_id).run();return reply({ok:true});
+  }
+  const canRespond=b.action==='respond'&&value.shared&&couple?.space_id===record.space_id&&(value.invitation_status==='pending'&&record.owner_id!==user.id||value.invitation_status==='proposed'&&value.proposal_by!==user.id);
+  const canToggle=b.action==='task_toggle'&&value.assignee===user.id;
+  if(record.owner_id!==user.id&&!canRespond&&!canToggle)return reply({error:'دسترسی نداری.'},403);
+  const revision=b.revision??(b.action==='milestone_delete'||b.action==='comment_delete'?record.revision:undefined);
+  if(b.action.endsWith('delete')||b.action==='delete'){
+   const result=await db.prepare('DELETE FROM mu_records WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(record.id,revision,user.id).run();
+   return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+  }
+  if(canRespond){
+   if(b.response==='propose'){
+    if(value.repeat_rule!=='none'||!validDate(b.date)||!validTime(b.start)||!validTime(b.end)||b.start>=b.end)return reply({error:'زمان پیشنهادی نامعتبر'},400);
+    Object.assign(value,{invitation_status:'proposed',proposed_date:b.date,proposed_start:b.start,proposed_end:b.end,proposal_by:user.id});
+   }else if(b.response==='accept'){
+    if(value.invitation_status==='proposed')Object.assign(value,{date:value.proposed_date,start:value.proposed_start,end:value.proposed_end});
+    Object.assign(value,{invitation_status:'accepted',proposed_date:'',proposed_start:'',proposed_end:'',proposal_by:''});
+   }else if(b.response==='decline')value.invitation_status='declined';
+   else return reply({error:'پاسخ نامعتبر'},400);
+  }else{
+   if(b.action==='respond')return reply({error:'پاسخ مجاز نیست.'},403);
+   if(typeof b.done!=='boolean')return reply({error:'وضعیت نامعتبر'},400);
+   value.done=b.done?1:0;
+  }
+  const result=await db.prepare('UPDATE mu_records SET body=?,updated=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(JSON.stringify(value),now,record.id,revision,user.id).run();
+  return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+ }
+ return reply({error:'عملیات پشتیبانی نشده'},400);
+}
