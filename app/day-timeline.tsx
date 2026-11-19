@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import {Clock3,Send} from 'lucide-react';
 import {type Event,type Member,fa,minutes,clock,fmt,parse} from '../lib/calendar';
-export default function DayTimeline({date,members,events}:{date:string;members:Member[];events:Event[]}){
+export default function DayTimeline({date,members,events,hasPartner=false}:{date:string;members:Member[];events:Event[];hasPartner?:boolean}){
  const [sending,setSending]=useState(false),[feedback,setFeedback]=useState('');
  async function remind(){setSending(true);setFeedback('');try{const r=await fetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remind_partner'})}),b:any=await r.json();setFeedback(r.ok?'یادآوری برای پارتنرت ارسال شد.':b.error||'ارسال نشد.')}catch{setFeedback('ارتباط برقرار نشد.')}finally{setSending(false)}}
  const [detail,setDetail]=useState('');const start=360,end=1440;
@@ -13,7 +13,7 @@ export default function DayTimeline({date,members,events}:{date:string;members:M
  {b>a&&<div className="timeline-available" style={{left:(a-start)/1080*100+'%',width:(b-a)/1080*100+'%'}}/>}
  {Array.from({length:18},(_,i)=><span className="timeline-grid" key={i} style={{left:i/18*100+'%'}}/>)}
  {busy.map(e=>{const a=Math.max(start,minutes(e.start)),b=Math.min(end,minutes(e.end));return b>a?<button key={e.id+e.date} className={'timeline-busy tone-'+(member.slot-1)} style={{left:(a-start)/1080*100+'%',width:(b-a)/1080*100+'%',background:e.color||'#baa6da',color:contrast(e.color||'#baa6da')}} aria-label={`${member.name}: ${e.title}، ${e.start} تا ${e.end}`} onClick={()=>setDetail(`${member.name} · ${e.title} · ${e.start} تا ${e.end}`)}><span dir="rtl">{e.title}</span><small>{e.start}–{e.end}</small></button>:null})}
- </div></div>})}<div className="timeline-legend"><span><i className="available"/>بدون برنامهٔ ثبت‌شده</span><span><i className="busy"/>مشغول</span></div><p className="timeline-detail" role="status">{detail||'برای دیدن جزئیات، بخش رنگی را لمس کن.'}</p><button className="outline-button" disabled={sending} onClick={remind}><Send size={16}/>{sending?'در حال ارسال…':'یادآوری برنامهٔ بعدی به پارتنر'}</button><p className="timeline-detail" role="status">{feedback}</p></section>
+ </div></div>})}<div className="timeline-legend"><span><i className="available"/>بدون برنامهٔ ثبت‌شده</span><span><i className="busy"/>مشغول</span></div><p className="timeline-detail" role="status">{detail||'برای دیدن جزئیات، بخش رنگی را لمس کن.'}</p>{hasPartner&&<><button className="outline-button" disabled={sending} onClick={remind}><Send size={16}/>{sending?'در حال ارسال…':'یادآوری برنامهٔ بعدی به پارتنر'}</button><p className="timeline-detail" role="status">{feedback}</p></>}</section>
 }
 
 function contrast(hex:string){const c=hex.replace('#','');const l=[0,2,4].map(i=>parseInt(c.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return l[0]*.2126+l[1]*.7152+l[2]*.0722>.179?'#101820':'#ffffff'}

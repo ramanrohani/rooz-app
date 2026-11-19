@@ -129,6 +129,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const expectedKind=b.action==='delete'||b.action==='respond'||b.action==='comment_add'?'events':b.action.startsWith('personal_')?'personal_tasks':b.action.startsWith('task_')?'tasks':b.action==='milestone_delete'?'milestones':'comments';
   if(record.kind!==expectedKind)return reply({error:'نوع نامعتبر'},400);
   if(b.action==='comment_add'){
+   if(!couple)return reply({error:'گفت‌وگوی مشترک به اتصال فعال نیاز دارد.'},409);
    if(!text(b.body,1500)||value.visibility==='busy'&&record.owner_id!==user.id)return reply({error:'پیام نامعتبر'},403);
    await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(crypto.randomUUID(),record.space_id,user.id,'comments',JSON.stringify({event_id:record.id,body:b.body.trim(),created_at:new Date().toISOString()}),now,user.id,record.space_id).run();return reply({ok:true});
   }

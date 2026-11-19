@@ -74,6 +74,7 @@ try{
  const event={title:'خصوصی',date:'2099-01-01',start:'09:00',end:'10:00',category:'personal',notes:'secret',visibility:'busy',shared:false,repeat_rule:'none',reminder_minutes:15};
  let result=await post(a.cookie,{action:'save',event});assert.equal(result.status,200);
  const eventId=(await result.json()).id;
+ assert.equal((await post(a.cookie,{action:'comment_add',event_id:eventId,body:'Solo must not create partner discussions'})).status,409);
  assert.equal((await get(c.cookie)).events.length,0);
  assert.equal((await post(c.cookie,{action:'delete',id:eventId,revision:1})).status,404);
  const invite=await (await post(a.cookie,{action:'invite'})).json(),token=new URL(invite.url).hash.slice(1);

@@ -32,7 +32,7 @@ try{
  const {PlannerBoard}=require(temp+'/app/feature-panels.js');
  const base={personal:React.createElement('span',null,'کارهای خودم'),tasks:[],milestones:[],me:'a',act:async()=>{},toast:()=>{}};
  const solo=renderToStaticMarkup(React.createElement(PlannerBoard,{...base,members:[{id:'a',name:'الف'}]}));
- const couple=renderToStaticMarkup(React.createElement(PlannerBoard,{...base,members:[{id:'a',name:'الف'},{id:'b',name:'ب'}]}));
+ const couple=renderToStaticMarkup(React.createElement(PlannerBoard,{...base,hasPartner:true,members:[{id:'a',name:'الف'},{id:'b',name:'ب'}]}));
  assert.ok(!solo.includes('کارهای مشترک'));assert.ok(couple.includes('کارهای مشترک'));assert.ok(solo.includes('کارهای خودم'));
  const page=ts.transpileModule(readFileSync('lib/multiuser-pages.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText;
  const {accountPage}=await import('data:text/javascript;base64,'+Buffer.from(page).toString('base64'));

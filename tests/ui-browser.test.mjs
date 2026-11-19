@@ -1,0 +1,48 @@
+// Requires Playwright and Chromium; CHROMIUM_PATH optionally selects a local executable.
+import {createServer} from 'node:http';
+import {readFileSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
+await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
+const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'');
+const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+let browser,checks=0;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),args:['--no-sandbox']});
+ for(const width of [375,440,768,1366,1920]){
+  for(const couple of [false,true]){
+   const page=await browser.newPage({viewport:{width,height:950}});let active=couple;
+   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+   const data=()=>({me:'a',couple:active?'shared':null,members:[{id:'a',slot:1,name:'آزمایش شخصی',available_start:'09:00',available_end:'22:00'},...(active?[{id:'b',slot:2,name:'همراه آزمایشی',available_start:'09:00',available_end:'22:00'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],syncedAt:new Date().toISOString()});
+   await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
+   await page.goto('http://127.0.0.1:'+server.address().port);
+   await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
+   const nav=width<768?page.locator('.bottom-nav'):page.locator('.sidebar nav');
+   for(const label of ['روز من','تقویم',active?'زمان ما':'زمان من','کارها','تنظیمات']){
+    await nav.getByRole('button',{name:label,exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`overflow ${width} ${label}`);
+    if(!active&&label!=='تنظیمات')assert.ok(!/پارتنر|دونفره|همدیگر|هردومون|کارهای مشترک|کنار هم/.test(await page.locator('main').innerText()),`solo copy ${label}`);
+    checks++;
+   }
+   await page.getByRole('button',{name:'بنفش',exact:true}).click();
+   assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
+   await nav.getByRole('button',{name:'روز من',exact:true}).click();
+   if(await page.locator('.fab').isVisible())await page.locator('.fab').click();else await page.locator('.sidebar').getByRole('button',{name:'رویداد جدید',exact:true}).click();
+   await page.locator('dialog').waitFor({state:'visible'});
+   if(!active)assert.ok(!/پارتنر|دونفره/.test(await page.locator('dialog').innerText()));
+   assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`modal overflow ${width}`);
+   await page.getByRole('button',{name:'انصراف از رویداد'}).click();
+   if(width===375){await page.screenshot({path:dir+`/${active?'couple':'solo'}-375.png`,fullPage:true})}
+   active=!active;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await nav.getByRole('button',{name:active?'زمان ما':'زمان من',exact:true}).waitFor();
+   assert.deepEqual(errors,[]);await page.close();
+  }
+ }
+ console.log('PASS: '+checks+' rendered Solo/Couple page-width combinations, event dialogs, theme selection and live membership transitions');
+ console.log('Screenshots: '+dir);
+}finally{await browser?.close();server.close()}

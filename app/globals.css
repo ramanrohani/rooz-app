@@ -218,3 +218,23 @@ input::-webkit-date-and-time-value{min-width:0;text-align:center}input::-webkit-
 .couple-settings .choice-row{flex-wrap:wrap;gap:10px;margin-top:12px}
 .couple-settings input{min-width:0;width:100%;direction:ltr}
 .profile-completion{max-width:480px;margin:20px auto}
+
+/* Responsive form and keyboard safety across account modes. */
+.app-shell main,.settings-grid>* ,.feature-card,.event-body,.form-row>label{min-width:0}
+input,select,textarea{max-width:100%;min-width:0;box-sizing:border-box}
+input[type=date],input[type=time]{width:100%;min-inline-size:0}
+.event-title,.task-card strong,.mood-status,.couple-person strong,.sidebar-profile{overflow-wrap:anywhere}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.board-tabs{flex-wrap:wrap;justify-content:center;margin-inline:auto;width:fit-content;max-width:100%;border-radius:18px}
+.feature-card+.feature-card,.feature-card+.settings-card{margin-top:20px}
+.loading{min-height:260px}
+@media(max-width:767px){
+ input,select,textarea,dialog label input,dialog label select,dialog label textarea{font-size:16px}
+ .form-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .choice-row{flex-wrap:wrap}
+ .bottom-nav{padding-bottom:env(safe-area-inset-bottom)}
+ .event-card{max-width:100%}
+ .timeline-head{flex-wrap:wrap;gap:8px}
+ .board-tabs button,.icon-button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
