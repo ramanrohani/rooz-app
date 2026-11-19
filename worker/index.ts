@@ -1,3 +1,4 @@
+import {welcomePage} from '../lib/welcome-page';
 import {stagingHealth} from '../lib/staging-health';
 import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
@@ -33,7 +34,7 @@ const worker = {
        if(path==='/api/telegram')return await telegramRequestMulti(request,multi);
        return reply({error:'یافت نشد'},404);
       }
-      if(path==='/'&&!await currentUser(request.headers.get('cookie')||'',multi))return Response.redirect(new URL('/account?mode=login',request.url).href,302);
+      if(path==='/'&&!await currentUser(request.headers.get('cookie')||'',multi))return welcomePage();
      }catch(error){return error instanceof RangeError?reply({error:error.message},400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
     }
     if(new URL(request.url).pathname==='/api/telegram')return telegramRequest(request,env as unknown as TelegramEnv);
@@ -67,3 +68,4 @@ const worker = {
 };
 
 export default worker;
+
