@@ -20,7 +20,12 @@ const worker = {
       if(path==='/health')return stagingHealth(multi);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/auth/continue')return Response.redirect(new URL('/account?mode=login',request.url).href,302);
-      if(path==='/login'||path==='/account')return accountPage();
+      if(path==='/login'||path==='/account'){
+       const mode=new URL(request.url).searchParams.get('mode')||'login';
+       if(['partner','disconnect'].includes(mode))return Response.redirect(new URL('/?page=settings',request.url).href,302);
+       if(mode==='register'&&await currentUser(request.headers.get('cookie')||'',multi))return Response.redirect(new URL('/',request.url).href,302);
+       return accountPage(mode);
+      }
       if(path.startsWith('/api/')){
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi);

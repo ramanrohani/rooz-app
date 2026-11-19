@@ -44,6 +44,14 @@ try{
   accounts.push({cookie,id:user.id,email});
  }
  const [a,b,c]=accounts;
+ assert.equal((await get(c.cookie)).members[0].name,'تنها');
+ sql.prepare("UPDATE mu_users SET name='' WHERE id=?").run(c.id);
+ assert.equal((await get(c.cookie)).members[0].name,'');
+ assert.equal((await post(c.cookie,{action:'profile',name:'نام تکمیل‌شده'})).status,200);
+ const relogin=await auth('login',{email:c.email,password:'A strong passphrase 123'});
+ const reloadedCookie=relogin.headers.get('set-cookie').split(';')[0];
+ assert.equal((await get(reloadedCookie)).members[0].name,'نام تکمیل‌شده');
+
  const event={title:'خصوصی',date:'2099-01-01',start:'09:00',end:'10:00',category:'personal',notes:'secret',visibility:'busy',shared:false,repeat_rule:'none',reminder_minutes:15};
  let result=await post(a.cookie,{action:'save',event});assert.equal(result.status,200);
  const eventId=(await result.json()).id;
@@ -63,6 +71,11 @@ try{
  assert.equal((await post(a.cookie,{action:'preferences',theme:'rose',calendar:'persian'})).status,200);
  assert.equal((await get(a.cookie)).preferences[0].theme,'rose');
  assert.equal((await get(b.cookie)).preferences.length,0);
+ const loginAgain=await auth('login',{email:a.email,password:'A strong passphrase 123'});
+ assert.equal((await get(loginAgain.headers.get('set-cookie').split(';')[0])).preferences[0].theme,'rose');
+ assert.equal((await post(a.cookie,{action:'profile',name:'الف نو'})).status,200);
+ assert.equal((await get(b.cookie)).members.find(member=>member.id===a.id).name,'الف نو');
+
  assert.equal((await post(a.cookie,{action:'milestone_save',title:'روز ما',date:'2099-01-01',calendar:'persian',annual:true})).status,200);
  assert.equal((await get(b.cookie)).milestones.length,1);
  assert.equal((await get(c.cookie)).milestones.length,0);
@@ -77,6 +90,9 @@ try{
  assert.equal((await get(a.cookie)).personal_tasks.length,1);
  assert.equal((await get(a.cookie)).events.length,1);
  assert.equal((await get(b.cookie)).tasks.length,0);assert.equal((await get(b.cookie)).events.length,0);
+ assert.equal((await post(a.cookie,{action:'task_save',title:'نباید ساخته شود',assignee:b.id,due:''})).status,400);
+ assert.equal((await post(a.cookie,{action:'save',event:{...event,shared:true}})).status,409);
+
  const token2=new URL((await (await post(a.cookie,{action:'invite'})).json()).url).hash.slice(1);
  sql.prepare('UPDATE mu_invites SET expires=0 WHERE hash=?').run(await digest(token2));
  assert.equal((await post(c.cookie,{action:'accept',token:token2})).status,409);
