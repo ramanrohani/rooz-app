@@ -53,8 +53,8 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
   const couple=await coupleFor(env,account.user_id);
   if(action==='shared'&&!couple){await send('sendMessage',{chat_id:chat.id,text:'فضای دونفرهٔ فعال نداری.'});return}
   if(action==='shared'||action==='solo')await db.prepare('UPDATE mu_telegram_drafts SET shared=? WHERE id=? AND user_id=?').bind(action==='shared'?1:0,id,account.user_id).run();
-  if(action==='shared'||action==='solo'){await preview(env,id,chat.id,account.user_id,send);return}
-  if(d.editing)return;
+  if(action==='shared'||action==='solo'){await telegramQuickPreview(env,id,chat.id,account.user_id,send);return}
+  if(d.editing){await send('sendMessage',{chat_id:chat.id,text:'ابتدا جملهٔ اصلاح‌شده را بفرست، یا از /menu به منو برگرد.'});return}
   const draft:Draft=JSON.parse(d.body),scope=d.shared?couple?.space_id:(await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(account.user_id).first<any>())?.space_id;
   if(!scope){await send('sendMessage',{chat_id:chat.id,text:'دسترسی این فضا تغییر کرده است.'});return}
   const kind=draft.kind==='task'?'personal_tasks':'events';if(d.shared&&kind!=='events')return;
@@ -79,9 +79,9 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
  const id=editing?.id||crypto.randomUUID().replaceAll('-','');
  if(editing)await db.prepare('UPDATE mu_telegram_drafts SET body=?,editing=0,shared=0,expires=? WHERE id=? AND user_id=?').bind(JSON.stringify(parsed.draft),now+600000,id,account.user_id).run();
  else await db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires) VALUES(?,?,?,?,?)').bind(id,account.user_id,String(chat.id),JSON.stringify(parsed.draft),now+600000).run();
- await preview(env,id,chat.id,account.user_id,send);
+ await telegramQuickPreview(env,id,chat.id,account.user_id,send);
 }
-async function preview(env:MultiEnv,id:string,chat:string|number,userId:string,send:(method:string,body:any)=>Promise<any>){
+export async function telegramQuickPreview(env:MultiEnv,id:string,chat:string|number,userId:string,send:(method:string,body:any)=>Promise<any>){
  const d=await env.DB.prepare('SELECT body,shared FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(id,userId).first<any>();if(!d)return;
  const v:Draft=JSON.parse(d.body),couple=v.kind==='event'&&await coupleFor(env,userId);
  const buttons=[[{text:'✅ ثبت',callback_data:`q:${id}:save`},{text:'✏️ ویرایش',callback_data:`q:${id}:edit`},{text:'❌ لغو',callback_data:`q:${id}:cancel`}]];
