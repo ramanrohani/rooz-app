@@ -190,6 +190,8 @@ try{
  assert.equal(sql.prepare(`SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind=? AND json_extract(body,'$.title')=?`).get(c.id,'events','شام با باران').n,1);
  await telegramQuickUpdate(env,{callback_query:{id:'cb2',from,message:{chat},data:'q:'+draftRow.id+':save'}},send);
  assert.equal(sql.prepare(`SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind=? AND json_extract(body,'$.title')=?`).get(c.id,'events','شام با باران').n,1);
+ const partnerId=sql.prepare("SELECT user_id FROM mu_members WHERE kind='couple' AND space_id=? AND user_id<>?").get((await coupleFor(env,a.id)).space_id,a.id).user_id;
+ if(partnerId!==c.id)sql.prepare('UPDATE mu_telegram SET user_id=? WHERE user_id=?').run(partnerId,c.id);
  await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۸ شب شام مشترک'}},send);
  const sharedDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=?').get(a.id).id;
  await telegramQuickUpdate(env,{callback_query:{id:'cb3',from:{id:111},message:{chat:{id:111,type:'private'}},data:'q:'+sharedDraft+':shared'}},send);
@@ -198,6 +200,18 @@ try{
  assert.equal(JSON.parse(sharedRecord.body).shared,1);
  assert.equal(JSON.parse(sharedRecord.body).invitation_status,'pending');
  assert.equal(sharedRecord.space_id,(await coupleFor(env,a.id)).space_id);
+ const inviteId=sql.prepare("SELECT id FROM mu_records WHERE owner_id=? AND kind='events' AND json_extract(body,'$.title')='شام مشترک'").get(a.id).id;
+ assert.ok(sent.some(x=>x.payload.chat_id==='222'&&x.payload.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data===`e:${inviteId}:accept`));
+ await telegramAssistantUpdate(env,{callback_query:{id:'partner-accept',from:{id:222},message:{chat:{id:222,type:'private'}},data:`e:${inviteId}:accept`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(inviteId).body).invitation_status,'accepted');
+ await telegramAssistantUpdate(env,{callback_query:{id:'partner-replay',from:{id:222},message:{chat:{id:222,type:'private'}},data:`e:${inviteId}:accept`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(inviteId).body).invitation_status,'accepted');
+ assert.equal(await telegramAssistantUpdate(env,{callback_query:{id:'unlinked',from:{id:333},message:{chat:{id:333,type:'private'}},data:`e:${inviteId}:view`}},send),false);
+ console.log('PASS: shared invitation, explicit partner acceptance, replay rejection and unlinked privacy');
+ await telegramAssistantUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا با پارتنرم وقت آزاد داریم؟'}},send);
+ assert.ok(sent.some(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')));
+ assert.ok(!sent.filter(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')).some(x=>x.payload.text.includes('شام با باران')));
+ console.log('PASS: common free time uses busy intervals without exposing partner event titles');
  await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:222},text:'فردا ساعت ۸ شب تقلب'}},send);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=?').get(a.id).n,0);
  console.log('PASS: Telegram quick Persian preview, Solo scope and callback replay protection');

@@ -1,11 +1,12 @@
-import {add,key,today} from './calendar';
+import {add,key,today,freeSlots} from './calendar';
 import {quickParse,normalize,expandEvents} from './features';
 import {parseTelegramQuick} from './telegram-quick';
 import {telegramQuickUpdate} from './telegram-quick';
+import {coupleFor} from './multiuser-data';
 import {rateLimit,type MultiEnv} from './multiuser-auth';
 
 type Send=(method:string,body:any)=>Promise<any>;
-type Pending={action_type:'event_edit'|'event_delete'|'task_edit'|'task_delete'|'snooze';record_id:string;revision:number;replacement?:any;waiting?:boolean;text?:string};
+type Pending={action_type:'event_edit'|'event_delete'|'event_proposal'|'task_edit'|'task_delete'|'snooze';record_id:string;revision:number;replacement?:any;waiting?:boolean;text?:string};
 const say=(send:Send,chat:string,text:string,buttons?:any[][])=>send('sendMessage',{chat_id:chat,text,...(buttons?{reply_markup:{inline_keyboard:buttons}}:{})});
 const dateOf=(s:string)=>quickParse('ساعت ۱۲ ظهر برنامه '+s);
 const userSql="SELECT t.user_id FROM mu_telegram t JOIN mu_users u ON u.id=t.user_id WHERE t.chat_id=? AND u.verified=1";
@@ -36,7 +37,13 @@ async function eventDetail(env:MultiEnv,user:string,chat:string,id:string,send:S
  const r=await eventById(env,user,id);if(!r){await say(send,chat,'این برنامه دیگر در دسترس نیست.');return}
  const e=JSON.parse(r.body),own=r.owner_id===user;
  const buttons=own?[[{text:'✏️ ویرایش',callback_data:`e:${id}:edit`},{text:'🗑 حذف',callback_data:`e:${id}:delete`}]]:[];
+ if(!own&&e.shared&&e.invitation_status==='pending')buttons.push([{text:'✅ قبول',callback_data:`e:${id}:accept`},{text:'❌ رد',callback_data:`e:${id}:decline`},{text:'🕒 زمان دیگر',callback_data:`e:${id}:propose`}]);
+ if(own&&e.invitation_status==='proposed')buttons.push([{text:'✅ پذیرش زمان تازه',callback_data:`e:${id}:accept`}]);
  await say(send,chat,`${e.title}\n${e.date} · ${e.start} تا ${e.end}${e.notes?'\n'+e.notes:''}${e.repeat_rule&&e.repeat_rule!=='none'?'\nتکرار: '+e.repeat_rule:''}${own?'':'\nبرنامهٔ مشترک'}`,buttons);
+}
+async function notifyShared(env:MultiEnv,space:string,from:string,text:string,send:Send){
+ const partner=await env.DB.prepare('SELECT t.chat_id FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id JOIN mu_telegram t ON t.user_id=m.user_id WHERE m.space_id=? AND m.user_id<>? AND s.active=1 AND t.chat_id IS NOT NULL').bind(space,from).first<any>();
+ if(partner?.chat_id)try{await say(send,String(partner.chat_id),text)}catch{console.error('Telegram shared event notification failed')}
 }
 async function actionPreview(env:MultiEnv,user:string,chat:string,body:Pending,send:Send){
  const task=body.action_type.startsWith('task_'),r=task?await taskById(env,user,body.record_id):await eventById(env,user,body.record_id,true);if(!r||r.owner_id!==user||r.revision!==body.revision){await say(send,chat,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return}
@@ -49,7 +56,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  const chatId=String(chat.id),account=await env.DB.prepare(userSql).bind(chatId).first<any>();if(!account)return false;
  const user=account.user_id,db=env.DB,raw=msg?.text||'',s=normalize(raw);
  if(callback){
-  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|digest_on|digest_off)$/);
+  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete|accept|decline|propose)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|digest_on|digest_off)$/);
   if(!v&&!t&&!a&&!m)return false;
   await send('answerCallbackQuery',{callback_query_id:callback.id});
   if(m){const op=m[1];if(op==='today'){await listEvents(env,user,chatId,send,key(today()),key(today()));return true}if(op==='tasks'){await listTasks(env,user,chatId,send);return true}await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0").bind('telegram-digest:'+user,op==='digest_on'?1:0).run();await say(send,chatId,op==='digest_on'?'خلاصهٔ صبح فعال شد.':'خلاصهٔ صبح خاموش شد.');return true}
@@ -65,14 +72,23 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
    else await actionPreview(env,user,chatId,{action_type:'task_delete',record_id:id,revision:r.revision},send);
    return true;
   }
-  if(v){const [,id,action]=v;if(action==='view')await eventDetail(env,user,chatId,id,send);else{
+  if(v){const [,id,action]=v;if(action==='view')await eventDetail(env,user,chatId,id,send);else if(['accept','decline','propose'].includes(action)){
+   const r=await eventById(env,user,id),e=r&&JSON.parse(r.body);
+   const allowed=r&&e.shared&&r.owner_id!==user&&e.invitation_status==='pending'||r&&r.owner_id===user&&e.invitation_status==='proposed'&&action==='accept';
+   if(!allowed){await say(send,chatId,'این دعوت دیگر معتبر نیست.');return true}
+   if(action==='propose'){await pending(env,user,chatId,{action_type:'event_proposal',record_id:id,revision:r.revision,waiting:true});await say(send,chatId,'تاریخ و ساعت پیشنهادی را بفرست؛ مثلاً «پنجشنبه ساعت ۵ عصر».');return true}
+   const next={...e,invitation_status:action==='accept'?'accepted':'declined'};
+   if(e.invitation_status==='proposed'&&action==='accept')Object.assign(next,{date:e.proposed_date,start:e.proposed_start,end:e.proposed_end,proposed_date:'',proposed_start:'',proposed_end:'',proposal_by:''});
+   const updated=await db.prepare("UPDATE mu_records SET body=?,revision=revision+1,updated=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(JSON.stringify(next),Date.now(),id,r.revision,user).run();
+   await say(send,chatId,updated.meta.changes?action==='accept'?'دعوت پذیرفته شد.':'دعوت رد شد.':'این دعوت تغییر کرده است.');if(updated.meta.changes)await notifyShared(env,r.space_id,user,`${e.title}: ${action==='accept'?'دعوت پذیرفته شد.':'دعوت رد شد.'}`,send);return true;
+  }else{
    const r=await eventById(env,user,id,true);if(!r){await say(send,chatId,'این برنامه دیگر در دسترس نیست.');return true}
    if(action==='edit'){await pending(env,user,chatId,{action_type:'event_edit',record_id:id,revision:r.revision,waiting:true});await say(send,chatId,'جملهٔ کامل برنامهٔ جدید را با تاریخ و ساعت بفرست؛ یا «عنوان: ...» و «توضیحات: ...» بنویس.');}
    else await actionPreview(env,user,chatId,{action_type:'event_delete',record_id:id,revision:r.revision},send);
   }return true}
   const [,id,action]=a;const d=await db.prepare('SELECT * FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=2 AND expires>?').bind(id,user,chatId,Date.now()).first<any>();
   if(!d){await say(send,chatId,'این درخواست منقضی یا قبلاً انجام شده است.');return true}
-  const p:Pending=JSON.parse(d.body);if(!['event_edit','event_delete','task_edit','task_delete','snooze'].includes(p.action_type)){await say(send,chatId,'درخواست نامعتبر است.');return true}
+  const p:Pending=JSON.parse(d.body);if(!['event_edit','event_delete','event_proposal','task_edit','task_delete','snooze'].includes(p.action_type)){await say(send,chatId,'درخواست نامعتبر است.');return true}
   if(action==='cancel'){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(id,user).run();await say(send,chatId,'لغو شد.');return true}
   if(p.action_type==='snooze'){
    const due=Date.now()+600000,token=crypto.randomUUID().replaceAll('-','');
@@ -82,31 +98,48 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
    ]);
    await say(send,chatId,result[1].meta.changes?'۱۰ دقیقه دیگر دوباره یادآوری می‌کنم.':'این درخواست قبلاً انجام شده است.');return true;
   }
-  if(p.waiting||p.action_type.endsWith('_edit')&&!p.replacement){await say(send,chatId,'ابتدا تغییر را بنویس.');return true}
-  const isTask=p.action_type.startsWith('task_'),r=isTask?await taskById(env,user,p.record_id):await eventById(env,user,p.record_id,true);
-  if(!r||r.owner_id!==user||r.revision!==p.revision){await say(send,chatId,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return true}
+  if(p.waiting||['event_edit','task_edit','event_proposal'].includes(p.action_type)&&!p.replacement){await say(send,chatId,'ابتدا تغییر را بنویس.');return true}
+  const isTask=p.action_type.startsWith('task_'),proposal=p.action_type==='event_proposal',r=isTask?await taskById(env,user,p.record_id):await eventById(env,user,p.record_id,!proposal);
+  if(!r||!proposal&&r.owner_id!==user||proposal&&(r.owner_id===user||!JSON.parse(r.body).shared||JSON.parse(r.body).invitation_status!=='pending')||r.revision!==p.revision){await say(send,chatId,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return true}
+  if(proposal){const e={...JSON.parse(r.body),invitation_status:'proposed',proposed_date:p.replacement?.date,proposed_start:p.replacement?.start,proposed_end:p.replacement?.end,proposal_by:user};
+   const result=await db.batch([db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND editing=2 AND expires>? RETURNING id').bind(id,user,Date.now()),db.prepare("UPDATE mu_records SET body=?,revision=revision+1,updated=? WHERE id=? AND revision=? AND changes()=1 AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(JSON.stringify(e),Date.now(),r.id,r.revision,user)]);
+   await say(send,chatId,result[1].meta.changes?'زمان پیشنهادی فرستاده شد.':'درخواست دیگر معتبر نیست.');if(result[1].meta.changes)await notifyShared(env,r.space_id,user,`زمان جایگزین برای ${e.title}: ${e.proposed_date} ساعت ${e.proposed_start}`,send);return true;
+  }
   const result=await db.batch([
    db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=2 AND expires>? RETURNING id').bind(id,user,chatId,Date.now()),
    p.action_type.endsWith('_delete')
     ?db.prepare("DELETE FROM mu_records WHERE id=? AND owner_id=? AND revision=? AND changes()=1 AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(r.id,user,r.revision,user)
     :db.prepare("UPDATE mu_records SET body=?,revision=revision+1,updated=? WHERE id=? AND owner_id=? AND revision=? AND changes()=1 AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(JSON.stringify(p.replacement),Date.now(),r.id,user,r.revision,user)
   ]);
-  await say(send,chatId,result[1].meta.changes?'انجام شد و در تقویم روز هم ثبت شد.':'درخواست دیگر معتبر نیست.');return true;
+  await say(send,chatId,result[1].meta.changes?'انجام شد و در تقویم روز هم ثبت شد.':'درخواست دیگر معتبر نیست.');
+  if(result[1].meta.changes&&!isTask&&JSON.parse(r.body).shared)await notifyShared(env,r.space_id,user,p.action_type==='event_delete'?'برنامهٔ مشترک لغو شد: '+JSON.parse(r.body).title:'برنامهٔ مشترک تغییر کرد: '+p.replacement?.title,send);
+  return true;
  }
  if(typeof raw!=='string')return false;
  const awaiting=await db.prepare('SELECT * FROM mu_telegram_drafts WHERE user_id=? AND chat_id=? AND editing=2 AND expires>? ORDER BY expires DESC LIMIT 1').bind(user,chatId,Date.now()).first<any>();
  if(awaiting){
-  const p:Pending=JSON.parse(awaiting.body);if(!p.action_type.endsWith('_edit')||!p.waiting)return false;
-  const task=p.action_type==='task_edit',r=task?await taskById(env,user,p.record_id):await eventById(env,user,p.record_id,true);if(!r||r.owner_id!==user||r.revision!==p.revision){await say(send,chatId,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return true}
+  const p:Pending=JSON.parse(awaiting.body);if(!['event_edit','task_edit','event_proposal'].includes(p.action_type)||!p.waiting)return false;
+  const task=p.action_type==='task_edit',proposal=p.action_type==='event_proposal',r=task?await taskById(env,user,p.record_id):await eventById(env,user,p.record_id,!proposal);if(!r||!proposal&&r.owner_id!==user||proposal&&(r.owner_id===user||!JSON.parse(r.body).shared)||r.revision!==p.revision){await say(send,chatId,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return true}
   const e=JSON.parse(r.body),next={...e};
   if(/^عنوان\s*[:：]/.test(s)){next.title=s.replace(/^عنوان\s*[:：]\s*/,'').slice(0,task?150:100);if(!next.title){await say(send,chatId,'عنوان را بنویس.');return true}}
   else if(/^توضیحات\s*[:：]/.test(s))next.notes=s.replace(/^توضیحات\s*[:：]\s*/,'').slice(0,3000);
+  else if(proposal){const parsed=parseTelegramQuick(s+' برنامه');if(!parsed.draft){await say(send,chatId,parsed.error||'تاریخ و ساعت روشن‌تری بگو.');return true}Object.assign(next,{date:parsed.draft.date,start:parsed.draft.start,end:parsed.draft.end})}
   else if(task){const parsed=parseTelegramQuick(s.startsWith('کار')?s:'کار: '+s);if(parsed.draft?.kind==='task'){next.title=parsed.draft.title;next.remind_at=parsed.draft.date?new Date(Date.parse(parsed.draft.date+'T'+parsed.draft.start+':00+03:30')-parsed.draft.reminder_minutes*60000).toISOString():'';next.reminder_count=parsed.draft.reminder_minutes?1:0}else if(s.length<=150){next.title=s}else{await say(send,chatId,'عنوان کوتاه‌تری بنویس.');return true}}
   else{const parsed=parseTelegramQuick(s);if(!parsed.draft||parsed.draft.kind!=='event'){await say(send,chatId,parsed.error||'جملهٔ کامل رویداد را بفرست.');return true}Object.assign(next,{title:parsed.draft.title,date:parsed.draft.date,start:parsed.draft.start,end:parsed.draft.end,repeat_rule:parsed.draft.repeat_rule,repeat_until:parsed.draft.repeat_until,reminder_minutes:parsed.draft.reminder_minutes})}
-  await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(awaiting.id,user).run();await actionPreview(env,user,chatId,{...p,replacement:next,waiting:false},send);return true;
+  await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(awaiting.id,user).run();
+  if(proposal){const id=await pending(env,user,chatId,{...p,replacement:next,waiting:false});await say(send,chatId,`زمان جایگزین ${next.date} ساعت ${next.start} را پیشنهاد کنم؟`,[[{text:'✅ بله',callback_data:`a:${id}:confirm`},{text:'❌ لغو',callback_data:`a:${id}:cancel`}]]);return true}
+  await actionPreview(env,user,chatId,{...p,replacement:next,waiting:false},send);return true;
  }
  if(!await rateLimit(env,'telegram-assistant:'+user,30,60000)){await say(send,chatId,'کمی بعد دوباره تلاش کن.');return true}
  if(s==='یادآوری‌ها'||s==='تنظیمات'||s==='/settings'){const pref=await db.prepare('SELECT count FROM mu_limits WHERE key=?').bind('telegram-digest:'+user).first<any>();await say(send,chatId,`خلاصهٔ برنامهٔ صبح: ${pref?.count?'روشن':'خاموش'}`,[[{text:'🔔 روشن',callback_data:'m:digest_on'},{text:'🔕 خاموش',callback_data:'m:digest_off'}]]);return true}
+ if(/وقت آزاد|سرم خلوته|زمان آزاد/.test(s)){
+  const couple=await coupleFor(env,user);if(!couple){await say(send,chatId,'برای زمان آزاد مشترک، از تنظیمات روز پارتنر را وصل کن.');return true}
+  const candidate=dateOf(s);if(candidate.error||candidate.warnings?.some(w=>w.includes('تاریخ مشخص نشده'))){await say(send,chatId,'روز موردنظر را بگو؛ مثلاً «جمعه وقت آزاد داریم؟».');return true}
+  const day=candidate.draft!.date,members=(await db.prepare('SELECT user_id FROM mu_members WHERE space_id=? AND kind=\'couple\' LIMIT 2').bind(couple.space_id).all<any>()).results;if(members.length!==2){await say(send,chatId,'اتصال دونفره فعال نیست.');return true}
+  const rows=(await db.prepare("SELECT r.body,r.id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id WHERE r.kind='events' AND s.active=1 AND ((s.kind='solo' AND r.owner_id IN (?,?)) OR (s.kind='couple' AND r.space_id=?)) ORDER BY r.updated DESC LIMIT 250").bind(members[0].user_id,members[1].user_id,couple.space_id).all<any>()).results;
+  const busy=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined');
+  const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
+ }
  if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s));return true}
  if(s==='/start'||s==='/menu'||s==='منو'){await say(send,chatId,'روز · چه کاری انجام بدم؟',[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'✅ کارهای من',callback_data:'m:tasks'}]]);return true}
  if(/یادم بنداز/.test(s)&&!/قبل یادم بنداز/.test(s)){

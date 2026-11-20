@@ -59,7 +59,12 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
    db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND expires>? AND editing=0 RETURNING id').bind(id,account.user_id,String(chat.id),now),
    db.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=? AND s.active=1)").bind(rid,scope,account.user_id,kind,JSON.stringify(body),now,account.user_id,scope)
   ]);
-  await send('sendMessage',{chat_id:chat.id,text:result[1].meta.changes?'در روز ثبت شد.':'این پیش‌نویس دیگر معتبر نیست.'});return;
+  await send('sendMessage',{chat_id:chat.id,text:result[1].meta.changes?'در روز ثبت شد.':'این پیش‌نویس دیگر معتبر نیست.'});
+  if(result[1].meta.changes&&d.shared&&couple&&kind==='events'){
+   const partner=await db.prepare('SELECT t.chat_id FROM mu_members m JOIN mu_telegram t ON t.user_id=m.user_id WHERE m.space_id=? AND m.user_id<>? AND t.chat_id IS NOT NULL').bind(couple.space_id,account.user_id).first<any>();
+   if(partner?.chat_id)try{await send('sendMessage',{chat_id:partner.chat_id,text:`دعوت برنامهٔ مشترک: ${draft.title}\n${draft.date} · ${draft.start}`,reply_markup:{inline_keyboard:[[{text:'✅ قبول',callback_data:`e:${rid}:accept`},{text:'❌ رد',callback_data:`e:${rid}:decline`},{text:'🕒 زمان دیگر',callback_data:`e:${rid}:propose`}]]}})}catch{console.error('Telegram partner invitation delivery failed')}
+  }
+  return;
  }
  if(typeof message?.text!=='string'||message.text.startsWith('/'))return;
  if(!await (await import('./multiuser-auth')).rateLimit(env,'telegram-quick:'+account.user_id,20,60000))return;
