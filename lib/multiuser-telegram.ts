@@ -1,6 +1,7 @@
 import {currentUser,readBody,digest,randomToken,reply,type MultiEnv} from './multiuser-auth';
 import {coupleFor,dataRequest} from './multiuser-data';
-import {expandEvents} from './features';
+import {expandEvents,nextMilestone} from './features';
+import {today} from './calendar';
 import {telegramDate} from './telegram';
 import {telegramQuickUpdate} from './telegram-quick';
 import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
@@ -120,6 +121,12 @@ export async function runTelegramMulti(env:MultiEnv){
    for(const a of accounts){const id='digest:'+a.user_id+':'+tehran.slice(0,10);if(await db.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(id).first())continue;
     try{await sendDailyDigest(env,a.user_id,a.chat_id,(method,body)=>call(env,method,body));await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()}
     catch{console.error('Telegram digest failed')}
+   }
+   const anniversaries=(await db.prepare("SELECT r.id,r.body,t.user_id,t.chat_id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id JOIN mu_telegram t ON t.user_id=m.user_id WHERE r.kind='milestones' AND s.kind='couple' AND s.active=1 AND t.chat_id IS NOT NULL LIMIT 200").all<any>()).results;
+   for(const row of anniversaries){const milestone={...JSON.parse(row.body),id:row.id};if(nextMilestone(milestone,today())?.days!==0)continue;
+    const id='anniversary:'+row.user_id+':'+row.id+':'+tehran.slice(0,10);if(await db.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(id).first())continue;
+    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:'روز | امروز '+milestone.title+' است.'});await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()}
+    catch{console.error('Telegram anniversary reminder failed')}
    }
   }
   await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_deliveries WHERE sent_at<?').bind(now-90*86400000),db.prepare('DELETE FROM mu_telegram_drafts WHERE expires<?').bind(now)]);
