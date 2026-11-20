@@ -5,7 +5,7 @@ import {telegramQuickUpdate} from './telegram-quick';
 import {rateLimit,type MultiEnv} from './multiuser-auth';
 
 type Send=(method:string,body:any)=>Promise<any>;
-type Pending={action_type:'event_edit'|'event_delete'|'task_edit'|'task_delete';record_id:string;revision:number;replacement?:any;waiting?:boolean};
+type Pending={action_type:'event_edit'|'event_delete'|'task_edit'|'task_delete'|'snooze';record_id:string;revision:number;replacement?:any;waiting?:boolean;text?:string};
 const say=(send:Send,chat:string,text:string,buttons?:any[][])=>send('sendMessage',{chat_id:chat,text,...(buttons?{reply_markup:{inline_keyboard:buttons}}:{})});
 const dateOf=(s:string)=>quickParse('ساعت ۱۲ ظهر برنامه '+s);
 const userSql="SELECT t.user_id FROM mu_telegram t JOIN mu_users u ON u.id=t.user_id WHERE t.chat_id=? AND u.verified=1";
@@ -49,9 +49,10 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  const chatId=String(chat.id),account=await env.DB.prepare(userSql).bind(chatId).first<any>();if(!account)return false;
  const user=account.user_id,db=env.DB,raw=msg?.text||'',s=normalize(raw);
  if(callback){
-  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/);
-  if(!v&&!t&&!a)return false;
+  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|digest_on|digest_off)$/);
+  if(!v&&!t&&!a&&!m)return false;
   await send('answerCallbackQuery',{callback_query_id:callback.id});
+  if(m){const op=m[1];if(op==='today'){await listEvents(env,user,chatId,send,key(today()),key(today()));return true}if(op==='tasks'){await listTasks(env,user,chatId,send);return true}await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0").bind('telegram-digest:'+user,op==='digest_on'?1:0).run();await say(send,chatId,op==='digest_on'?'خلاصهٔ صبح فعال شد.':'خلاصهٔ صبح خاموش شد.');return true}
   if(t){const [,id,op]=t,r=await taskById(env,user,id);if(!r){await say(send,chatId,'این کار در دسترس نیست.');return true}
    if(op==='view'){await taskDetail(env,user,chatId,id,send);return true}
    if(op==='toggle'){
@@ -71,8 +72,16 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   }return true}
   const [,id,action]=a;const d=await db.prepare('SELECT * FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=2 AND expires>?').bind(id,user,chatId,Date.now()).first<any>();
   if(!d){await say(send,chatId,'این درخواست منقضی یا قبلاً انجام شده است.');return true}
-  const p:Pending=JSON.parse(d.body);if(!['event_edit','event_delete','task_edit','task_delete'].includes(p.action_type)){await say(send,chatId,'درخواست نامعتبر است.');return true}
+  const p:Pending=JSON.parse(d.body);if(!['event_edit','event_delete','task_edit','task_delete','snooze'].includes(p.action_type)){await say(send,chatId,'درخواست نامعتبر است.');return true}
   if(action==='cancel'){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(id,user).run();await say(send,chatId,'لغو شد.');return true}
+  if(p.action_type==='snooze'){
+   const due=Date.now()+600000,token=crypto.randomUUID().replaceAll('-','');
+   const result=await db.batch([
+    db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=2 AND expires>? RETURNING id').bind(id,user,chatId,Date.now()),
+    db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) SELECT ?,?,?,?,?,3 WHERE changes()=1').bind(token,user,chatId,JSON.stringify({action_type:'snooze_due',text:String(p.text||'').slice(0,1500),due}),due+86400000)
+   ]);
+   await say(send,chatId,result[1].meta.changes?'۱۰ دقیقه دیگر دوباره یادآوری می‌کنم.':'این درخواست قبلاً انجام شده است.');return true;
+  }
   if(p.waiting||p.action_type.endsWith('_edit')&&!p.replacement){await say(send,chatId,'ابتدا تغییر را بنویس.');return true}
   const isTask=p.action_type.startsWith('task_'),r=isTask?await taskById(env,user,p.record_id):await eventById(env,user,p.record_id,true);
   if(!r||r.owner_id!==user||r.revision!==p.revision){await say(send,chatId,'این مورد تغییر کرده است؛ دوباره آن را باز کن.');return true}
@@ -97,6 +106,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=?').bind(awaiting.id,user).run();await actionPreview(env,user,chatId,{...p,replacement:next,waiting:false},send);return true;
  }
  if(!await rateLimit(env,'telegram-assistant:'+user,30,60000)){await say(send,chatId,'کمی بعد دوباره تلاش کن.');return true}
+ if(s==='یادآوری‌ها'||s==='تنظیمات'||s==='/settings'){const pref=await db.prepare('SELECT count FROM mu_limits WHERE key=?').bind('telegram-digest:'+user).first<any>();await say(send,chatId,`خلاصهٔ برنامهٔ صبح: ${pref?.count?'روشن':'خاموش'}`,[[{text:'🔔 روشن',callback_data:'m:digest_on'},{text:'🔕 خاموش',callback_data:'m:digest_off'}]]);return true}
  if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s));return true}
  if(s==='/start'||s==='/menu'||s==='منو'){await say(send,chatId,'روز · چه کاری انجام بدم؟',[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'✅ کارهای من',callback_data:'m:tasks'}]]);return true}
  if(/یادم بنداز/.test(s)&&!/قبل یادم بنداز/.test(s)){
@@ -124,4 +134,10 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const r=rows[0],e=JSON.parse(r.body);await actionPreview(env,user,chatId,{action_type:'event_edit',record_id:r.id,revision:r.revision,replacement:{...e,date:parsed.draft.date,start:parsed.draft.start,end:parsed.draft.end}},send);return true;
  }
  return false;
+}
+export async function sendDailyDigest(env:MultiEnv,user:string,chat:string,send:Send){
+ const day=key(today()),events=(await env.DB.prepare(visibleSql+' ORDER BY r.updated DESC LIMIT 120').bind(user,user).all<any>()).results;
+ const selected=expandEvents(events.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined');
+ const tasks=(await env.DB.prepare("SELECT r.body FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND s.active=1 AND r.kind='personal_tasks' AND r.owner_id=? ORDER BY r.updated DESC LIMIT 30").bind(user,user).all<any>()).results.map((r:any)=>JSON.parse(r.body)).filter((t:any)=>!t.done);
+ await say(send,chat,`صبح بخیر! خلاصهٔ ${day}\n${selected.length?'برنامه‌ها:\n'+selected.slice(0,10).map((e:any)=>`• ${e.start} ${e.title}`).join('\n'):'برنامه‌ای نداری.'}\n${tasks.length?'کارهای باز:\n'+tasks.slice(0,10).map((t:any)=>`• ${t.title}`).join('\n'):'کار باز نداری.'}`);
 }

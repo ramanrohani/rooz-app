@@ -20,7 +20,7 @@ try{
  const {dataRequest,coupleFor}=await import(temp+'/multiuser-data.mjs');
  const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
  const {parseTelegramQuick,telegramQuickUpdate}=await import(temp+'/telegram-quick.mjs');
- const {telegramAssistantUpdate}=await import(temp+'/telegram-assistant.mjs');
+ const {telegramAssistantUpdate,sendDailyDigest}=await import(temp+'/telegram-assistant.mjs');
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
@@ -251,6 +251,22 @@ try{
  assert.ok(messages.some(m=>m.text==='در روز ثبت شد.'));
  console.log('PASS: Cron polling receives Telegram callbacks, persists the event once and rejects replay');
  assert.equal(messages.filter(m=>m.text?.startsWith('روز | یادآوری')).length,1);
+ const snooze=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='snooze' ORDER BY expires DESC LIMIT 1").get(a.id);
+ assert.ok(snooze);
+ await telegramAssistantUpdate(env,{callback_query:{id:'snooze-once',message:{chat:chatA},from:actorA,data:`a:${snooze.id}:confirm`}},send);
+ await telegramAssistantUpdate(env,{callback_query:{id:'snooze-replay',message:{chat:chatA},from:actorA,data:`a:${snooze.id}:confirm`}},send);
+ const delayed=sql.prepare("SELECT * FROM mu_telegram_drafts WHERE user_id=? AND editing=3").all(a.id);
+ assert.equal(delayed.length,1);
+ const queued=JSON.parse(delayed[0].body);queued.due=Date.now()-1000;
+ sql.prepare('UPDATE mu_telegram_drafts SET body=? WHERE id=?').run(JSON.stringify(queued),delayed[0].id);
+ await runTelegramMulti(env);
+ assert.equal(messages.filter(m=>m.text?.startsWith('روز | یادآوری')).length,2);
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'تنظیمات'}},send);
+ await telegramAssistantUpdate(env,{callback_query:{id:'digest-on',message:{chat:chatA},from:actorA,data:'m:digest_on'}},send);
+ assert.equal(sql.prepare('SELECT count FROM mu_limits WHERE key=?').get('telegram-digest:'+a.id).count,1);
+ await sendDailyDigest(env,a.id,'111',send);
+ assert.ok(sent.some(x=>x.payload.text?.startsWith('صبح بخیر!')));
+ console.log('PASS: Telegram snooze replay prevention, delayed delivery and optional daily digest');
  assert.equal((await telegramRequestMulti(request('/api/telegram',null,'','GET'),env)).status,401);
  console.log('PASS: Telegram owner-only task delivery and duplicate suppression; mocked email/Telegram transports');
  // Adapter compatibility and failure paths use synthetic values only.
