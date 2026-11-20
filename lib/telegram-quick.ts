@@ -21,8 +21,8 @@ export function parseTelegramQuick(input:string,base=today()):{draft?:Draft;erro
   return{draft:{kind:'task',title,date:'',start:'',end:'',repeat_rule:'none',repeat_until:'',reminder_minutes:0}};
  }
  const rawTime=s.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?/);if(rawTime&&Number(rawTime[1])<12&&!/(صبح|ظهر|عصر|شب)/.test(s))return{error:'ساعت صبح است یا شب؟ آن را در جمله مشخص کن.'};
- if(rawTime&&/صبح/.test(s))s=s.replace(/صبح/,'');
  const parsed=quickParse(s,base);if(parsed.error)return{error:parsed.error};
+ if(parsed.warnings?.some(w=>/ساعت کمتر از ۱۲/.test(w))&&!/(صبح|ظهر|عصر|شب|شام|بعد از ظهر)/.test(s))return{error:'ساعت صبح است یا شب؟ آن را در جمله مشخص کن.'};
  if(parsed.warnings?.some(w=>/تاریخ مشخص نشده/.test(w)))return{error:'روز رویداد را مشخص کن.'};
  const e=parsed.draft!;
  if(recurring&&e.date===key(base)&&minutes(e.start)<=minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())))e.date=key(add(base,7));

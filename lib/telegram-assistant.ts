@@ -141,7 +141,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
  }
  if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s));return true}
- if(s==='/start'||s==='/menu'||s==='منو'){await say(send,chatId,'روز · چه کاری انجام بدم؟',[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'✅ کارهای من',callback_data:'m:tasks'}]]);return true}
+ if(s==='/start'||s==='/menu'||s==='منو'||s==='سلام'){await say(send,chatId,'روز · چه کاری انجام بدم؟',[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'✅ کارهای من',callback_data:'m:tasks'}]]);return true}
  if(/یادم بنداز/.test(s)&&!/قبل یادم بنداز/.test(s)){
   if(!/ساعت\s*[0-9۰-۹]/.test(s)){await say(send,chatId,'چه ساعتی یادآوری کنم؟ جمله را با تاریخ و ساعت بفرست.');return true}
   const text='کار: '+s.replace('یادم بنداز','').trim();await telegramQuickUpdate(env,{message:{chat,from:actor,text}},send);return true;
@@ -155,14 +155,15 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  }
  if(/رو کنسل کن$/.test(s)||/رو حذف کن$/.test(s)){
   const term=s.replace(/رو (کنسل|حذف) کن$/,'').replace(/^(قرار|برنامه)\s*/,'').trim();
-  const rows=(await db.prepare(visibleSql+' ORDER BY r.updated DESC LIMIT 120').bind(user,user).all<any>()).results.filter((r:any)=>r.owner_id===user&&normalize(JSON.parse(r.body).title).includes(term));
+  const rows=(await db.prepare(visibleSql+' ORDER BY r.updated DESC LIMIT 120').bind(user,user).all<any>()).results.filter((r:any)=>{const title=normalize(JSON.parse(r.body).title);return r.owner_id===user&&(title.includes(term)||term.length>3&&term.endsWith('م')&&title.includes(term.slice(0,-1)))});
   if(rows.length!==1){await say(send,chatId,rows.length?'چند برنامه پیدا شد؛ از فهرست برنامه‌ها یکی را باز کن.':'برنامه‌ای با این عنوان پیدا نشد.');return true}
   await actionPreview(env,user,chatId,{action_type:'event_delete',record_id:rows[0].id,revision:rows[0].revision},send);return true;
  }
  if(/رو بنداز/.test(s)){
   const [term,destination]=s.split(/رو بنداز\s*/);if(!destination){await say(send,chatId,'زمان جدید را بگو.');return true}
   const parsed=parseTelegramQuick(destination+' برنامه');if(!parsed.draft){await say(send,chatId,parsed.error||'زمان جدید را روشن‌تر بگو.');return true}
-  const rows=(await db.prepare(visibleSql+' ORDER BY r.updated DESC LIMIT 120').bind(user,user).all<any>()).results.filter((r:any)=>r.owner_id===user&&normalize(JSON.parse(r.body).title).includes(term.replace(/^(جلسه|قرار|برنامه)\s*/,'').trim()));
+  const keyword=term.replace(/(فردام|امروزم|فردا|امروز)$/,'').trim();
+  const rows=(await db.prepare(visibleSql+' ORDER BY r.updated DESC LIMIT 120').bind(user,user).all<any>()).results.filter((r:any)=>r.owner_id===user&&keyword.length>=2&&normalize(JSON.parse(r.body).title).includes(keyword));
   if(rows.length!==1){await say(send,chatId,rows.length?'چند برنامه پیدا شد؛ یکی را از فهرست باز و ویرایش کن.':'برنامه‌ای با این عنوان پیدا نشد.');return true}
   const r=rows[0],e=JSON.parse(r.body);await actionPreview(env,user,chatId,{action_type:'event_edit',record_id:r.id,revision:r.revision,replacement:{...e,date:parsed.draft.date,start:parsed.draft.start,end:parsed.draft.end}},send);return true;
  }

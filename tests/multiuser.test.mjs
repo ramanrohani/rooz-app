@@ -178,6 +178,10 @@ try{
  assert.equal(parsed.draft?.start,'20:00');assert.equal(parsed.draft?.reminder_minutes,30);
  assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ ورزش دارم').draft,undefined);
  assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ صبح ورزش دارم').draft?.repeat_rule,'weekly');
+ assert.match(parseTelegramQuick('فردا ساعت هشت جلسه دارم').error||'',/صبح است یا شب/);
+ assert.equal(parseTelegramQuick('۲۰۲۶/۱۱/۲۲ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
+ assert.equal(parseTelegramQuick('۱۴۰۵/۰۹/۰۱ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
+ console.log('PASS: conversational Persian numbers, solar/Gregorian dates and ambiguous time rejection');
  const sent=[];const send=async(method,payload)=>{sent.push({method,payload});return{}};
  sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(c.id,'222');
  const chat={id:222,type:'private'},from={id:222};
