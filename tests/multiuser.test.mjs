@@ -279,6 +279,18 @@ try{
  actionId=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1').get(a.id).id;
  await telegramAssistantUpdate(env,{callback_query:{id:'commit-task-delete',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
  assert.equal(sql.prepare('SELECT id FROM mu_records WHERE id=?').get(taskId),undefined);
+ const sharedTaskId='22222222-2222-4222-8222-222222222222';
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'tasks',?,?)").run(sharedTaskId,sharedRecord.space_id,a.id,JSON.stringify({title:'کار تقسیم‌شده',created_by:a.id,assignee:partnerId,due:'',done:0}),Date.now());
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'کارهای عقب‌افتاده‌م چیه؟'}},send);
+ assert.ok(sent.at(-1).payload.text.includes(JSON.parse(personal.body).title));
+ await telegramAssistantUpdate(env,{callback_query:{id:'owner-shared-task',message:{chat:chatA},from:actorA,data:`t:${sharedTaskId}:edit`}},send);
+ assert.ok(sent.at(-1).payload.text.includes('عنوان جدید'));
+ await telegramAssistantUpdate(env,{callback_query:{id:'owner-cannot-toggle',message:{chat:chatA},from:actorA,data:`t:${sharedTaskId}:toggle`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(sharedTaskId).body).done,0);
+ await telegramAssistantUpdate(env,{callback_query:{id:'assignee-toggle',message:{chat:{id:222,type:'private'}},from:{id:222},data:`t:${sharedTaskId}:toggle`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(sharedTaskId).body).done,1);
+ const editingTask=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='task_edit' LIMIT 1").get(a.id);
+ await telegramAssistantUpdate(env,{callback_query:{id:'cancel-task-edit',message:{chat:chatA},from:actorA,data:`a:${editingTask.id}:cancel`}},send);
  console.log('PASS: Telegram private task list, complete, edit and confirmed delete');
  updates.push({update_id:100,message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۹ شب پیاده روی'}});
  await runTelegramMulti(env);

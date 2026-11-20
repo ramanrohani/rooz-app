@@ -12,10 +12,10 @@ const dateOf=(s:string)=>quickParse('ساعت ۱۲ ظهر برنامه '+s);
 const userSql="SELECT t.user_id FROM mu_telegram t JOIN mu_users u ON u.id=t.user_id WHERE t.chat_id=? AND u.verified=1";
 const visibleSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.kind='events' AND m.user_id=? AND s.active=1 AND (r.owner_id=? OR (s.kind='couple' AND json_extract(r.body,'$.shared')=1 AND json_extract(r.body,'$.visibility')='details'))";
 const ownSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND r.owner_id=? AND r.kind='events' AND m.user_id=? AND s.active=1";
-const taskSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND json_extract(r.body,'$.assignee')=?))";
-async function taskById(env:MultiEnv,user:string,id:string){return env.DB.prepare(taskSql).bind(id,user,user,user).first<any>()}
-async function listTasks(env:MultiEnv,user:string,chat:string,send:Send,completed=false){
- const rows=(await env.DB.prepare("SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND json_extract(r.body,'$.assignee')=?)) ORDER BY r.updated DESC LIMIT 100").bind(user,user,user).all<any>()).results.filter((r:any)=>Boolean(JSON.parse(r.body).done)===completed);
+const taskSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND (r.owner_id=? OR json_extract(r.body,'$.assignee')=?)))";
+async function taskById(env:MultiEnv,user:string,id:string){return env.DB.prepare(taskSql).bind(id,user,user,user,user).first<any>()}
+async function listTasks(env:MultiEnv,user:string,chat:string,send:Send,completed=false,overdue=false){
+ const day=key(today()),rows=(await env.DB.prepare("SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND json_extract(r.body,'$.assignee')=?)) ORDER BY r.updated DESC LIMIT 100").bind(user,user,user).all<any>()).results.filter((r:any)=>{const task=JSON.parse(r.body);return Boolean(task.done)===completed&&(!overdue||task.due&&task.due<day||task.remind_at&&Date.parse(task.remind_at)<Date.now())});
  if(!rows.length){await say(send,chat,completed?'کار انجام‌شده‌ای پیدا نشد.':'کاری در فهرستت نیست.');return}
  await say(send,chat,`${completed?'کارهای انجام‌شده':'کارهای انجام‌نشده'}\n`+rows.slice(0,25).map((r:any,i:number)=>{const v=JSON.parse(r.body);return `${i+1}. ${v.title}${v.due?' · '+v.due:''}`}).join('\n'),rows.slice(0,12).map((r:any)=>[{text:JSON.parse(r.body).title.slice(0,50),callback_data:`t:${r.id}:view`}]));
 }
@@ -70,7 +70,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   if(t){const [,id,op]=t,r=await taskById(env,user,id);if(!r){await say(send,chatId,'این کار در دسترس نیست.');return true}
    if(op==='view'){await taskDetail(env,user,chatId,id,send);return true}
    if(op==='toggle'){
-    const body=JSON.parse(r.body);body.done=body.done?0:1;
+    const body=JSON.parse(r.body);if(r.kind==='tasks'&&body.assignee!==user){await say(send,chatId,'انجام‌دادن این کار به مسئول آن سپرده شده است.');return true}body.done=body.done?0:1;
     const update=await db.prepare("UPDATE mu_records SET body=?,revision=revision+1,updated=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(JSON.stringify(body),Date.now(),id,r.revision,user).run();
     await say(send,chatId,update.meta.changes?body.done?'انجام‌شده ثبت شد.':'کار به فهرست انجام‌نشده‌ها برگشت.':'این کار تغییر کرده است.');return true;
    }
@@ -147,7 +147,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const busy=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined');
   const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
  }
- if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s));return true}
+ if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)||/کارهای عقب افتاده/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s),/عقب افتاده/.test(s));return true}
  if(s==='/start'||s.startsWith('/start ')||s==='/menu'||s==='منو'||s==='سلام'){await menu(env,user,chatId,send);return true}
  if(/یادم بنداز/.test(s)&&!/قبل یادم بنداز/.test(s)){
   if(!/ساعت\s*[0-9۰-۹]/.test(s)){await say(send,chatId,'چه ساعتی یادآوری کنم؟ جمله را با تاریخ و ساعت بفرست.');return true}
