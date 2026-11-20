@@ -25,6 +25,13 @@ async function taskDetail(env:MultiEnv,user:string,chat:string,id:string,send:Se
  if(r.owner_id===user)buttons.push([{text:'✏️ ویرایش',callback_data:`t:${id}:edit`},{text:'🗑 حذف',callback_data:`t:${id}:delete`}]);
  await say(send,chat,`${v.title}\n${v.due?'مهلت: '+v.due+'\n':''}${v.remind_at?'یادآوری: '+v.remind_at+'\n':''}${v.done?'انجام شده':'انجام نشده'}`,buttons);
 }
+async function menu(env:MultiEnv,user:string,chat:string,send:Send){
+ const paired=!!await coupleFor(env,user);
+ const buttons:any[][]=[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'➕ رویداد جدید',callback_data:'m:new'}],[{text:'✅ کارهای من',callback_data:'m:tasks'},{text:'🔔 یادآوری‌ها',callback_data:'m:reminders'}]];
+ if(paired)buttons.push([{text:'❤️ زمان مشترک',callback_data:'m:couple'}]);
+ buttons.push([{text:'⚙️ تنظیمات',callback_data:'m:settings'}]);
+ await say(send,chat,'روز · از منو انتخاب کن یا برنامه‌ات را با یک جملهٔ فارسی بنویس.',buttons);
+}
 async function pending(env:MultiEnv,user:string,chat:string,body:Pending){const id=crypto.randomUUID().replaceAll('-','');await env.DB.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) VALUES(?,?,?,?,?,2)').bind(id,user,chat,JSON.stringify(body),Date.now()+600000).run();return id}
 async function eventById(env:MultiEnv,user:string,id:string,own=false){return env.DB.prepare(own?ownSql:visibleSql+' AND r.id=?').bind(...(own?[id,user,user]:[user,user,id])).first<any>()}
 async function listEvents(env:MultiEnv,user:string,chat:string,send:Send,from:string,to:string){
@@ -56,10 +63,10 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  const chatId=String(chat.id),account=await env.DB.prepare(userSql).bind(chatId).first<any>();if(!account)return false;
  const user=account.user_id,db=env.DB,raw=msg?.text||'',s=normalize(raw);
  if(callback){
-  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete|accept|decline|propose)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|digest_on|digest_off)$/);
+  const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete|accept|decline|propose)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|new|reminders|couple|settings|digest_on|digest_off)$/);
   if(!v&&!t&&!a&&!m)return false;
   await send('answerCallbackQuery',{callback_query_id:callback.id});
-  if(m){const op=m[1];if(op==='today'){await listEvents(env,user,chatId,send,key(today()),key(today()));return true}if(op==='tasks'){await listTasks(env,user,chatId,send);return true}await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0").bind('telegram-digest:'+user,op==='digest_on'?1:0).run();await say(send,chatId,op==='digest_on'?'خلاصهٔ صبح فعال شد.':'خلاصهٔ صبح خاموش شد.');return true}
+  if(m){const op=m[1];if(op==='today'){await listEvents(env,user,chatId,send,key(today()),key(today()));return true}if(op==='tasks'){await listTasks(env,user,chatId,send);return true}if(op==='new'){await say(send,chatId,'مثلاً بنویس: «فردا ساعت ۸ شب شام، نیم ساعت قبل یادم بنداز». پیش از ثبت، پیش‌نمایش می‌دهم.');return true}if(op==='couple'){if(!await coupleFor(env,user)){await say(send,chatId,'اتصال دونفره فعال نیست.');return true}await say(send,chatId,'برای دیدن وقت آزاد مشترک، بگو «فردا با پارتنرم وقت آزاد داریم؟».');return true}if(op==='settings'||op==='reminders'){const pref=await db.prepare('SELECT count FROM mu_limits WHERE key=?').bind('telegram-digest:'+user).first<any>();await say(send,chatId,`خلاصهٔ برنامهٔ صبح: ${pref?.count?'روشن':'خاموش'}`,[[{text:'🔔 روشن',callback_data:'m:digest_on'},{text:'🔕 خاموش',callback_data:'m:digest_off'}]]);return true}await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0").bind('telegram-digest:'+user,op==='digest_on'?1:0).run();await say(send,chatId,op==='digest_on'?'خلاصهٔ صبح فعال شد.':'خلاصهٔ صبح خاموش شد.');return true}
   if(t){const [,id,op]=t,r=await taskById(env,user,id);if(!r){await say(send,chatId,'این کار در دسترس نیست.');return true}
    if(op==='view'){await taskDetail(env,user,chatId,id,send);return true}
    if(op==='toggle'){
@@ -141,7 +148,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
  }
  if(/^(کارهای من|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s));return true}
- if(s==='/start'||s==='/menu'||s==='منو'||s==='سلام'){await say(send,chatId,'روز · چه کاری انجام بدم؟',[[{text:'📅 برنامه امروز',callback_data:'m:today'},{text:'✅ کارهای من',callback_data:'m:tasks'}]]);return true}
+ if(s==='/start'||s.startsWith('/start ')||s==='/menu'||s==='منو'||s==='سلام'){await menu(env,user,chatId,send);return true}
  if(/یادم بنداز/.test(s)&&!/قبل یادم بنداز/.test(s)){
   if(!/ساعت\s*[0-9۰-۹]/.test(s)){await say(send,chatId,'چه ساعتی یادآوری کنم؟ جمله را با تاریخ و ساعت بفرست.');return true}
   const text='کار: '+s.replace('یادم بنداز','').trim();await telegramQuickUpdate(env,{message:{chat,from:actor,text}},send);return true;

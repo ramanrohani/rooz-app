@@ -212,6 +212,13 @@ try{
  assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(inviteId).body).invitation_status,'accepted');
  assert.equal(await telegramAssistantUpdate(env,{callback_query:{id:'unlinked',from:{id:333},message:{chat:{id:333,type:'private'}},data:`e:${inviteId}:view`}},send),false);
  console.log('PASS: shared invitation, explicit partner acceptance, replay rejection and unlinked privacy');
+ await telegramAssistantUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'/menu'}},send);
+ assert.ok(sent.at(-1).payload.reply_markup.inline_keyboard.flat().some(x=>x.text==='❤️ زمان مشترک'));
+ const soloId=[a.id,b.id,c.id].find(id=>id!==a.id&&id!==partnerId);
+ sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(soloId,'333');
+ await telegramAssistantUpdate(env,{message:{chat:{id:333,type:'private'},from:{id:333},text:'/menu'}},send);
+ assert.ok(!sent.at(-1).payload.reply_markup.inline_keyboard.flat().some(x=>x.text==='❤️ زمان مشترک'));
+ console.log('PASS: Telegram inline menu hides Couple options for Solo accounts');
  await telegramAssistantUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا با پارتنرم وقت آزاد داریم؟'}},send);
  assert.ok(sent.some(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')));
  assert.ok(!sent.filter(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')).some(x=>x.payload.text.includes('شام با باران')));
