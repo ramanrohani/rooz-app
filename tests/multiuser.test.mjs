@@ -181,6 +181,8 @@ try{
  assert.match(parseTelegramQuick('فردا ساعت هشت جلسه دارم').error||'',/صبح است یا شب/);
  assert.equal(parseTelegramQuick('۲۰۲۶/۱۱/۲۲ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
  assert.equal(parseTelegramQuick('۱۴۰۵/۰۹/۰۱ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
+ assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.date,parseTelegramQuick('فردا ساعت ۸ شب قرار دارم').draft?.date);
+ assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.start,'');
  console.log('PASS: conversational Persian numbers, solar/Gregorian dates and ambiguous time rejection');
  const sent=[];const send=async(method,payload)=>{sent.push({method,payload});return{}};
  sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(c.id,'222');
@@ -254,6 +256,13 @@ try{
  let actionId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1").get(a.id).id;
  await telegramAssistantUpdate(env,{callback_query:{id:'commit-edit',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
  assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(eId).body).title,'شام تازه');
+ const originalTime=JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(eId).body).start;
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'شام تازه رو بنداز پس فردا'}},send);
+ const moveId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='event_edit' ORDER BY expires DESC LIMIT 1").get(a.id).id;
+ await telegramAssistantUpdate(env,{callback_query:{id:'confirm-move',message:{chat:chatA},from:actorA,data:`a:${moveId}:confirm`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(eId).body).start,originalTime);
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'این هفته چه روزی سرم خلوته؟'}},send);
+ assert.ok(sent.at(-1).payload.text.startsWith('خلوت‌ترین روزهای این هفته'));
  await telegramAssistantUpdate(env,{callback_query:{id:'edit-replay',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
  await telegramAssistantUpdate(env,{callback_query:{id:'delete',message:{chat:chatA},from:actorA,data:`e:${eId}:delete`}},send);
  actionId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1").get(a.id).id;
@@ -321,6 +330,11 @@ try{
  assert.equal(sql.prepare('SELECT count FROM mu_limits WHERE key=?').get('telegram-digest:'+a.id).count,1);
  await sendDailyDigest(env,a.id,'111',send);
  assert.ok(sent.some(x=>x.payload.text?.startsWith('صبح بخیر!')));
+ const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'milestones',?,?)").run('33333333-3333-4333-8333-333333333333',sharedRecord.space_id,a.id,JSON.stringify({title:'سالگرد آزمایشی',date:dayKey,calendar:'gregory',annual:0}),Date.now());
+ const actualNow=Date.now;Date.now=()=>Date.parse(dayKey+'T08:01:00+03:30');
+ try{await runTelegramMulti(env);await runTelegramMulti(env)}finally{Date.now=actualNow}
+ assert.equal(messages.filter(m=>m.text==='روز | امروز سالگرد آزمایشی است.').length,2);
  console.log('PASS: Telegram snooze replay prevention, delayed delivery and optional daily digest');
  assert.equal((await telegramRequestMulti(request('/api/telegram',null,'','GET'),env)).status,401);
  console.log('PASS: Telegram owner-only task delivery and duplicate suppression; mocked email/Telegram transports');

@@ -14,11 +14,14 @@ export function parseTelegramQuick(input:string,base=today()):{draft?:Draft;erro
  const remind=s.match(/(?:نیم\s*ساعت|(?:۵|5|۱۵|15|۳۰|30|۶۰|60)\s*دقیقه|(?:یک|۱|1)\s*ساعت|(?:یک|۱|1)\s*روز)\s*قبل\s*(?:یادم\s*بنداز|یادآوری\s*کن)/);
  let reminder=0;if(remind){if(/نیم|۳۰|30/.test(remind[0]))reminder=30;else if(/۱۵|15/.test(remind[0]))reminder=15;else if(/۵|5/.test(remind[0]))reminder=5;else if(/روز/.test(remind[0]))reminder=1440;else reminder=60;s=s.replace(remind[0],'').replace(/[،,]\s*$/,'').trim()}
  else if(/یادم بنداز|یادآوری کن/.test(s))return{error:'زمان یادآوری را مشخص کن؛ مثلاً «۳۰ دقیقه قبل یادم بنداز».'};
- if(task&&!/ساعت\s*\d/.test(s)){
-  const title=s.replace(/^(امروز|فردا|پس فردا)\s*/,'').trim();if(!title)return{error:'عنوان کار را بنویس.'};
+ if(task&&!/ساعت\s*(?:\d|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده|یازده|دوازده)/.test(s)){
+  let due='';if(/امروز|فردا|شنبه|یکشنبه|دوشنبه|سهشنبه|چهارشنبه|پنجشنبه|جمعه|\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)){
+   const parsed=quickParse(s+' ساعت ۱۲ ظهر',base);if(parsed.error)return{error:parsed.error};due=parsed.draft!.date;
+  }
+  const title=s.replace(/^(پس فردا|فردا|امروز|شنبه|یکشنبه|دوشنبه|سهشنبه|چهارشنبه|پنجشنبه|جمعه|\d{4}[-/]\d{1,2}[-/]\d{1,2})\s*/,'').trim();if(!title)return{error:'عنوان کار را بنویس.'};
   if(recurring)return{error:'تکرار کار هنوز پشتیبانی نمی‌شود؛ برای رویداد تکرارشونده جمله را بدون «تسک» بفرست.'};
   if(reminder)return{error:'برای یادآوری کار، تاریخ و ساعت را هم بنویس.'};
-  return{draft:{kind:'task',title,date:'',start:'',end:'',repeat_rule:'none',repeat_until:'',reminder_minutes:0}};
+  return{draft:{kind:'task',title,date:due,start:'',end:'',repeat_rule:'none',repeat_until:'',reminder_minutes:0}};
  }
  const rawTime=s.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?/);if(rawTime&&Number(rawTime[1])<12&&!/(صبح|ظهر|عصر|شب)/.test(s))return{error:'ساعت صبح است یا شب؟ آن را در جمله مشخص کن.'};
  const parsed=quickParse(s,base);if(parsed.error)return{error:parsed.error};
@@ -53,7 +56,7 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
   const draft:Draft=JSON.parse(d.body),scope=d.shared?couple?.space_id:(await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(account.user_id).first<any>())?.space_id;
   if(!scope){await send('sendMessage',{chat_id:chat.id,text:'دسترسی این فضا تغییر کرده است.'});return}
   const kind=draft.kind==='task'?'personal_tasks':'events';if(d.shared&&kind!=='events')return;
-  const body=kind==='events'?{title:draft.title,date:draft.date,start:draft.start,end:draft.end,notes:'',category:'personal',color:'#baa6da',visibility:'details',shared:d.shared,repeat_rule:draft.repeat_rule,repeat_until:draft.repeat_until,reminder_minutes:draft.reminder_minutes,invitation_status:d.shared?'pending':'none'}:{title:draft.title,due:draft.date,remind_at:draft.date?new Date(Date.parse(draft.date+'T'+draft.start+':00+03:30')-draft.reminder_minutes*60000).toISOString():'',reminder_count:draft.reminder_minutes?1:0,interval_minutes:60,done:0};
+  const body=kind==='events'?{title:draft.title,date:draft.date,start:draft.start,end:draft.end,notes:'',category:'personal',color:'#baa6da',visibility:'details',shared:d.shared,repeat_rule:draft.repeat_rule,repeat_until:draft.repeat_until,reminder_minutes:draft.reminder_minutes,invitation_status:d.shared?'pending':'none'}:{title:draft.title,due:draft.date,remind_at:draft.reminder_minutes&&draft.date&&draft.start?new Date(Date.parse(draft.date+'T'+draft.start+':00+03:30')-draft.reminder_minutes*60000).toISOString():'',reminder_count:draft.reminder_minutes?1:0,interval_minutes:60,done:0};
   const rid=crypto.randomUUID();
   const result=await db.batch([
    db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND expires>? AND editing=0 RETURNING id').bind(id,account.user_id,String(chat.id),now),
