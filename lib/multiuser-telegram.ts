@@ -62,7 +62,9 @@ export async function runTelegramMulti(env:MultiEnv){
  if(!claim.meta.changes)return;
  try{
   const state=await db.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").first<any>();
-  const updates=await call(env,'getUpdates',{offset:state?.count||0,timeout:0,limit:50});
+  // Telegram remembers allowed_updates from earlier polling calls. The legacy
+  // bot requested only messages, so callbacks must be explicitly re-enabled.
+  const updates=await call(env,'getUpdates',{offset:state?.count||0,timeout:0,limit:50,allowed_updates:['message','callback_query']});
   for(const update of updates){
    const m=update.message,match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
    if(match&&m.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){

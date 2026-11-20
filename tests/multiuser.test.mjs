@@ -23,7 +23,7 @@ try{
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
- const mail=new Map();let messages=[],mailCount=0;
+ const mail=new Map(),updates=[];let messages=[],mailCount=0;
  globalThis.fetch=async(url,init)=>{
   const body=JSON.parse(init.body);
   if(url.includes('resend.com')){
@@ -32,7 +32,8 @@ try{
    if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
-  return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:url.endsWith('/getUpdates')?[]:{}});
+  if(url.endsWith('/getUpdates')){assert.deepEqual(body.allowed_updates,['message','callback_query']);return Response.json({ok:true,result:updates.splice(0)})}
+  return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:{}});
  };
  const request=(path,body,cookie='',method='POST')=>new Request('https://staging.test'+path,{method,headers:{Origin:'https://staging.test','Content-Type':'application/json',Cookie:cookie,...(body?{}:{})},...(body?{body:JSON.stringify(body)}:{})});
  async function auth(action,body,cookie=''){return authRequest(request('/api/auth/'+action,body,cookie),env)}
@@ -199,8 +200,20 @@ try{
  await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:222},text:'فردا ساعت ۸ شب تقلب'}},send);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=?').get(a.id).n,0);
  console.log('PASS: Telegram quick Persian preview, Solo scope and callback replay protection');
- await runTelegramMulti(env);await runTelegramMulti(env);
- assert.equal(messages.length,1);assert.equal(messages[0].chat_id,'111');
+ updates.push({update_id:100,message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۹ شب پیاده روی'}});
+ await runTelegramMulti(env);
+ const polledDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=?').get(a.id).id;
+ const countBefore=sql.prepare("SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind='events'").get(a.id).n;
+ const callback={from:{id:111},message:{chat:{id:111,type:'private'}},data:'q:'+polledDraft+':save'};
+ updates.push({update_id:101,callback_query:{...callback,id:'cb-polled-1'}});
+ await runTelegramMulti(env);
+ updates.push({update_id:102,callback_query:{...callback,id:'cb-polled-2'}});
+ await runTelegramMulti(env);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind='events'").get(a.id).n,countBefore+1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_telegram_drafts WHERE id=?").get(polledDraft).n,0);
+ assert.ok(messages.some(m=>m.text==='در روز ثبت شد.'));
+ console.log('PASS: Cron polling receives Telegram callbacks, persists the event once and rejects replay');
+ assert.equal(messages.filter(m=>m.text?.startsWith('روز | یادآوری')).length,1);
  assert.equal((await telegramRequestMulti(request('/api/telegram',null,'','GET'),env)).status,401);
  console.log('PASS: Telegram owner-only task delivery and duplicate suppression; mocked email/Telegram transports');
  // Adapter compatibility and failure paths use synthetic values only.

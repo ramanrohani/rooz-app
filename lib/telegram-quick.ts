@@ -25,6 +25,7 @@ export function parseTelegramQuick(input:string,base=today()):{draft?:Draft;erro
  const parsed=quickParse(s,base);if(parsed.error)return{error:parsed.error};
  if(parsed.warnings?.some(w=>/تاریخ مشخص نشده/.test(w)))return{error:'روز رویداد را مشخص کن.'};
  const e=parsed.draft!;
+ if(recurring&&e.date===key(base)&&minutes(e.start)<=minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())))e.date=key(add(base,7));
  let title=e.title.replace(/^(هر\s*)?(جمعه|شنبه|یکشنبه|دوشنبه|سهشنبه|چهارشنبه|پنجشنبه)\s*/,'').replace(/[,،]\s*$/,'').trim();
  title=title.replace(/\s*دارم$/,'').trim();if(!title||title==='برنامهٔ جدید')return{error:'عنوان برنامه را مشخص کن.'};
  if(e.date<key(base)||e.date===key(base)&&minutes(e.start)<=minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())))return{error:'برای برنامه زمان آینده را وارد کن.'};
