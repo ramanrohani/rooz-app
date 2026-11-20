@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-telegram','telegram-quick']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','telegram-quick','telegram-assistant','multiuser-telegram']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -20,6 +20,7 @@ try{
  const {dataRequest,coupleFor}=await import(temp+'/multiuser-data.mjs');
  const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
  const {parseTelegramQuick,telegramQuickUpdate}=await import(temp+'/telegram-quick.mjs');
+ const {telegramAssistantUpdate}=await import(temp+'/telegram-assistant.mjs');
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
@@ -200,6 +201,26 @@ try{
  await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:222},text:'فردا ساعت ۸ شب تقلب'}},send);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=?').get(a.id).n,0);
  console.log('PASS: Telegram quick Persian preview, Solo scope and callback replay protection');
+ const eId=sql.prepare("SELECT id FROM mu_records WHERE owner_id=? AND kind='events' AND json_extract(body,'$.title')='شام مشترک'").get(a.id).id;
+ const chatA={id:111,type:'private'},actorA={id:111};
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'برنامه فردا'}},send);
+ assert.ok(sent.some(x=>x.payload.text?.includes('برنامه‌ها')));
+ await telegramAssistantUpdate(env,{callback_query:{id:'view',message:{chat:chatA},from:actorA,data:`e:${eId}:view`}},send);
+ await telegramAssistantUpdate(env,{callback_query:{id:'edit',message:{chat:chatA},from:actorA,data:`e:${eId}:edit`}},send);
+ await telegramAssistantUpdate(env,{message:{chat:chatA,from:actorA,text:'عنوان: شام تازه'}},send);
+ let actionId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1").get(a.id).id;
+ await telegramAssistantUpdate(env,{callback_query:{id:'commit-edit',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(eId).body).title,'شام تازه');
+ await telegramAssistantUpdate(env,{callback_query:{id:'edit-replay',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
+ await telegramAssistantUpdate(env,{callback_query:{id:'delete',message:{chat:chatA},from:actorA,data:`e:${eId}:delete`}},send);
+ actionId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1").get(a.id).id;
+ await telegramAssistantUpdate(env,{callback_query:{id:'cancel-delete',message:{chat:chatA},from:actorA,data:`a:${actionId}:cancel`}},send);
+ assert.ok(sql.prepare('SELECT id FROM mu_records WHERE id=?').get(eId));
+ await telegramAssistantUpdate(env,{callback_query:{id:'delete-again',message:{chat:chatA},from:actorA,data:`e:${eId}:delete`}},send);
+ actionId=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 ORDER BY expires DESC LIMIT 1").get(a.id).id;
+ await telegramAssistantUpdate(env,{callback_query:{id:'commit-delete',message:{chat:chatA},from:actorA,data:`a:${actionId}:confirm`}},send);
+ assert.equal(sql.prepare('SELECT id FROM mu_records WHERE id=?').get(eId),undefined);
+ console.log('PASS: Telegram event list, owner-only edit, confirmation, cancellation and deletion');
  updates.push({update_id:100,message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۹ شب پیاده روی'}});
  await runTelegramMulti(env);
  const polledDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=?').get(a.id).id;
