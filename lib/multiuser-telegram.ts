@@ -2,6 +2,7 @@ import {currentUser,readBody,digest,randomToken,reply,type MultiEnv} from './mul
 import {coupleFor,dataRequest} from './multiuser-data';
 import {expandEvents} from './features';
 import {telegramDate} from './telegram';
+import {telegramQuickUpdate} from './telegram-quick';
 
 async function call(env:MultiEnv,method:string,body:unknown){
  if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
@@ -67,6 +68,7 @@ export async function runTelegramMulti(env:MultiEnv){
    if(match&&m.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
     try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),now).run()}catch{ /* A chat can belong to only one account. */ }
    }
+   try{await telegramQuickUpdate(env,update,(method,body)=>call(env,method,body))}catch{console.error('Telegram quick update failed');break}
    await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-offset',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(update.update_id+1).run();
   }
   let cursorUpdated=-1,cursorId='';
@@ -101,6 +103,6 @@ export async function runTelegramMulti(env:MultiEnv){
    }
   }
   }
-  await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_deliveries WHERE sent_at<?').bind(now-90*86400000)]);
+  await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_deliveries WHERE sent_at<?').bind(now-90*86400000),db.prepare('DELETE FROM mu_telegram_drafts WHERE expires<?').bind(now)]);
  }finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease'").run()}
 }

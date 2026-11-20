@@ -5,11 +5,11 @@ import {tmpdir} from 'node:os';
 import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-telegram']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-telegram','telegram-quick']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));
+ const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));sql.exec(readFileSync('staging-migrations/0003_telegram_drafts.sql','utf8'));
  const db={
   prepare(query){
    let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){const r=sql.prepare(query).run(...params);return {meta:{changes:Number(r.changes)}}}};
@@ -17,8 +17,9 @@ try{
   async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const result=[];for(const statement of statements)result.push(await statement.run());sql.exec('COMMIT');return result}catch(error){sql.exec('ROLLBACK');throw error}}
  };
  const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await import(temp+'/multiuser-auth.mjs');
- const {dataRequest}=await import(temp+'/multiuser-data.mjs');
+ const {dataRequest,coupleFor}=await import(temp+'/multiuser-data.mjs');
  const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
+ const {parseTelegramQuick,telegramQuickUpdate}=await import(temp+'/telegram-quick.mjs');
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
@@ -171,6 +172,33 @@ try{
  const now=Date.now(),body=JSON.parse(personal.body);body.remind_at=new Date(now).toISOString();body.reminder_count=2;body.interval_minutes=15;
  sql.prepare('UPDATE mu_records SET body=? WHERE id=?').run(JSON.stringify(body),personal.id);
  sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(a.id,'111');
+ const parsed=parseTelegramQuick('فردا ساعت ۸ شب شام با باران، نیم ساعت قبل یادم بنداز');
+ assert.equal(parsed.draft?.start,'20:00');assert.equal(parsed.draft?.reminder_minutes,30);
+ assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ ورزش دارم').draft,undefined);
+ assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ صبح ورزش دارم').draft?.repeat_rule,'weekly');
+ const sent=[];const send=async(method,payload)=>{sent.push({method,payload});return{}};
+ sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(c.id,'222');
+ const chat={id:222,type:'private'},from={id:222};
+ await telegramQuickUpdate(env,{message:{chat,from,text:'فردا ساعت ۸ شب شام با باران، نیم ساعت قبل یادم بنداز'}},send);
+ const draftRow=sql.prepare('SELECT * FROM mu_telegram_drafts WHERE user_id=?').get(c.id);
+ assert.equal(JSON.parse(draftRow.body).title,'شام با باران');
+ assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard[0][0].text,'✅ ثبت');
+ assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard.length,1);
+ await telegramQuickUpdate(env,{callback_query:{id:'cb1',from,message:{chat},data:'q:'+draftRow.id+':save'}},send);
+ assert.equal(sql.prepare(`SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind=? AND json_extract(body,'$.title')=?`).get(c.id,'events','شام با باران').n,1);
+ await telegramQuickUpdate(env,{callback_query:{id:'cb2',from,message:{chat},data:'q:'+draftRow.id+':save'}},send);
+ assert.equal(sql.prepare(`SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind=? AND json_extract(body,'$.title')=?`).get(c.id,'events','شام با باران').n,1);
+ await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۸ شب شام مشترک'}},send);
+ const sharedDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=?').get(a.id).id;
+ await telegramQuickUpdate(env,{callback_query:{id:'cb3',from:{id:111},message:{chat:{id:111,type:'private'}},data:'q:'+sharedDraft+':shared'}},send);
+ await telegramQuickUpdate(env,{callback_query:{id:'cb4',from:{id:111},message:{chat:{id:111,type:'private'}},data:'q:'+sharedDraft+':save'}},send);
+ const sharedRecord=sql.prepare(`SELECT body,space_id FROM mu_records WHERE owner_id=? AND kind='events' AND json_extract(body,'$.title')='شام مشترک'`).get(a.id);
+ assert.equal(JSON.parse(sharedRecord.body).shared,1);
+ assert.equal(JSON.parse(sharedRecord.body).invitation_status,'pending');
+ assert.equal(sharedRecord.space_id,(await coupleFor(env,a.id)).space_id);
+ await telegramQuickUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:222},text:'فردا ساعت ۸ شب تقلب'}},send);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=?').get(a.id).n,0);
+ console.log('PASS: Telegram quick Persian preview, Solo scope and callback replay protection');
  await runTelegramMulti(env);await runTelegramMulti(env);
  assert.equal(messages.length,1);assert.equal(messages[0].chat_id,'111');
  assert.equal((await telegramRequestMulti(request('/api/telegram',null,'','GET'),env)).status,401);
