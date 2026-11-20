@@ -1,6 +1,7 @@
 import {quickParse,normalize} from './features';
 import {today,add,key,minutes} from './calendar';
 import {coupleFor} from './multiuser-data';
+import {rateLimit} from './multiuser-auth';
 import type {MultiEnv} from './multiuser-auth';
 
 type Draft={kind:'event'|'task';title:string;date:string;start:string;end:string;repeat_rule:string;repeat_until:string;reminder_minutes:number};
@@ -43,6 +44,7 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
  if(callback){
   const match=typeof callback.data==='string'?callback.data.match(/^q:([a-f0-9]{32}):(save|edit|cancel|solo|shared)$/):null;
   if(!match)return;
+  if(!await rateLimit(env,'telegram-buttons:'+account.user_id,60,60000)){await send('answerCallbackQuery',{callback_query_id:callback.id,text:'کمی بعد دوباره تلاش کن.'});return}
   await send('answerCallbackQuery',{callback_query_id:callback.id});
   const [_,id,action]=match,d=await db.prepare('SELECT * FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND expires>?').bind(id,account.user_id,String(chat.id),now).first<any>();
   if(!d){await send('sendMessage',{chat_id:chat.id,text:'این پیش‌نویس منقضی شده یا قبلاً ثبت شده است.'});return}

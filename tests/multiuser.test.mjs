@@ -301,6 +301,13 @@ try{
  const editingTask=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='task_edit' LIMIT 1").get(a.id);
  await telegramAssistantUpdate(env,{callback_query:{id:'cancel-task-edit',message:{chat:chatA},from:actorA,data:`a:${editingTask.id}:cancel`}},send);
  console.log('PASS: Telegram private task list, complete, edit and confirmed delete');
+ const buttonKey=await digest('telegram-buttons:'+a.id);
+ sql.prepare("INSERT INTO mu_limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires").run(buttonKey,60,Date.now()+60000);
+ await telegramAssistantUpdate(env,{callback_query:{id:'limited-button',message:{chat:chatA},from:actorA,data:'m:tasks'}},send);
+ assert.equal(sent.at(-1).method,'answerCallbackQuery');
+ assert.match(sent.at(-1).payload.text,/کمی بعد/);
+ sql.prepare('DELETE FROM mu_limits WHERE key=?').run(buttonKey);
+ console.log('PASS: Telegram callback rate limit acknowledges and blocks excess actions');
  updates.push({update_id:100,message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا ساعت ۹ شب پیاده روی'}});
  await runTelegramMulti(env);
  const polledDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=?').get(a.id).id;
