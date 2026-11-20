@@ -33,7 +33,7 @@ try{
    if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
-  if(url.endsWith('/getUpdates')){assert.deepEqual(body.allowed_updates,['message','callback_query']);return Response.json({ok:true,result:updates.splice(0)})}
+  if(url.endsWith('/getUpdates')){assert.deepEqual(body.allowed_updates,['message','callback_query']);return Response.json({ok:true,result:updates.splice(0,body.limit)})}
   return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:{}});
  };
  const request=(path,body,cookie='',method='POST')=>new Request('https://staging.test'+path,{method,headers:{Origin:'https://staging.test','Content-Type':'application/json',Cookie:cookie,...(body?{}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -266,6 +266,19 @@ try{
  taskDraft=sql.prepare('SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=0 ORDER BY expires DESC LIMIT 1').get(soloId);await pressSolo(`q:${taskDraft.id}:cancel`);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE id=?').get(taskDraft.id).n,0);
  console.log('PASS: event/task detail, reminder, snooze, completion, back, quick edit/cancel, confirmation and replay');
+ await pressSolo('m:new_task');assert.match(sent.at(-1).payload.text,/عنوان کار/);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=? AND editing=6').get(soloId).n,1);
+ await sendSolo('فردا قبض تلفن را پرداخت کنم');
+ const guidedTask=sql.prepare('SELECT * FROM mu_telegram_drafts WHERE user_id=? AND editing=0 ORDER BY expires DESC LIMIT 1').get(soloId);
+ assert.equal(JSON.parse(guidedTask.body).kind,'task');assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard[0][0].text,'✅ ثبت');
+ await pressSolo(`q:${guidedTask.id}:save`);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind='personal_tasks' AND json_extract(body,'$.title') LIKE '%قبض تلفن%'").get(soloId).n,1);
+ await pressSolo('m:new_task');await pressSolo('b:menu');
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE user_id=? AND editing=6').get(soloId).n,0);
+ console.log('PASS: guided task creation from inline menu and cancellation');
+ assert.equal(await sendSolo('شنبه چه برنامه‌ای دارم؟'),true);
+ assert.match(sent.at(-1).payload.text,/برنامه|تاریخ/);
+ console.log('PASS: conversational date-first calendar query');
  await telegramAssistantUpdate(env,{message:{chat:{id:111,type:'private'},from:{id:111},text:'فردا با پارتنرم وقت آزاد داریم؟'}},send);
  assert.ok(sent.some(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')));
  assert.ok(!sent.filter(x=>x.payload.text?.startsWith('زمان‌های آزاد مشترک')).some(x=>x.payload.text.includes('شام با باران')));
@@ -366,6 +379,26 @@ try{
  assert.equal(sql.prepare("SELECT count(*) n FROM mu_telegram_drafts WHERE id=?").get(polledDraft).n,0);
  assert.ok(messages.some(m=>m.text==='در روز ثبت شد.'));
  console.log('PASS: Cron polling receives Telegram callbacks, persists the event once and rejects replay');
+ const lastPoll=sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-last-poll'").get();assert.ok(lastPoll.count>0);
+ sql.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-reminder-lease',123,?) ON CONFLICT(key) DO UPDATE SET count=123,expires=excluded.expires").run(Date.now()+180000);
+ for(let i=0;i<120;i++)updates.push({update_id:1000+i,edited_message:{chat:{id:111,type:'private'}}});
+ const backlogStarted=performance.now();
+ await runTelegramMulti(env);
+ const backlogMs=Math.round(performance.now()-backlogStarted);
+ assert.equal(updates.length,0);assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").get().count,1120);
+ assert.equal(sql.prepare("SELECT expires FROM mu_limits WHERE key='telegram-lease'").get().expires,0);
+ sql.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-reminder-lease'").run();
+ const previousFetch=globalThis.fetch,previousLog=console.error,failures=[];console.error=(...parts)=>failures.push(parts.join(' '));
+ globalThis.fetch=async(url,init)=>url.endsWith('/getUpdates')?Response.json({ok:false},{status:409}):previousFetch(url,init);
+ try{await runTelegramMulti(env)}finally{globalThis.fetch=previousFetch;console.error=previousLog}
+ assert.ok(failures.some(line=>line.includes('409')));
+ assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-last-poll-error'").get().count,409);
+ assert.equal(sql.prepare("SELECT expires FROM mu_limits WHERE key='telegram-lease'").get().expires,0);
+ assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").get().count,1120);
+ updates.push({update_id:1120,message:{chat:{id:333,type:'private'},from:{id:333},text:'سلام',date:Math.floor(Date.now()/1000)-3}});
+ await runTelegramMulti(env);
+ assert.ok(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-last-message-lag'").get().count>=3000);
+ console.log('PASS: four-batch polling drains 120 mocked updates in '+backlogMs+' ms, lease isolation, safe 409 diagnosis and offset retention');
  assert.equal(messages.filter(m=>m.text?.startsWith('روز | یادآوری')).length,1);
  const snooze=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='snooze' ORDER BY expires DESC LIMIT 1").get(a.id);
  assert.ok(snooze);
