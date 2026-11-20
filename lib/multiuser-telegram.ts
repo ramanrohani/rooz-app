@@ -9,7 +9,7 @@ import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
 async function call(env:MultiEnv,method:string,body:unknown){
  if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
- const result:any=await response.json();if(!result.ok)throw Error('تلگرام پاسخ نداد.');return result.result;
+ const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
 }
 const digits=(value:string)=>value.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 export async function telegramRequestMulti(req:Request,env:MultiEnv){
@@ -18,7 +18,11 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
   const response=await dataRequest(req,env),data:any=await response.json();return reply({moods:data.moods||[]});
  }
  const db=env.DB,account=await db.prepare('SELECT chat_id FROM mu_telegram WHERE user_id=?').bind(user.id).first<any>();
- if(req.method==='GET')return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id});
+ if(req.method==='GET'){
+  const rows=(await db.prepare("SELECT key,count,expires FROM mu_limits WHERE key IN ('telegram-offset','telegram-lease','telegram-last-poll','telegram-last-message-lag','telegram-last-poll-error')").all<any>()).results;
+  const status=Object.fromEntries(rows.map(row=>[row.key,row]));
+  return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id,polling:{offset:status['telegram-offset']?.count||0,lastPollAt:status['telegram-last-poll']?.count||null,lastMessageLagMs:status['telegram-last-message-lag']?.count??null,leaseUntil:status['telegram-lease']?.expires||0,lastErrorCode:status['telegram-last-poll-error']?.count||null}});
+ }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  const b:any=await readBody(req);if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
  if(b.action==='mood'){
@@ -60,21 +64,45 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
 export async function runTelegramMulti(env:MultiEnv){
  if(!env.TELEGRAM_BOT_TOKEN)return;
  const db=env.DB,now=Date.now();
- const claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-lease',1,?) ON CONFLICT(key) DO UPDATE SET expires=excluded.expires WHERE expires<?").bind(now+180000,now).run();
- if(!claim.meta.changes)return;
+ const pollOwner=crypto.getRandomValues(new Uint32Array(1))[0],claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-lease',?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires WHERE expires<?").bind(pollOwner,now+180000,now).run();
+ if(claim.meta.changes){
  try{
   const state=await db.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").first<any>();
   // Telegram remembers allowed_updates from earlier polling calls. The legacy
   // bot requested only messages, so callbacks must be explicitly re-enabled.
-  const updates=await call(env,'getUpdates',{offset:state?.count||0,timeout:0,limit:50,allowed_updates:['message','callback_query']});
-  for(const update of updates){
+  let offset=state?.count||0,lastLag:number|null=null;
+  for(let batch=0;batch<4;batch++){
+   const updates=await call(env,'getUpdates',{offset,timeout:0,limit:50,allowed_updates:['message','callback_query']});
+   let failed=false;
+   for(const update of updates){
    const m=update.message,match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
    if(match&&m.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
     try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),now).run()}catch{ /* A chat can belong to only one account. */ }
    }
-    try{const send=(method:string,body:any)=>call(env,method,body);if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send)}catch{console.error('Telegram update failed');break}
+    try{const send=(method:string,body:any)=>call(env,method,body);if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send)}catch(error){console.error('Telegram update failed:',error instanceof Error?error.name:'unknown');failed=true;break}
    await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-offset',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(update.update_id+1).run();
+   offset=update.update_id+1;
+   if(Number.isFinite(m?.date)&&m.date>0)lastLag=Math.max(0,Date.now()-m.date*1000);
+   }
+   if(failed||updates.length<50)break;
   }
+  await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(Date.now()).run();
+  await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll-error',0,0) ON CONFLICT(key) DO UPDATE SET count=0").run();
+  if(lastLag!==null)await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-message-lag',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(lastLag).run();
+ }catch(error){
+  const code=error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
+  await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll-error',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(code).run();
+  console.error('Telegram polling failed:',code);
+ }
+ finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease' AND count=?").bind(pollOwner).run()}
+ }
+ await runTelegramReminders(env);
+}
+async function runTelegramReminders(env:MultiEnv){
+ const db=env.DB,now=Date.now();
+ const owner=crypto.getRandomValues(new Uint32Array(1))[0],claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-reminder-lease',?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires WHERE expires<?").bind(owner,now+180000,now).run();
+ if(!claim.meta.changes)return;
+ try{
   let cursorUpdated=-1,cursorId='';
   while(true){
   const rows=(await db.prepare("SELECT r.*,t.chat_id FROM mu_records r JOIN mu_telegram t ON t.user_id=r.owner_id JOIN mu_members m ON m.user_id=r.owner_id AND m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE s.active=1 AND t.chat_id IS NOT NULL AND r.kind IN ('events','personal_tasks') AND (r.updated>? OR (r.updated=? AND r.id>?)) ORDER BY r.updated,r.id LIMIT 100").bind(cursorUpdated,cursorUpdated,cursorId).all<any>()).results;
@@ -130,5 +158,5 @@ export async function runTelegramMulti(env:MultiEnv){
    }
   }
   await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_deliveries WHERE sent_at<?').bind(now-90*86400000),db.prepare('DELETE FROM mu_telegram_drafts WHERE expires<?').bind(now)]);
- }finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease'").run()}
+ }finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-reminder-lease' AND count=?").bind(owner).run()}
 }
