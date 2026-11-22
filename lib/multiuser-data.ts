@@ -19,7 +19,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const safeMembers=members.map((m:any)=>({id:m.id,name:m.name,slot:m.id===user.id?1:2,available_start:m.available_start,available_end:m.available_end,free_until:m.free_until}));
   const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
-  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
+  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
   const page=records.slice(0,500),data:any={me:user.id,members:safeMembers,events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    const value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
@@ -58,6 +58,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(!couple||b.confirm!==true)return reply({error:'تأیید قطع اتصال لازم است.'},400);
   await db.batch([
    db.prepare('DELETE FROM mu_invites WHERE owner IN (SELECT user_id FROM mu_members WHERE space_id=?)').bind(couple.space_id),
+   db.prepare("DELETE FROM mu_records WHERE kind='cycle_consent' AND body=json_quote(?)").bind(couple.space_id),
    db.prepare('UPDATE mu_spaces SET active=0 WHERE id=?').bind(couple.space_id),
    db.prepare('DELETE FROM mu_members WHERE space_id=?').bind(couple.space_id)
   ]);

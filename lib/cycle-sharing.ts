@@ -15,13 +15,22 @@ export async function share(env:MultiEnv,owner:string,enabled:boolean){
  return !!result.meta.changes;
 }
 export async function partnerSummary(env:MultiEnv,viewer:string){
- const grant=await env.DB.prepare(`SELECT r.owner_id FROM mu_records r JOIN mu_members m ON m.user_id=r.owner_id AND m.kind='couple'
+ // Read the consent and the limited cycle columns in the same database snapshot.
+ const result=await env.DB.prepare(`SELECT c.start_date,c.end_date,
+ COALESCE(settings.show_dots,1) AS show_dots,
+ COALESCE(settings.cycle_length,28) AS cycle_length,
+ COALESCE(settings.period_length,5) AS period_length
+ FROM mu_records r JOIN mu_members m ON m.user_id=r.owner_id AND m.kind='couple'
  JOIN mu_private_preferences p ON p.user_id=m.user_id AND p.gender='female'
- WHERE r.kind='cycle_consent' AND r.body=json_quote(m.space_id) AND m.space_id=(${pairQuery}) AND r.owner_id<>?`).bind(viewer,viewer).first<{owner_id:string}>();
- if(!grant)return null;
- const settings=await env.DB.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(grant.owner_id).first<any>()||{enabled:true,show_dots:true,cycle_length:28,period_length:5};
- if(!settings.enabled)return null;
- const logs=(await env.DB.prepare('SELECT start_date,end_date FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 8').bind(grant.owner_id).all<CycleLog>()).results;
+ LEFT JOIN mu_cycle_settings settings ON settings.user_id=m.user_id
+ LEFT JOIN mu_period_cycles c ON c.user_id=m.user_id
+ WHERE r.kind='cycle_consent' AND r.body=json_quote(m.space_id) AND m.space_id=(${pairQuery})
+ AND r.owner_id<>? AND COALESCE(settings.enabled,1)=1
+ ORDER BY c.start_date DESC LIMIT 8`).bind(viewer,viewer).all<CycleLog&{show_dots:number;cycle_length:number;period_length:number}>();
+ const [first]=result.results;
+ if(!first)return null;
+ const settings={enabled:true,show_dots:!!first.show_dots,cycle_length:first.cycle_length,period_length:first.period_length};
+ const logs=result.results.filter(row=>row.start_date);
  const now=today(),date=key(now),active=logs.find(l=>!l.end_date);
  return {period:countdown(logs,settings,date,false),ovulation:countdown(logs,settings,date,true),activeDay:active?1+(Date.parse(date)-Date.parse(active.start_date))/86400000:null,marks:cycleMarks(logs,settings,date,key(add(now,90))).marks};
 }

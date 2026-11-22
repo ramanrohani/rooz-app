@@ -78,6 +78,15 @@ try{
  await post(cookies[0],{action:'share',enabled:true});
  sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='couple'").run();
  assert.equal(await summary(),null);
+ sql.prepare("DELETE FROM mu_members WHERE space_id='couple'").run();
+ sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES('new-couple','couple')").run();
+ for(const id of ['user-0','user-1'])sql.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,'new-couple','couple')").run(id);
+ assert.equal(await summary(),null,'sharing must be enabled again after reconnection');
+ assert.equal((await post(cookies[0],{action:'share',enabled:true})).status,200);
+ const disconnect=await dataRequest(new Request(env.APP_ORIGIN+'/api/calendar',{method:'POST',headers:{Cookie:cookies[1],Origin:env.APP_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify({action:'disconnect',confirm:true})}),env);
+ assert.equal(disconnect.status,200);
+ assert.equal(await summary(),null);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_records WHERE kind='cycle_consent'").get().n,0);
  const calendar=await dataRequest(new Request('https://therealraman.shop/api/calendar',{headers:{Cookie:cookies[1]}}),env);
  assert.equal(JSON.stringify(await calendar.json()).includes('2026-04-02'),false);
  assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);
