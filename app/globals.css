@@ -189,6 +189,33 @@ input::-webkit-date-and-time-value{min-width:0;text-align:center}input::-webkit-
 :root[data-theme] :is(.install-icon,.soft-icon,.avatar,.large-avatar,.modal-icon,.event-owner,.step-number){background:var(--elevated);color:var(--accent);border-color:var(--line)}
 :root[data-theme] :is(input,select,textarea,.segments,.person-filters,.participation,.week-strip>button,.month-day,.timeline-track,.empty){background:var(--elevated);color:var(--ink);border-color:var(--line)}
 :root[data-theme] :is(.segments button.active,.person-filters button.active,.participation button.selected,.sidebar nav button.active,.period-step,.mood-grid button.active){background:var(--elevated);color:var(--accent);border-color:var(--accent)}
+
+/* Private cycle markers sit below the date and above the existing event dots. */
+.month-day>.cycle-dots{display:flex;width:100%;height:8px;gap:3px;align-items:center;justify-content:center;margin-top:4px;background:none;border:0}
+.cycle-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:#ed807e}
+.cycle-dot.period,.cycle-dot.predicted-period{background:#ed807e}
+.cycle-dot.predicted-period{opacity:.55;border:1px dashed #fff8}
+.cycle-dot.pms{background:#eda3c2}
+.cycle-dot.fertile{background:#e9cf73}
+.cycle-dot.ovulation{background:#ffde68;box-shadow:0 0 0 1px #fff9}
+.cycle-day-detail{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px;margin:10px 0;color:var(--ink)}
+.cycle-day-detail span,.cycle-legend span{display:inline-flex;align-items:center;gap:5px;font-size:12px}
+.cycle-day-detail small{color:var(--muted);width:100%}
+.cycle-settings h2{display:flex;align-items:center;gap:8px}
+.cycle-controls,.cycle-form{display:grid;gap:12px;margin-top:18px}
+.cycle-check,.cycle-symptoms label{display:flex;align-items:center;gap:8px;min-height:38px}
+.cycle-check input,.cycle-symptoms input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.cycle-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.cycle-warning{border:1px solid var(--line);border-radius:10px;padding:12px;line-height:1.9}
+.cycle-symptoms{border:1px solid var(--line);border-radius:12px;display:flex;flex-wrap:wrap;gap:6px 14px;padding:12px}
+.cycle-symptoms legend{padding:0 6px}
+.cycle-actions,.cycle-history>div,.cycle-history>div>div,.cycle-erase{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cycle-actions .primary{width:auto;margin:0}
+.cycle-history>div{justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+.cycle-history button{min-height:38px;border:1px solid var(--line);border-radius:9px;background:var(--elevated);color:var(--ink);padding:6px 10px}
+.cycle-erase{margin-top:24px;border-top:1px solid var(--line);padding-top:18px}
+.cycle-erase p{width:100%}
+@media(max-width:480px){.month-day{min-height:78px;padding:4px 1px}.month-day>.cycle-dots{margin-top:2px}.cycle-settings .form-row{flex-direction:column}.cycle-settings .form-row label{width:100%}.cycle-day-detail{gap:7px}.cycle-dot{width:5px;height:5px}}
 :root[data-theme] :is(.week-strip>button.selected,.primary,.brand-mark,.fab,.reminder-banner){background:var(--accent);color:var(--bg)}
 :root[data-theme] .primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
 :root[data-theme] :is(.install-card p,.mobile-nav button,.eyebrow,.icon-button){color:var(--muted)}

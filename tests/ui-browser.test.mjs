@@ -19,7 +19,7 @@ try{
    const page=await browser.newPage({viewport:{width,height:950}});let active=couple;
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    const data=()=>({me:'a',couple:active?'shared':null,members:[{id:'a',slot:1,name:'آزمایش شخصی',available_start:'09:00',available_end:'22:00'},...(active?[{id:'b',slot:2,name:'همراه آزمایشی',available_start:'09:00',available_end:'22:00'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],syncedAt:new Date().toISOString()});
-   await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
+   await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('/api/cycle')?{settings:{enabled:couple,show_dots:true,cycle_length:28,period_length:5},logs:couple?[{id:'synthetic',start_date:new Date().toISOString().slice(0,10),end_date:new Date().toISOString().slice(0,10),flow:'',mood:'',symptoms:[]}]:[]}:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    const nav=width<768?page.locator('.bottom-nav'):page.locator('.sidebar nav');
@@ -31,6 +31,9 @@ try{
    }
    await page.getByRole('button',{name:'بنفش',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
+   await nav.getByRole('button',{name:'تقویم',exact:true}).click();
+   await page.getByRole('button',{name:'ماه',exact:true}).click();
+   assert.equal(await page.locator('.cycle-dots .period').count()>0,couple,'cycle marker only on opted-in account');
    await nav.getByRole('button',{name:'روز من',exact:true}).click();
    if(await page.locator('.fab').isVisible())await page.locator('.fab').click();else await page.locator('.sidebar').getByRole('button',{name:'رویداد جدید',exact:true}).click();
    await page.locator('dialog').waitFor({state:'visible'});

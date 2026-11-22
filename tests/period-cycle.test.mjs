@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import ts from 'typescript';
+
+const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
+try{
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','multiuser-cycle']){
+  const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
+  writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+ }
+ const {cycleMarks,validCycleDate}=await import(temp+'/period-cycle.mjs');
+ const {parts,parse}=await import(temp+'/calendar.mjs');
+ assert.equal(validCycleDate('2026-02-29'),false);
+ const settings={enabled:true,show_dots:true,cycle_length:28,period_length:5};
+ const log={id:'one',start_date:'2026-04-01',end_date:'2026-04-05',flow:'medium',symptoms:['درد'],mood:'خوب'};
+ let result=cycleMarks([log],settings,'2026-04-01','2026-05-31');
+ assert.deepEqual(result.marks['2026-04-01'],['period']);
+ assert.deepEqual(result.marks['2026-04-29'],['predicted-period']);
+ assert.deepEqual(result.marks['2026-04-15'],['ovulation']);
+ assert.deepEqual(result.marks['2026-04-10'],['fertile']);
+ assert.deepEqual(result.marks['2026-04-22'],['pms']);
+ assert.deepEqual(cycleMarks([log],{...settings,enabled:false},'2026-04-01','2026-05-31').marks,{});
+ assert.deepEqual(cycleMarks([log],{...settings,show_dots:false},'2026-04-01','2026-05-31').marks,{});
+ assert.equal(typeof parts(parse('2026-04-15'),'persian').day,'number'); // marks use the same Gregorian date key in both calendar modes.
+ const second={...log,id:'two',start_date:'2026-05-01',end_date:'2026-05-04'};
+ result=cycleMarks([log,second],settings,'2026-05-01','2026-06-30');
+ assert.deepEqual(result.marks['2026-05-01'],['period']);
+ assert.deepEqual(result.marks['2026-05-31'],['predicted-period']);
+ const irregular=cycleMarks([log,second,{...log,id:'three',start_date:'2026-06-13',end_date:'2026-06-16'}],settings,'2026-06-13','2026-08-31');
+ assert.equal(irregular.uncertain,true);
+
+ const sql=new DatabaseSync(':memory:');
+ for(const migration of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0004_period_cycles.sql'])sql.exec(readFileSync('staging-migrations/'+migration,'utf8'));
+ const db={prepare(query){let args=[];return {bind(...values){args=values;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const results=[];for(const s of statements)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const {digest,sessionCookie}=await import(temp+'/multiuser-auth.mjs');
+ const {cycleRequest}=await import(temp+'/multiuser-cycle.mjs');
+ const {dataRequest}=await import(temp+'/multiuser-data.mjs');
+ const env={DB:db,AUTH_MODE:'multiuser',APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop'};
+ const cookies=[];
+ for(const [i,name] of ['Owner','Partner'].entries()){
+  const id='user-'+i,solo='solo-'+i,token=(i+1).toString(16).repeat(64);cookies.push(sessionCookie+'='+token);
+  sql.prepare("INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,'test',1)").run(id,id+'@example.test',name);
+  sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").run(solo);
+  sql.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").run(id,solo);
+  sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').run(await digest(token),id,Date.now()+600000);
+ }
+ sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES('couple','couple')").run();
+ for(const id of ['user-0','user-1'])sql.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,'couple','couple')").run(id);
+ const request=(cookie,body,method='POST',origin='https://therealraman.shop')=>new Request('https://therealraman.shop/api/cycle',{method,headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const post=(cookie,body,origin)=>cycleRequest(request(cookie,body,'POST',origin),env);
+ const get=async cookie=>(await cycleRequest(request(cookie,null,'GET'),env)).json();
+ assert.equal((await cycleRequest(request('',null,'GET'),env)).status,401);
+ assert.equal((await post(cookies[0],{action:'settings',...settings},'https://evil.test')).status,403);
+ assert.equal((await post(cookies[0],{action:'settings',...settings})).status,200);
+ assert.equal((await post(cookies[0],{action:'save',...log,id:undefined})).status,200);
+ const saved=(await get(cookies[0])).logs[0];
+ assert.equal((await get(cookies[1])).logs.length,0);
+ assert.equal((await post(cookies[1],{action:'delete',id:saved.id})).status,404);
+ assert.equal((await post(cookies[1],{action:'save',...log,id:saved.id})).status,404);
+ assert.equal((await post(cookies[0],{action:'save',...log,start_date:'2026-02-30',id:saved.id})).status,400);
+ assert.equal((await post(cookies[0],{action:'save',...log,start_date:'2026-04-02',id:saved.id})).status,200);
+ const calendar=await dataRequest(new Request('https://therealraman.shop/api/calendar',{headers:{Cookie:cookies[1]}}),env);
+ assert.equal(JSON.stringify(await calendar.json()).includes('2026-04-02'),false);
+ assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);
+ assert.equal((await get(cookies[0])).logs.length,0);
+ assert.equal((await get(cookies[0])).settings.enabled,0);
+ console.log('PASS: cycle dates, projections, irregularity, disabled markers, owner-only CRUD, CSRF and erasure');
+}finally{rmSync(temp,{recursive:true,force:true})}

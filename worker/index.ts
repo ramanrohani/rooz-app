@@ -2,6 +2,7 @@ import {welcomePage,welcomePreviewScript} from '../lib/welcome-page';
 import {stagingHealth} from '../lib/staging-health';
 import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
+import {cycleRequest} from '../lib/multiuser-cycle';
 import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
@@ -32,6 +33,7 @@ const worker = {
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
        if(path==='/api/calendar')return await dataRequest(request,multi);
+       if(path==='/api/cycle')return await cycleRequest(request,multi);
        if(path==='/api/telegram')return await telegramRequestMulti(request,multi);
        return reply({error:'یافت نشد'},404);
       }

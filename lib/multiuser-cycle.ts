@@ -1,0 +1,40 @@
+import {currentUser,rateLimit,readBody,reply,type MultiEnv} from './multiuser-auth';
+import {validCycleDate} from './period-cycle';
+
+export async function cycleRequest(req:Request,env:MultiEnv){
+ const user=await currentUser(req.headers.get('cookie')||'',env);
+ if(!user)return reply({error:'وارد حساب شو.'},401);
+ const db=env.DB;
+ if(req.method==='GET'){
+  const settings=await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>();
+  const rows=(await db.prepare('SELECT id,start_date,end_date,flow,symptoms,mood FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
+  return reply({settings:settings||{enabled:0,show_dots:1,cycle_length:28,period_length:5},logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
+ }
+ if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
+ if(!await rateLimit(env,'cycle:'+user.id,30,60000))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
+ const b:any=await readBody(req);
+ if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
+ if(b.action==='settings'){
+  if(typeof b.enabled!=='boolean'||typeof b.show_dots!=='boolean'||!Number.isInteger(b.cycle_length)||b.cycle_length<21||b.cycle_length>45||!Number.isInteger(b.period_length)||b.period_length<1||b.period_length>10)return reply({error:'تنظیمات چرخه معتبر نیست.'},400);
+  await db.prepare('INSERT INTO mu_cycle_settings(user_id,enabled,show_dots,cycle_length,period_length) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,show_dots=excluded.show_dots,cycle_length=excluded.cycle_length,period_length=excluded.period_length').bind(user.id,+b.enabled,+b.show_dots,b.cycle_length,b.period_length).run();
+  return reply({ok:true});
+ }
+ if(b.action==='save'){
+  const start=b.start_date,end=b.end_date;
+  const symptoms=['درد','سردرد','نفخ','خستگی','تهوع','حساسیت'];
+  if(!validCycleDate(start)||!validCycleDate(end)||end<start||Date.parse(end)-Date.parse(start)>10*86400000||start>new Date().toISOString().slice(0,10)||!['','light','medium','heavy'].includes(b.flow)||!['','خوب','معمولی','کم‌حوصله','غمگین'].includes(b.mood)||!Array.isArray(b.symptoms)||b.symptoms.length>symptoms.length||b.symptoms.some((s:unknown)=>!symptoms.includes(s as string))||b.id!==undefined&&(typeof b.id!=='string'||!/^[-a-f0-9]{36}$/.test(b.id)))return reply({error:'اطلاعات چرخه معتبر نیست.'},400);
+  const payload=[start,end,b.flow,JSON.stringify([...new Set(b.symptoms)]),b.mood];
+  try{
+   if(b.id){const result=await db.prepare('UPDATE mu_period_cycles SET start_date=?,end_date=?,flow=?,symptoms=?,mood=? WHERE id=? AND user_id=?').bind(...payload,b.id,user.id).run();return result.meta.changes?reply({ok:true}):reply({error:'تاریخچه پیدا نشد.'},404)}
+   await db.prepare('INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,flow,symptoms,mood,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,...payload,Date.now()).run();return reply({ok:true});
+  }catch{return reply({error:'برای این تاریخ یک چرخه ثبت شده است.'},409)}
+ }
+ if(b.action==='delete'&&typeof b.id==='string'){
+  const result=await db.prepare('DELETE FROM mu_period_cycles WHERE id=? AND user_id=?').bind(b.id,user.id).run();return result.meta.changes?reply({ok:true}):reply({error:'تاریخچه پیدا نشد.'},404);
+ }
+ if(b.action==='erase'&&b.confirm===true){
+  await db.batch([db.prepare('DELETE FROM mu_period_cycles WHERE user_id=?').bind(user.id),db.prepare('DELETE FROM mu_cycle_settings WHERE user_id=?').bind(user.id),db.prepare('UPDATE mu_private_preferences SET period_tracker=0 WHERE user_id=?').bind(user.id)]);
+  return reply({ok:true});
+ }
+ return reply({error:'درخواست نامعتبر'},400);
+}

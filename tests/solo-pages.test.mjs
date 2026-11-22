@@ -18,7 +18,7 @@ try{
  try{
   for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
    let index=0;const data={me:'a',couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
-   React.useState=initial=>{const n=index++;return originalState(n===5?data:n===8?false:n===11?page:initial)};
+   React.useState=initial=>{const n=index++;return originalState(n===8?data:n===11?false:n===14?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const main=html.match(/<main>([\s\S]*?)<\/main>/)[1];
    if(!couple&&page!=='settings')assert.ok(!/پارتنر|دونفره|هردومون|کارهای مشترک|کنار هم/.test(main),'Solo leakage on '+page);
