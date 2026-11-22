@@ -3,7 +3,12 @@ export type Event={color?:string;id:string;owner_id:string;title:string;date:str
 export const fa=(n:number|string)=>new Intl.NumberFormat('fa-IR',{useGrouping:false}).format(Number(n));
 export const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const parse=(s:string)=>new Date(s+'T12:00:00');
-export const today=()=>parse(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+const tehranFormatter=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'});
+export function tehranDateKey(now=new Date()){
+ const fields=Object.fromEntries(tehranFormatter.formatToParts(now).map(({type,value})=>[type,value]));
+ return [fields.year,fields.month,fields.day].join('-');
+}
+export const today=()=>parse(tehranDateKey());
 export const add=(d:Date,n:number)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
 export const parts=(d:Date,cal='persian')=>Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-'+cal,{year:'numeric',month:'numeric',day:'numeric'}).formatToParts(d).map(p=>[p.type,Number(p.value)]));
 export const startMonth=(d:Date,cal='persian')=>add(d,1-parts(d,cal).day);

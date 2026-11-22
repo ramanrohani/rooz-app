@@ -1,3 +1,5 @@
+import {tehranDateKey} from './calendar';
+
 export type CycleLog={id:string;start_date:string;end_date:string;flow:string;symptoms:string[];mood:string;note?:string};
 export type CycleSettings={enabled:boolean;show_dots:boolean;cycle_length:number;period_length:number};
 export type CycleMark='period'|'predicted-period'|'pms'|'fertile'|'ovulation';
@@ -16,7 +18,7 @@ export function cycleMarks(logs:CycleLog[],settings:CycleSettings,from:string,to
  const gaps=starts.slice(1).map((n,i)=>n-starts[i]).filter(n=>n>=15&&n<=90);
  const cycleLength=gaps.length?median(gaps.slice(-6)):settings.cycle_length;
  const uncertain=gaps.length<2||Math.max(...gaps.slice(-6))-Math.min(...gaps.slice(-6))>7;
- for(const log of sorted){const start=day(log.start_date),end=day(log.end_date||new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tehran"}).format(new Date()));for(let n=Math.max(start,lower);n<=Math.min(end,upper);n++)put(n,'period')}
+ for(const log of sorted){const start=day(log.start_date),end=day(log.end_date||tehranDateKey());for(let n=Math.max(start,lower);n<=Math.min(end,upper);n++)put(n,'period')}
  if(!starts.length||sorted.some(log=>!log.end_date))return {marks,uncertain};
  const last=starts.at(-1)!;
  // Only project forward from the latest observation; older guesses never override recorded starts.

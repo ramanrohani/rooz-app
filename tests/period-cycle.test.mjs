@@ -11,7 +11,9 @@ try{
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
  const {cycleMarks,validCycleDate,countdown}=await import(temp+'/period-cycle.mjs');
- const {parts,parse}=await import(temp+'/calendar.mjs');
+ const {parts,parse,tehranDateKey}=await import(temp+'/calendar.mjs');
+ assert.equal(tehranDateKey(new Date('2025-03-20T20:29:59Z')),'2025-03-20');
+ assert.equal(tehranDateKey(new Date('2025-03-20T20:30:00Z')),'2025-03-21');
  assert.equal(validCycleDate('2026-02-29'),false);
  const settings={enabled:true,show_dots:true,cycle_length:28,period_length:5};
  const log={id:'one',start_date:'2026-04-01',end_date:'2026-04-05',flow:'medium',symptoms:['درد'],mood:'خوب'};

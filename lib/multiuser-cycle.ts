@@ -1,3 +1,4 @@
+import {tehranDateKey} from './calendar';
 import {consent,share,partnerSummary} from './cycle-sharing';
 import {currentUser,rateLimit,readBody,reply,type MultiEnv} from './multiuser-auth';
 import {validCycleDate} from './period-cycle';
@@ -9,7 +10,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
  const preference=await db.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string}>();
  const gender=preference?.gender||'';
  const defaults={enabled:gender==='female',show_dots:true,cycle_length:28,period_length:5};
- const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const today=tehranDateKey();
  const symptoms=['درد','درد شکم','سردرد','نفخ','خستگی','تهوع','حساسیت','کمردرد','تغییر خلق','بدون علامت'];
  if(req.method==='GET'){
   if(new URL(req.url).searchParams.get('view')==='partner')return reply(await partnerSummary(env,user.id));
