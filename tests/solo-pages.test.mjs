@@ -25,6 +25,8 @@ try{
    assert.equal(bottom.includes('چرخه من'),cycleEligible);
    assert.equal(bottom.includes('تنظیمات'),!cycleEligible);
    assert.equal(html.includes('class="icon-button header-settings"'),cycleEligible);
+   assert.equal(html.includes('class="topbar has-mobile-settings"'),cycleEligible);
+   assert.equal(html.includes('class="header-settings-label">تنظیمات'),cycleEligible);
    assert.ok(!html.includes('settings-card cycle-link'));
    const main=html.match(/<main>([\s\S]*?)<\/main>/)[1];
    if(!couple&&page!=='settings')assert.ok(!/پارتنر|دونفره|هردومون|کارهای مشترک|کنار هم/.test(main),'Solo leakage on '+page);
