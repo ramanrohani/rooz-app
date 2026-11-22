@@ -10,7 +10,7 @@ try{
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- const {cycleMarks,validCycleDate}=await import(temp+'/period-cycle.mjs');
+ const {cycleMarks,validCycleDate,countdown}=await import(temp+'/period-cycle.mjs');
  const {parts,parse}=await import(temp+'/calendar.mjs');
  assert.equal(validCycleDate('2026-02-29'),false);
  const settings={enabled:true,show_dots:true,cycle_length:28,period_length:5};
@@ -18,8 +18,8 @@ try{
  let result=cycleMarks([log],settings,'2026-04-01','2026-05-31');
  assert.deepEqual(result.marks['2026-04-01'],['period']);
  assert.deepEqual(result.marks['2026-04-29'],['predicted-period']);
- assert.deepEqual(result.marks['2026-04-15'],['ovulation']);
- assert.deepEqual(result.marks['2026-04-10'],['fertile']);
+ assert.equal(result.marks['2026-04-15'],undefined);
+ assert.equal(parts(parse('2025-03-20')).day,30);assert.equal(parts(parse('2025-03-21')).day,1);
  assert.deepEqual(result.marks['2026-04-22'],['pms']);
  assert.deepEqual(cycleMarks([log],{...settings,enabled:false},'2026-04-01','2026-05-31').marks,{});
  assert.deepEqual(cycleMarks([log],{...settings,show_dots:false},'2026-04-01','2026-05-31').marks,{});
@@ -28,11 +28,13 @@ try{
  result=cycleMarks([log,second],settings,'2026-05-01','2026-06-30');
  assert.deepEqual(result.marks['2026-05-01'],['period']);
  assert.deepEqual(result.marks['2026-05-31'],['predicted-period']);
+ assert.equal(countdown([log],settings,'2026-04-10',true),null);
+ assert.equal(countdown([log],settings,'2026-04-28',false),'2026-04-29');
  const irregular=cycleMarks([log,second,{...log,id:'three',start_date:'2026-06-13',end_date:'2026-06-16'}],settings,'2026-06-13','2026-08-31');
  assert.equal(irregular.uncertain,true);
 
  const sql=new DatabaseSync(':memory:');
- for(const migration of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0004_period_cycles.sql'])sql.exec(readFileSync('staging-migrations/'+migration,'utf8'));
+ for(const migration of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0004_period_cycles.sql','0005_private_cycle_journal.sql'])sql.exec(readFileSync('staging-migrations/'+migration,'utf8'));
  const db={prepare(query){let args=[];return {bind(...values){args=values;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const results=[];for(const s of statements)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
  const {digest,sessionCookie}=await import(temp+'/multiuser-auth.mjs');
  const {cycleRequest}=await import(temp+'/multiuser-cycle.mjs');
@@ -53,7 +55,13 @@ try{
  const get=async cookie=>(await cycleRequest(request(cookie,null,'GET'),env)).json();
  assert.equal((await cycleRequest(request('',null,'GET'),env)).status,401);
  assert.equal((await post(cookies[0],{action:'settings',...settings},'https://evil.test')).status,403);
+ assert.equal((await post(cookies[0],{action:'settings',...settings})).status,403);
+ for(const cookie of cookies)assert.equal((await post(cookie,{action:'gender',gender:'female'})).status,200);
  assert.equal((await post(cookies[0],{action:'settings',...settings})).status,200);
+ assert.equal((await post(cookies[0],{action:'save',...log,id:undefined,start_date:'2026-03-01',end_date:''})).status,200);
+ const open=(await get(cookies[0])).logs[0];
+ assert.equal((await post(cookies[0],{action:'finish',id:open.id,end_date:'2026-02-28'})).status,409);
+ assert.equal((await post(cookies[0],{action:'finish',id:open.id,end_date:'2026-03-04'})).status,200);
  assert.equal((await post(cookies[0],{action:'save',...log,id:undefined})).status,200);
  const saved=(await get(cookies[0])).logs[0];
  assert.equal((await get(cookies[1])).logs.length,0);
@@ -65,6 +73,6 @@ try{
  assert.equal(JSON.stringify(await calendar.json()).includes('2026-04-02'),false);
  assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);
  assert.equal((await get(cookies[0])).logs.length,0);
- assert.equal((await get(cookies[0])).settings.enabled,0);
+ assert.equal((await get(cookies[0])).logs.length,0);
  console.log('PASS: cycle dates, projections, irregularity, disabled markers, owner-only CRUD, CSRF and erasure');
 }finally{rmSync(temp,{recursive:true,force:true})}

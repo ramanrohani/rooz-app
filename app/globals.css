@@ -265,3 +265,5 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
  .board-tabs button,.icon-button{min-height:44px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.jalali-picker header,.cycle-tabs{display:flex;align-items:center;justify-content:space-between;gap:.5rem}.jalali-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}.jalali-grid button,.jalali-picker header button,.cycle-tabs button{padding:9px;color:var(--ink);background:var(--elevated);border-radius:8px}.jalali-grid [aria-pressed=true],.cycle-tabs [aria-pressed=true]{outline:1px solid var(--accent)}.cycle-ring{width:min(60vw,190px);aspect-ratio:1;margin:1rem auto;padding:8px;border-radius:50%;transition:background .25s}.cycle-ring div{height:100%;border-radius:50%;background:var(--panel);display:grid;align-content:center;text-align:center}.cycle-ring strong{font-size:3rem}.cycle-summary{text-align:center}
