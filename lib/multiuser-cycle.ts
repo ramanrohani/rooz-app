@@ -1,3 +1,4 @@
+import {consent,share,partnerSummary} from './cycle-sharing';
 import {currentUser,rateLimit,readBody,reply,type MultiEnv} from './multiuser-auth';
 import {validCycleDate} from './period-cycle';
 
@@ -11,11 +12,12 @@ export async function cycleRequest(req:Request,env:MultiEnv){
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const symptoms=['درد','درد شکم','سردرد','نفخ','خستگی','تهوع','حساسیت','کمردرد','تغییر خلق','بدون علامت'];
  if(req.method==='GET'){
+  if(new URL(req.url).searchParams.get('view')==='partner')return reply(await partnerSummary(env,user.id));
   if(gender!=='female')return reply({gender,settings:defaults,logs:[],days:[]});
   const settings=await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>();
   const rows=(await db.prepare('SELECT id,start_date,end_date,flow,symptoms,mood,note FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
   const days=(await db.prepare('SELECT day,symptoms,mood FROM mu_cycle_days WHERE user_id=? ORDER BY day DESC').bind(user.id).all<any>()).results.map(row=>({...row,symptoms:JSON.parse(row.symptoms)}));
-  return reply({gender,days,settings:settings||defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
+  return reply({sharing:!!await consent(env,user.id),gender,days,settings:settings||defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  if(!await rateLimit(env,'cycle:'+user.id,30,60000))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
@@ -26,6 +28,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
   return reply({ok:true});
  }
  if(gender!=='female'&&b.action!=='erase')return reply({error:'دسترسی به چرخه فعال نیست.'},403);
+ if(b.action==='share'&&typeof b.enabled==='boolean')return await share(env,user.id,b.enabled)?reply({ok:true}):reply({error:'اتصال دونفره فعال نیست.'},409);
  if(b.action==='day'){
   if(!validCycleDate(b.day)||b.day>today||!Array.isArray(b.symptoms)||b.symptoms.length>10||b.symptoms.some((v:string)=>!symptoms.includes(v))||!['','خوب','معمولی','کم‌حوصله','غمگین'].includes(b.mood))return reply({error:'اطلاعات روز معتبر نیست.'},400);
   await db.prepare('INSERT INTO mu_cycle_days VALUES(?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET symptoms=excluded.symptoms,mood=excluded.mood').bind(user.id,b.day,JSON.stringify(b.symptoms),b.mood).run();
@@ -55,7 +58,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
   const result=await db.prepare('DELETE FROM mu_period_cycles WHERE id=? AND user_id=?').bind(b.id,user.id).run();return result.meta.changes?reply({ok:true}):reply({error:'تاریخچه پیدا نشد.'},404);
  }
  if(b.action==='erase'&&b.confirm===true){
-  await db.batch([db.prepare('DELETE FROM mu_cycle_days WHERE user_id=?').bind(user.id),db.prepare('DELETE FROM mu_period_cycles WHERE user_id=?').bind(user.id),db.prepare('DELETE FROM mu_cycle_settings WHERE user_id=?').bind(user.id),db.prepare('UPDATE mu_private_preferences SET period_tracker=0 WHERE user_id=?').bind(user.id)]);
+  await db.batch([db.prepare("DELETE FROM mu_records WHERE owner_id=? AND kind='cycle_consent'").bind(user.id),db.prepare('DELETE FROM mu_cycle_days WHERE user_id=?').bind(user.id),db.prepare('DELETE FROM mu_period_cycles WHERE user_id=?').bind(user.id),db.prepare('DELETE FROM mu_cycle_settings WHERE user_id=?').bind(user.id),db.prepare('UPDATE mu_private_preferences SET period_tracker=0 WHERE user_id=?').bind(user.id)]);
   return reply({ok:true});
  }
  return reply({error:'درخواست نامعتبر'},400);

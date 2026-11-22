@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','multiuser-cycle']){
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','cycle-sharing','multiuser-cycle']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -69,6 +69,15 @@ try{
  assert.equal((await post(cookies[1],{action:'save',...log,id:saved.id})).status,404);
  assert.equal((await post(cookies[0],{action:'save',...log,start_date:'2026-02-30',id:saved.id})).status,400);
  assert.equal((await post(cookies[0],{action:'save',...log,start_date:'2026-04-02',id:saved.id})).status,200);
+ const summary=async()=> (await cycleRequest(new Request(env.APP_ORIGIN+'/api/cycle?view=partner',{headers:{Cookie:cookies[1]}}),env)).json();
+ assert.equal(await summary(),null);
+ assert.equal((await post(cookies[0],{action:'share',enabled:true})).status,200);
+ assert.equal((await get(cookies[0])).sharing,true);
+ assert.deepEqual(Object.keys(await summary()).sort(),['activeDay','marks','ovulation','period']);
+ await post(cookies[0],{action:'share',enabled:false});assert.equal(await summary(),null);
+ await post(cookies[0],{action:'share',enabled:true});
+ sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='couple'").run();
+ assert.equal(await summary(),null);
  const calendar=await dataRequest(new Request('https://therealraman.shop/api/calendar',{headers:{Cookie:cookies[1]}}),env);
  assert.equal(JSON.stringify(await calendar.json()).includes('2026-04-02'),false);
  assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);
