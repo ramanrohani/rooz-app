@@ -89,6 +89,8 @@ try{
  assert.equal(disconnect.status,200);
  assert.equal(await summary(),null);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_records WHERE kind='cycle_consent'").get().n,0);
+ const ownerCalendar=await dataRequest(new Request(env.APP_ORIGIN+'/api/calendar',{headers:{Cookie:cookies[0]}}),env);
+ assert.equal((await ownerCalendar.json()).cycleEligible,true);
  const calendar=await dataRequest(new Request('https://therealraman.shop/api/calendar',{headers:{Cookie:cookies[1]}}),env);
  assert.equal(JSON.stringify(await calendar.json()).includes('2026-04-02'),false);
  assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);

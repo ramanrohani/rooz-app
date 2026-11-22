@@ -16,10 +16,16 @@ try{
  const originalState=React.useState;
  const member={id:'a',slot:1,name:'آزمایشی',available_start:'09:00',available_end:'22:00'};
  try{
-  for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
-   let index=0;const data={me:'a',couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
+  for(const cycleEligible of [false,true])for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
+   let index=0;const data={me:'a',cycleEligible,couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
    React.useState=initial=>{const n=index++;return originalState(n===8?data:n===11?false:n===14?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
+   const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
+   assert.equal((bottom.match(/<button /g)||[]).length,5);
+   assert.equal(bottom.includes('چرخه من'),cycleEligible);
+   assert.equal(bottom.includes('تنظیمات'),!cycleEligible);
+   assert.equal(html.includes('class="icon-button header-settings"'),cycleEligible);
+   assert.ok(!html.includes('settings-card cycle-link'));
    const main=html.match(/<main>([\s\S]*?)<\/main>/)[1];
    if(!couple&&page!=='settings')assert.ok(!/پارتنر|دونفره|هردومون|کارهای مشترک|کنار هم/.test(main),'Solo leakage on '+page);
    if(!couple)assert.ok(!html.includes('یادآوری برنامهٔ بعدی به پارتنر'));
