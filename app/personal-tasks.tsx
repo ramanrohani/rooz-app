@@ -24,9 +24,9 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
   {count>1&&<label>فاصلهٔ یادآوری‌ها<select value={interval} onChange={e=>setInterval(Number(e.target.value))}>{[[15,'۱۵ دقیقه'],[30,'۳۰ دقیقه'],[60,'۱ ساعت'],[120,'۲ ساعت'],[1440,'۱ روز']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
   <p className="helper">با انجام دادن یا حذف کار، یادآوری‌های بعدی متوقف می‌شوند.</p></>}
   <button className="primary" disabled={pending}>ذخیره کار شخصی</button>
- </form><div className="task-list">{tasks.map(task=><article className={'task-card '+(task.done?'done':'')} key={task.id}>
+ </form><div className="section-heading"><h2>{fa(tasks.filter(task=>!task.done).length)} کار باقی‌مانده</h2><span className="muted-label">{fa(tasks.filter(task=>task.done).length)} انجام‌شده</span></div><div className="task-list">{tasks.map(task=><article className={'task-card '+(task.done?'done':'')} key={task.id}>
   <button aria-label={task.done?'انجام نشده':'انجام شد'} className="task-check" disabled={pending} onClick={()=>perform({action:'personal_toggle',id:task.id,revision:task.revision,done:!task.done})}>{!!task.done&&<Check size={16}/>}</button>
   <div><strong>{task.title}</strong><small>{task.reminder_count?fa(task.reminder_count)+' یادآوری · '+fmt(new Date(task.remind_at),{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}):'بدون یادآوری'}</small></div>
   <button aria-label="حذف کار شخصی" disabled={pending} onClick={()=>{if(confirm('این کار حذف شود؟'))perform({action:'personal_delete',id:task.id,revision:task.revision})}}><Trash2 size={16}/></button>
- </article>)}</div></>;
+  </article>)}{!tasks.length&&<div className="empty"><Check size={28}/><strong>اولین کار شخصی‌ات را ثبت کن.</strong></div>}</div></>;
 }
