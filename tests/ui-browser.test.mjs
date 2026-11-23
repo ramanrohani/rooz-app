@@ -25,7 +25,7 @@ try{
    const headerMatchesCanvas=await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor);
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){
-    const filter=page.locator('main>.person-filters').first();
+    const filter=page.locator('.day-availability>.person-filters').first();
     const filterBox=await filter.boundingBox(),mainBox=await page.locator('main').boundingBox(),timelineBox=await page.locator('.day-timeline').boundingBox();
     assert.ok(filterBox&&mainBox&&Math.abs((filterBox.x+filterBox.width/2)-(mainBox.x+mainBox.width/2))<=1,`centered day filter ${width}`);
     assert.ok(timelineBox&&timelineBox.y-filterBox.y-filterBox.height>=12&&timelineBox.y-filterBox.y-filterBox.height<=16,`filter gap ${width}`);
