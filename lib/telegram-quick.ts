@@ -1,3 +1,4 @@
+import {telegramDate} from './telegram';
 import {quickParse,normalize} from './features';
 import {today,add,key,minutes} from './calendar';
 import {coupleFor} from './multiuser-data';
@@ -60,14 +61,16 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
   const kind=draft.kind==='task'?'personal_tasks':'events';if(d.shared&&kind!=='events')return;
   const body=kind==='events'?{title:draft.title,date:draft.date,start:draft.start,end:draft.end,notes:'',category:'personal',color:'#baa6da',visibility:'details',shared:d.shared,repeat_rule:draft.repeat_rule,repeat_until:draft.repeat_until,reminder_minutes:draft.reminder_minutes,invitation_status:d.shared?'pending':'none'}:{title:draft.title,due:draft.date,remind_at:draft.reminder_minutes&&draft.date&&draft.start?new Date(Date.parse(draft.date+'T'+draft.start+':00+03:30')-draft.reminder_minutes*60000).toISOString():'',reminder_count:draft.reminder_minutes?1:0,interval_minutes:60,done:0};
   const rid=crypto.randomUUID();
+  const saveStartedAt=Date.now();
   const result=await db.batch([
    db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND expires>? AND editing=0 RETURNING id').bind(id,account.user_id,String(chat.id),now),
    db.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=? AND s.active=1)").bind(rid,scope,account.user_id,kind,JSON.stringify(body),now,account.user_id,scope)
   ]);
+  console.info('Telegram event persistence timing',JSON.stringify({durationMs:Date.now()-saveStartedAt,saved:!!result[1].meta.changes}));
   await send('sendMessage',{chat_id:chat.id,text:result[1].meta.changes?'در روز ثبت شد.':'این پیش‌نویس دیگر معتبر نیست.'});
   if(result[1].meta.changes&&d.shared&&couple&&kind==='events'){
    const partner=await db.prepare('SELECT t.chat_id FROM mu_members m JOIN mu_telegram t ON t.user_id=m.user_id WHERE m.space_id=? AND m.user_id<>? AND t.chat_id IS NOT NULL').bind(couple.space_id,account.user_id).first<any>();
-   if(partner?.chat_id)try{await send('sendMessage',{chat_id:partner.chat_id,text:`دعوت برنامهٔ مشترک: ${draft.title}\n${draft.date} · ${draft.start}`,reply_markup:{inline_keyboard:[[{text:'✅ قبول',callback_data:`e:${rid}:accept`},{text:'❌ رد',callback_data:`e:${rid}:decline`},{text:'🕒 زمان دیگر',callback_data:`e:${rid}:propose`}]]}})}catch{console.error('Telegram partner invitation delivery failed')}
+   if(partner?.chat_id)try{await send('sendMessage',{chat_id:partner.chat_id,text:`دعوت برنامهٔ مشترک: ${draft.title}\n${telegramDate(draft.date)} · ${draft.start.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[Number(n)])}`,reply_markup:{inline_keyboard:[[{text:'✅ قبول',callback_data:`e:${rid}:accept`},{text:'❌ رد',callback_data:`e:${rid}:decline`},{text:'🕒 زمان دیگر',callback_data:`e:${rid}:propose`}]]}})}catch{console.error('Telegram partner invitation delivery failed')}
   }
   return;
  }
@@ -86,5 +89,5 @@ export async function telegramQuickPreview(env:MultiEnv,id:string,chat:string|nu
  const v:Draft=JSON.parse(d.body),couple=v.kind==='event'&&await coupleFor(env,userId);
  const buttons=[[{text:'✅ ثبت',callback_data:`q:${id}:save`},{text:'✏️ ویرایش',callback_data:`q:${id}:edit`},{text:'❌ لغو',callback_data:`q:${id}:cancel`}]];
  if(couple)buttons.push([{text:d.shared?'◯ شخصی':'● شخصی',callback_data:`q:${id}:solo`},{text:d.shared?'● مشترک':'◯ مشترک',callback_data:`q:${id}:shared`}]);
- await send('sendMessage',{chat_id:chat,text:`پیش‌نمایش ${v.kind==='task'?'کار':'رویداد'} ${d.shared?'مشترک':'شخصی'}\n${v.title}\n${v.date||'بدون تاریخ'} ${v.start||''}${v.repeat_rule==='weekly'?' · هر هفته':''}${v.reminder_minutes?' · یادآوری '+v.reminder_minutes+' دقیقه قبل':''}\nپس از بررسی، ثبت را بزن.`,reply_markup:{inline_keyboard:buttons}});
+ await send('sendMessage',{chat_id:chat,text:`پیش‌نمایش ${v.kind==='task'?'کار':'رویداد'} ${d.shared?'مشترک':'شخصی'}\n${v.title}\n${v.date?telegramDate(v.date):'بدون تاریخ'} ${(v.start||'').replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[Number(n)])}${v.repeat_rule==='weekly'?' · هر هفته':''}${v.reminder_minutes?' · یادآوری '+v.reminder_minutes+' دقیقه قبل':''}\nپس از بررسی، ثبت را بزن.`,reply_markup:{inline_keyboard:buttons}});
 }

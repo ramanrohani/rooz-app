@@ -179,8 +179,8 @@ try{
  assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ ورزش دارم').draft,undefined);
  assert.equal(parseTelegramQuick('هر جمعه ساعت ۱۰ صبح ورزش دارم').draft?.repeat_rule,'weekly');
  assert.match(parseTelegramQuick('فردا ساعت هشت جلسه دارم').error||'',/صبح است یا شب/);
- assert.equal(parseTelegramQuick('۲۰۲۶/۱۱/۲۲ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
- assert.equal(parseTelegramQuick('۱۴۰۵/۰۹/۰۱ ساعت ۸ شب قرار دارم').draft?.date,'2026-11-22');
+ assert.equal(parseTelegramQuick('۲۰۲۶/۱۱/۲۲ ساعت ۸ شب قرار دارم',new Date('2026-11-21T12:00:00')).draft?.date,'2026-11-22');
+ assert.equal(parseTelegramQuick('۱۴۰۵/۰۹/۰۱ ساعت ۸ شب قرار دارم',new Date('2026-11-21T12:00:00')).draft?.date,'2026-11-22');
  assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.date,parseTelegramQuick('فردا ساعت ۸ شب قرار دارم').draft?.date);
  assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.start,'');
  console.log('PASS: conversational Persian numbers, solar/Gregorian dates and ambiguous time rejection');
@@ -238,7 +238,7 @@ try{
  await pressSolo(`q:${quick.id}:save`);await pressSolo(`q:${quick.id}:save`);
   assert.equal(sql.prepare("SELECT count(*) n FROM mu_records WHERE owner_id=? AND json_extract(body,'$.title')=?").get(soloId,'تمرین تست منوی دکمه‌ای').n,1);
  await sendSolo('➕ رویداد جدید');flow=sql.prepare('SELECT * FROM mu_telegram_drafts WHERE user_id=? AND editing=5').get(soloId);
- await pressSolo(`w:${flow.id}:other`);await sendSolo('۱۴۰۵/۰۹/۰۱');await pressSolo(`w:${flow.id}:custom`);await sendSolo('ساعت ۸ شب');await sendSolo('رویداد لغوشده');await sendSolo('لغو');
+ await pressSolo(`w:${flow.id}:other`);await sendSolo('فردا');await pressSolo(`w:${flow.id}:custom`);await sendSolo('ساعت ۸ شب');await sendSolo('رویداد لغوشده');await sendSolo('لغو');
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_telegram_drafts WHERE id=?').get(flow.id).n,0);
  await pressSolo(`w:${flow.id}:today`);assert.match(sent.at(-1).payload.text,/منقضی/);
  await pressSolo('b:menu');assert.ok(sent.at(-1).payload.reply_markup.keyboard);

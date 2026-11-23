@@ -6,10 +6,24 @@ import {telegramDate} from './telegram';
 import {telegramQuickUpdate} from './telegram-quick';
 import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
 
+const transportVersion='callback-recovery-v1';
+const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
 async function call(env:MultiEnv,method:string,body:unknown){
- if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
- const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
- const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
+ const startedAt=Date.now();let code=0;
+ try{
+  if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
+  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
+ }catch(error){
+  code=errorCode(error);
+  // Acknowledgement only dismisses Telegram's spinner. In minute-based polling
+  // its query may already have expired; it must never gate the authorized action.
+  // The handler still validates ownership/expiry and sends a visible result.
+  if(method==='answerCallbackQuery'){console.warn('Telegram callback acknowledgement failed',code);return false}
+  throw error;
+ }finally{
+  console.info('Telegram API timing',JSON.stringify({method,startedAt,durationMs:Date.now()-startedAt,code}));
+ }
 }
 const digits=(value:string)=>value.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 export async function telegramRequestMulti(req:Request,env:MultiEnv){
@@ -21,7 +35,7 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
  if(req.method==='GET'){
   const rows=(await db.prepare("SELECT key,count,expires FROM mu_limits WHERE key IN ('telegram-offset','telegram-lease','telegram-last-poll','telegram-last-message-lag','telegram-last-poll-error')").all<any>()).results;
   const status=Object.fromEntries(rows.map(row=>[row.key,row]));
-  return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id,polling:{offset:status['telegram-offset']?.count||0,lastPollAt:status['telegram-last-poll']?.count||null,lastMessageLagMs:status['telegram-last-message-lag']?.count??null,leaseUntil:status['telegram-lease']?.expires||0,lastErrorCode:status['telegram-last-poll-error']?.count||null}});
+  return reply({transportVersion,configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id,polling:{offset:status['telegram-offset']?.count||0,lastPollAt:status['telegram-last-poll']?.count||null,lastMessageLagMs:status['telegram-last-message-lag']?.count??null,leaseUntil:status['telegram-lease']?.expires||0,lastErrorCode:status['telegram-last-poll-error']?.count||null}});
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  const b:any=await readBody(req);if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
@@ -73,24 +87,43 @@ export async function runTelegramMulti(env:MultiEnv){
   let offset=state?.count||0,lastLag:number|null=null;
   for(let batch=0;batch<4;batch++){
    const updates=await call(env,'getUpdates',{offset,timeout:0,limit:50,allowed_updates:['message','callback_query']});
-   let failed=false;
+
    for(const update of updates){
    const m=update.message,match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
    if(match&&m.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
     try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),now).run()}catch{ /* A chat can belong to only one account. */ }
    }
-    try{const send=(method:string,body:any)=>call(env,method,body);if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send)}catch(error){console.error('Telegram update failed:',error instanceof Error?error.name:'unknown');failed=true;break}
+    const startedAt=Date.now();let telegramApiMs=0;
+    const send=async(method:string,body:any)=>{const start=Date.now();try{
+     const result=await call(env,method,body);
+     // Rate-limit and validation notices normally use the callback toast. If it
+     // expired, preserve the visible notice in the same authenticated private chat.
+     if(method==='answerCallbackQuery'&&result===false&&body.text){
+      const cb=update.callback_query;
+      if(cb?.message?.chat?.type==='private'&&String(cb.from?.id)===String(cb.message.chat.id))await call(env,'sendMessage',{chat_id:cb.message.chat.id,text:body.text});
+     }
+     return result;
+    }finally{telegramApiMs+=Date.now()-start}};
+    try{if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send)}catch(error){
+     console.error('Telegram update failed',JSON.stringify({updateId:update.update_id,code:errorCode(error)}));
+     const chat=update.message?.chat||update.callback_query?.message?.chat,actor=update.message?.from||update.callback_query?.from;
+     if(chat?.type==='private'&&String(chat.id)===String(actor?.id))try{
+      const {rateLimit}=await import('./multiuser-auth');
+      if(await rateLimit(env,'telegram-update-error:'+update.update_id,1,300000))await call(env,'sendMessage',{chat_id:chat.id,text:'پردازش کامل نشد؛ درخواست برای تلاش دوباره نگه داشته شد. پیش از ثبت دوباره، نتیجه را در تقویم بررسی کن.'});
+     }catch{ /* Preserve the original failure; never log payloads or credentials. */ }
+     throw error; // Keep the offset, report failure, and retry this update in order.
+    }finally{console.info('Telegram update timing',JSON.stringify({kind:update.callback_query?'callback':'message',startedAt,finishedAt:Date.now(),durationMs:Date.now()-startedAt,telegramApiMs,queueLagMs:Number.isFinite(m?.date)&&m.date>0?Math.max(0,startedAt-m.date*1000):null}))}
    await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-offset',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(update.update_id+1).run();
    offset=update.update_id+1;
    if(Number.isFinite(m?.date)&&m.date>0)lastLag=Math.max(0,Date.now()-m.date*1000);
    }
-   if(failed||updates.length<50)break;
+   if(updates.length<50)break;
   }
   await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(Date.now()).run();
   await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll-error',0,0) ON CONFLICT(key) DO UPDATE SET count=0").run();
   if(lastLag!==null)await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-message-lag',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(lastLag).run();
  }catch(error){
-  const code=error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
+  const code=errorCode(error);
   await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-last-poll-error',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(code).run();
   console.error('Telegram polling failed:',code);
  }
