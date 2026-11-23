@@ -267,10 +267,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
  input,select,textarea,dialog label input,dialog label select,dialog label textarea{font-size:16px}
  .form-row{grid-template-columns:repeat(2,minmax(0,1fr))}
  .choice-row{flex-wrap:wrap}
- /* Keep short and long tabs inside the same viewport; only main scrolls. */
- .app-shell{position:fixed;inset:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
- .app-shell>main{flex:1;min-height:0;width:100%;overflow-y:auto;overscroll-behavior-y:contain;padding-bottom:24px}
- .app-shell>.bottom-nav{position:relative;inset:auto;flex:none;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));backdrop-filter:none}
+ .bottom-nav{padding-bottom:env(safe-area-inset-bottom)}
  .event-card{max-width:100%}
  .timeline-head{flex-wrap:wrap;gap:8px}
  .board-tabs button,.icon-button{min-height:44px}
