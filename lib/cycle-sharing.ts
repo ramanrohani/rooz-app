@@ -1,5 +1,5 @@
 import {type MultiEnv} from './multiuser-auth';
-import {countdown,cycleMarks,type CycleLog} from './period-cycle';
+import {countdown,cycleMarks,cycleEstimate,type CycleLog} from './period-cycle';
 import {today,key,add} from './calendar';
 
 const pairQuery = "SELECT m.space_id FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.kind='couple' AND s.active=1";
@@ -16,7 +16,7 @@ export async function share(env:MultiEnv,owner:string,enabled:boolean){
 }
 export async function partnerSummary(env:MultiEnv,viewer:string){
  // Read the consent and the limited cycle columns in the same database snapshot.
- const result=await env.DB.prepare(`SELECT c.start_date,c.end_date,
+ const result=await env.DB.prepare(`SELECT c.start_date,c.end_date,c.start_only,
  COALESCE(settings.show_dots,1) AS show_dots,
  COALESCE(settings.cycle_length,28) AS cycle_length,
  COALESCE(settings.period_length,5) AS period_length
@@ -31,6 +31,6 @@ export async function partnerSummary(env:MultiEnv,viewer:string){
  if(!first)return null;
  const settings={enabled:true,show_dots:!!first.show_dots,cycle_length:first.cycle_length,period_length:first.period_length};
  const logs=result.results.filter(row=>row.start_date);
- const now=today(),date=key(now),active=logs.find(l=>!l.end_date);
- return {period:countdown(logs,settings,date,false),ovulation:countdown(logs,settings,date,true),activeDay:active?1+(Date.parse(date)-Date.parse(active.start_date))/86400000:null,marks:cycleMarks(logs,settings,date,key(add(now,90))).marks};
+ const now=today(),date=key(now),{activeDay}=cycleEstimate(logs,settings,date);
+ return {period:countdown(logs,settings,date,false),ovulation:countdown(logs,settings,date,true),activeDay,marks:cycleMarks(logs,settings,date,key(add(now,90))).marks};
 }

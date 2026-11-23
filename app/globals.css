@@ -291,3 +291,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 :root[data-theme] .person-filters{background:var(--panel);border-color:var(--line)}
 :root[data-theme] .person-filters button.active{background:color-mix(in srgb,var(--accent) 13%,var(--panel));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 38%,var(--line))}
 .bottom-nav button:active:not(:disabled){transform:none}
+/* Cycle-only layout: preserve the document scroll and shared navigation. */
+.cycle-setup{border:0;padding:0;margin:0;min-width:0;display:grid;gap:18px}
+.cycle-setup-numbers{display:grid;gap:16px}.cycle-setup-numbers label{display:grid;gap:6px}
+.cycle-setup input{font-size:16px;min-height:44px;width:100%}.cycle-setup .jalali-picker>button{white-space:normal;line-height:1.8;text-align:start;width:100%}
+.cycle-disclosure{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;min-width:0}.cycle-disclosure>summary{cursor:pointer;min-height:44px;display:list-item;line-height:1.8;color:var(--ink)}
+.cycle-current-day{text-align:center;line-height:1.8}.cycle-disclosure ul{padding-inline-start:20px;line-height:2}

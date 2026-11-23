@@ -13,5 +13,5 @@ export default function CycleRings({value,length=28}:{value:RingData;length?:num
  const progress=days[i]===null?0:Math.min(1,Math.max(0,1-days[i]!/length));
  return <g key={r} fill="none" stroke={color} strokeWidth="5"><circle cx="60" cy="60" r={r} opacity=".28"/><circle cx="60" cy="60" r={r} pathLength="100" strokeDasharray={progress*100+' 100'} transform="rotate(-90 60 60)"/></g>})}</svg>
  <div aria-live="polite"><strong>{count===null?'—':fa(count)}</strong><small>{value.activeDay?'روز پریود':'روز تا '+labels[index]}</small></div></div>
- <div className="forecast-cards">{labels.map((label,i)=><button type="button" key={label} aria-pressed={index===i} onClick={()=>select(i)}><b>{label}</b><span>{days[i]===null?'تخمین در دسترس نیست':fa(days[i]!)+' روز دیگر'}</span>{dates[i]&&<small>{fmt(parse(dates[i]!),{dateStyle:'long'})}</small>}</button>)}</div></section>
+ <div className="forecast-cards">{labels.map((label,i)=><button type="button" key={label} aria-pressed={index===i} onClick={()=>select(i)}><b>{label} (تخمینی)</b><span>{days[i]===null?'تخمین در دسترس نیست':fa(days[i]!)+' روز دیگر'}</span>{dates[i]&&<small>{fmt(parse(dates[i]!),{dateStyle:'long'})}</small>}</button>)}</div></section>
 }

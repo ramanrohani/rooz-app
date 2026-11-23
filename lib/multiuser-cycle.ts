@@ -16,9 +16,9 @@ export async function cycleRequest(req:Request,env:MultiEnv){
   if(new URL(req.url).searchParams.get('view')==='partner')return reply(await partnerSummary(env,user.id));
   if(gender!=='female')return reply({gender,settings:defaults,logs:[],days:[]});
   const settings=await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>();
-  const rows=(await db.prepare('SELECT id,start_date,end_date,flow,symptoms,mood,note FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
+  const rows=(await db.prepare('SELECT id,start_date,end_date,start_only,flow,symptoms,mood,note FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
   const days=(await db.prepare('SELECT day,symptoms,mood FROM mu_cycle_days WHERE user_id=? ORDER BY day DESC').bind(user.id).all<any>()).results.map(row=>({...row,symptoms:JSON.parse(row.symptoms)}));
-  return reply({sharing:!!await consent(env,user.id),gender,days,settings:settings||defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
+  return reply({sharing:!!await consent(env,user.id),gender,days,settings:settings?{...settings,enabled:!!settings.enabled,show_dots:!!settings.show_dots}:defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  if(!await rateLimit(env,'cycle:'+user.id,30,60000))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
@@ -30,6 +30,16 @@ export async function cycleRequest(req:Request,env:MultiEnv){
  }
  if(gender!=='female'&&b.action!=='erase')return reply({error:'دسترسی به چرخه فعال نیست.'},403);
  if(b.action==='share'&&typeof b.enabled==='boolean')return await share(env,user.id,b.enabled)?reply({ok:true}):reply({error:'اتصال دونفره فعال نیست.'},409);
+ if(b.action==='setup'||b.action==='start'){
+  if(!validCycleDate(b.start_date)||b.start_date>today)return reply({error:'تاریخ شروع باید امروز یا قبل از امروز باشد.'},400);
+  if(b.action==='setup'&&(!Number.isInteger(b.cycle_length)||b.cycle_length<21||b.cycle_length>45||!Number.isInteger(b.period_length)||b.period_length<1||b.period_length>10))return reply({error:'طول چرخه ۲۱ تا ۴۵ روز و مدت پریود ۱ تا ۱۰ روز باشد.'},400);
+  try{
+   const insert=db.prepare("INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,start_only,created_at) SELECT ?,?,?,'',1,? WHERE ?='start' OR NOT EXISTS(SELECT 1 FROM mu_period_cycles WHERE user_id=?)").bind(crypto.randomUUID(),user.id,b.start_date,Date.now(),b.action,user.id);
+   if(b.action==='start'){await insert.run();return reply({ok:true})}
+   const results=await db.batch([insert,db.prepare('INSERT INTO mu_cycle_settings(user_id,enabled,show_dots,cycle_length,period_length) SELECT ?,1,1,?,? WHERE changes()=1 ON CONFLICT(user_id) DO UPDATE SET enabled=1,cycle_length=excluded.cycle_length,period_length=excluded.period_length').bind(user.id,b.cycle_length,b.period_length)]);
+   return results[0].meta.changes?reply({ok:true}):reply({error:'اطلاعات اولیه قبلاً ثبت شده؛ صفحه را تازه کن.'},409);
+  }catch{return reply({error:'ذخیره انجام نشد؛ تاریخ تکراری یا وضعیت اتصال را بررسی کن.'},409)}
+ }
  if(b.action==='day'){
   if(!validCycleDate(b.day)||b.day>today||!Array.isArray(b.symptoms)||b.symptoms.length>10||b.symptoms.some((v:string)=>!symptoms.includes(v))||!['','خوب','معمولی','کم‌حوصله','غمگین'].includes(b.mood))return reply({error:'اطلاعات روز معتبر نیست.'},400);
   await db.prepare('INSERT INTO mu_cycle_days VALUES(?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET symptoms=excluded.symptoms,mood=excluded.mood').bind(user.id,b.day,JSON.stringify(b.symptoms),b.mood).run();
