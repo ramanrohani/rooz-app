@@ -14,7 +14,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser,checks=0;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),args:['--no-sandbox']});
- for(const width of [320,375,390,768,1366,1920]){
+ for(const width of [320,375,390,430,768,1366,1920]){
   for(const couple of [false,true]){
    const page=await browser.newPage({viewport:{width,height:950}});let active=couple;
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -22,10 +22,26 @@ try{
    await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('/api/cycle')?route.request().url().includes('view=partner')?null:{gender:'female',days:[],sharing:false,settings:{enabled:couple,show_dots:true,cycle_length:28,period_length:5},logs:couple?[{id:'synthetic',start_date:new Date().toISOString().slice(0,10),end_date:new Date().toISOString().slice(0,10),flow:'',mood:'',symptoms:[]}]:[]}:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
+   const headerMatchesCanvas=await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor);
+   assert.ok(headerMatchesCanvas,`header canvas ${width}`);
+   if(width<768){
+    const filter=page.locator('main>.person-filters').first();
+    const filterBox=await filter.boundingBox(),mainBox=await page.locator('main').boundingBox(),timelineBox=await page.locator('.day-timeline').boundingBox();
+    assert.ok(filterBox&&mainBox&&Math.abs((filterBox.x+filterBox.width/2)-(mainBox.x+mainBox.width/2))<=1,`centered day filter ${width}`);
+    assert.ok(timelineBox&&timelineBox.y-filterBox.y-filterBox.height>=12&&timelineBox.y-filterBox.y-filterBox.height<=16,`filter gap ${width}`);
+    assert.ok(await filter.evaluate(el=>getComputedStyle(el).borderRadius==='999px'),`pill shape ${width}`);
+   }
    const nav=width<768?page.locator('.bottom-nav'):page.locator('.sidebar nav');
    for(const label of ['روز من','تقویم',active?'زمان ما':'زمان من','کارها','تنظیمات']){
     const target=label==='تنظیمات'&&couple&&width<768?page.locator('.header-settings'):nav.getByRole('button',{name:label,exact:true});
-    await target.click();
+    if(label==='کارها'&&width<768){
+     const before=await page.locator('.bottom-nav').boundingBox();
+     await page.evaluate(()=>{window.__roozScrollToCalls=0;const original=window.scrollTo;window.scrollTo=function(...args){window.__roozScrollToCalls++;return original.apply(this,args)}});
+     await target.click();
+     assert.equal(await page.evaluate(()=>window.__roozScrollToCalls),0,'tab navigation must not force document scroll');
+     const after=await page.locator('.bottom-nav').boundingBox();
+     assert.ok(before&&after&&Math.abs(before.y-after.y)<=1,'bottom nav stays anchored');
+    }else await target.click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`overflow ${width} ${label}`);
     if(!active&&label!=='تنظیمات')assert.ok(!/پارتنر|دونفره|همدیگر|هردومون|کارهای مشترک|کنار هم/.test(await page.locator('main').innerText()),`solo copy ${label}`);
     checks++;
@@ -40,6 +56,11 @@ try{
    await page.getByRole('button',{name:'بنفش',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
    await nav.getByRole('button',{name:'تقویم',exact:true}).click();
+   if(width<768){
+    const filter=page.locator('.calendar-panel>.person-filters'),box=await filter.boundingBox(),panel=await page.locator('.calendar-panel').boundingBox();
+    assert.ok(box&&panel&&Math.abs((box.x+box.width/2)-(panel.x+panel.width/2))<=1,`centered calendar filter ${width}`);
+    assert.ok(box.width<panel.width*.85,`compact calendar filter ${width}`);
+   }
    await page.getByRole('button',{name:'ماه',exact:true}).click();
    assert.equal(await page.locator('.cycle-dots .period').count()>0,couple,'cycle marker only on opted-in account');
    await nav.getByRole('button',{name:'روز من',exact:true}).click();
