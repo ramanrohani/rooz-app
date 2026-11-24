@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
@@ -16,12 +17,13 @@ try{
   },
   async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const result=[];for(const statement of statements)result.push(await statement.run());sql.exec('COMMIT');return result}catch(error){sql.exec('ROLLBACK');throw error}}
  };
- const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await import(temp+'/multiuser-auth.mjs');
- const {dataRequest,coupleFor}=await import(temp+'/multiuser-data.mjs');
- const {runTelegramMulti,telegramRequestMulti}=await import(temp+'/multiuser-telegram.mjs');
- const {parseTelegramQuick,telegramQuickUpdate}=await import(temp+'/telegram-quick.mjs');
- const {telegramAssistantUpdate,sendDailyDigest}=await import(temp+'/telegram-assistant.mjs');
- const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
+ const importTestModule=name=>import(pathToFileURL(temp+'/'+name+'.mjs').href);
+ const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await importTestModule('multiuser-auth');
+ const {dataRequest,coupleFor}=await importTestModule('multiuser-data');
+ const {runTelegramMulti,telegramRequestMulti}=await importTestModule('multiuser-telegram');
+ const {parseTelegramQuick,telegramQuickUpdate}=await importTestModule('telegram-quick');
+ const {telegramAssistantUpdate,sendDailyDigest}=await importTestModule('telegram-assistant');
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',MAIL_API_KEY:'synthetic-staging-key',RESEND_API_KEY:'synthetic-resend-key',MAIL_FROM:'test@example.test',TELEGRAM_BOT_TOKEN:'test'};
  assert.throws(()=>appOrigin({}),/APP_ORIGIN_NOT_CONFIGURED/);
  for(const origin of ['http://therealraman.shop','https://therealraman.shop/extra','https://user:pass@therealraman.shop','https://therealraman.shop?x=1','https://therealraman.shop/'])assert.throws(()=>appOrigin({APP_ORIGIN:origin}));
  const mail=new Map(),updates=[];let messages=[],mailCount=0;
@@ -29,7 +31,7 @@ try{
   const body=JSON.parse(init.body);
   if(url.includes('resend.com')){
    assert.equal(url,'https://api.resend.com/emails');assert.equal(init.method,'POST');
-   assert.equal(init.headers.Authorization,'Bearer '+env.RESEND_API_KEY);assert.equal(body.from,env.MAIL_FROM);
+   assert.equal(init.headers.Authorization,'Bearer '+env.MAIL_API_KEY);assert.equal(body.from,env.MAIL_FROM);
    if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
@@ -427,13 +429,14 @@ try{
  let adapterCalls=0;
  globalThis.fetch=async(url,init)=>{
   adapterCalls++;assert.equal(url,'https://api.resend.com/emails');
-  assert.equal(init.headers.Authorization,'Bearer '+(adapterCalls===1?'synthetic-resend-key':'legacy-test'));
+  assert.equal(init.headers.Authorization,'Bearer '+['synthetic-staging-key','synthetic-resend-key','legacy-test'][adapterCalls-1]);
   return Response.json({id:'synthetic-mail'});
  };
  const link=env.APP_ORIGIN+'/account?mode=verify#'+'a'.repeat(64);
- await sendAccountMail({...env,MAIL_API_KEY:'ignored-legacy'},a.email,link);
- await sendAccountMail({...env,RESEND_API_KEY:undefined,MAIL_API_KEY:'legacy-test'},a.email,link);
- await assert.rejects(sendAccountMail({...env,RESEND_API_KEY:undefined},a.email,link),/MAIL_NOT_CONFIGURED/);
+ await sendAccountMail(env,a.email,link);
+ await sendAccountMail({...env,APP_ENV:'production'},a.email,link);
+ await sendAccountMail({...env,APP_ENV:'production',RESEND_API_KEY:undefined,MAIL_API_KEY:'legacy-test'},a.email,link);
+ await assert.rejects(sendAccountMail({...env,MAIL_API_KEY:undefined},a.email,link),/MAIL_NOT_CONFIGURED/);
  await assert.rejects(sendAccountMail({...env,MAIL_FROM:undefined},a.email,link),/MAIL_NOT_CONFIGURED/);
  globalThis.fetch=async()=>new Response('provider details must not escape',{status:403});
  await assert.rejects(sendAccountMail(env,a.email,link),error=>error.message==='MAIL_FAILED');
@@ -447,5 +450,5 @@ try{
   assert.equal((await auth('resend',{email:b.email})).status,200);
   assert.deepEqual(logs,[['Account mail delivery failed']]);
  }finally{console.error=originalError}
- console.log('PASS: RESEND_API_KEY priority, legacy fallback, configured sender, missing configuration, provider rejection, safe failure logging, expired verification resend and expired reset recovery');
+ console.log('PASS: Staging MAIL_API_KEY, production priority and fallback, configured sender, missing configuration, provider rejection, safe failure logging, expired verification resend and expired reset recovery');
 }finally{rmSync(temp,{recursive:true,force:true})}

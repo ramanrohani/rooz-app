@@ -6,9 +6,9 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
-  "keep_vars": true,
+  "keep_vars": false,
   "secrets": {
-    "required": ["RESEND_API_KEY"]
+    "required": ["MAIL_API_KEY", "TELEGRAM_BOT_TOKEN"]
   },
   "assets": {
     "directory": "../dist/client"
@@ -16,7 +16,8 @@
   "vars": {
     "AUTH_MODE": "multiuser",
     "APP_ENV": "staging",
-    "APP_ORIGIN": "https://therealraman.shop"
+    "APP_ORIGIN": "https://therealraman.shop",
+    "MAIL_FROM": "Rooz <no-reply@therealraman.shop>"
   },
   "d1_databases": [
     {

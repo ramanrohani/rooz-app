@@ -1,8 +1,9 @@
 import {readFileSync} from 'node:fs';
 const config=JSON.parse(readFileSync(new URL('./wrangler.staging.json',import.meta.url),'utf8'));
 const failures=[];
-if(config.keep_vars!==true)failures.push('Existing staging variables must be preserved');
-if(!config.secrets?.required?.includes('RESEND_API_KEY'))failures.push('RESEND_API_KEY must be declared as a required secret');
+if(config.keep_vars!==false)failures.push('Staging must replace dashboard plaintext variables on deploy');
+if(!config.secrets?.required?.includes('MAIL_API_KEY')||config.secrets.required.includes('RESEND_API_KEY'))failures.push('Require MAIL_API_KEY as the staging mail secret');
+if(!config.secrets?.required?.includes('TELEGRAM_BOT_TOKEN'))failures.push('Require the existing staging Telegram bot secret');
 if(['RESEND_API_KEY','MAIL_API_KEY','TELEGRAM_BOT_TOKEN'].some(key=>Object.hasOwn(config.vars||{},key)))failures.push('Secret values must never be stored in Wrangler vars');
 if(config.name!=='rooz-staging')failures.push('Worker must be rooz-staging');
 const routes=config.routes;
@@ -12,6 +13,8 @@ if(config.workers_dev!==true)failures.push('Keep the existing workers.dev stagin
 if(config.vars?.APP_ORIGIN!=='https://therealraman.shop')failures.push('APP_ORIGIN must match the approved staging domain');
 if(config.vars?.APP_ENV!=='staging')failures.push('APP_ENV must be staging');
 if(config.vars?.AUTH_MODE!=='multiuser')failures.push('AUTH_MODE must be multiuser');
+if(config.vars?.MAIL_FROM!=='Rooz <no-reply@therealraman.shop>')failures.push('MAIL_FROM must match the approved staging sender');
+if(JSON.stringify(config.triggers?.crons)!=='["* * * * *"]')failures.push('Keep the once-per-minute staging Cron');
 const bindings=config.d1_databases||[];
 if(bindings.length!==1||bindings[0].binding!=='DB'||bindings[0].database_name!=='rooz-staging')failures.push('Only the staging DB binding is allowed');
 if(bindings[0]?.database_id!=='025e94e3-8371-4dd3-8d61-b5f32070f355')failures.push('D1 must match the approved staging database ID');

@@ -13,8 +13,11 @@ try{
  };
  assert.equal(check(baseline),0);
  const mutations=[
-  c=>c.keep_vars=false,
+  c=>c.keep_vars=true,
   c=>delete c.secrets,
+  c=>c.secrets.required=['RESEND_API_KEY'],
+  c=>c.secrets.required=['MAIL_API_KEY'],
+  c=>c.triggers.crons=[],
   c=>c.vars.RESEND_API_KEY='synthetic-test-value',
   c=>c.vars.MAIL_API_KEY='synthetic-test-value',
   c=>c.name='rooz-together',
