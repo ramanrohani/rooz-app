@@ -297,3 +297,13 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .cycle-setup input{font-size:16px;min-height:44px;width:100%}.cycle-setup .jalali-picker>button{white-space:normal;line-height:1.8;text-align:start;width:100%}
 .cycle-disclosure{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;min-width:0}.cycle-disclosure>summary{cursor:pointer;min-height:44px;display:list-item;line-height:1.8;color:var(--ink)}
 .cycle-current-day{text-align:center;line-height:1.8}.cycle-disclosure ul{padding-inline-start:20px;line-height:2}
+
+/* Short selection and completion feedback; all motion stays on paint or transforms. */
+.month-day,.week-strip>button{transition:background-color .2s ease-out,border-color .2s ease-out,color .2s ease-out,box-shadow .2s ease-out}
+.month-day>span,.week-strip>button>strong{transition:transform .2s ease-out,background-color .2s ease-out,color .2s ease-out}
+.month-day.selected>span,.week-strip>button.selected>strong{transform:scale(1.04)}
+.task-checkmark{animation:task-check-pop .18s ease-out both}
+.task-card strong{transition:color .18s ease-out,text-decoration-color .18s ease-out;text-decoration-line:line-through;text-decoration-color:transparent}
+.task-card.done strong{text-decoration-color:currentColor}
+@keyframes task-check-pop{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
+.double-ring svg.ring-animating circle:not(:first-child){transition:stroke-dashoffset .6s ease-out}
