@@ -307,3 +307,15 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .task-card.done strong{text-decoration-color:currentColor}
 @keyframes task-check-pop{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
 .double-ring svg.ring-animating circle:not(:first-child){transition:stroke-dashoffset .6s ease-out}
+/* Light motion for the active tab without animating the fixed navigation bar. */
+.bottom-nav>button{transition:color .2s ease-out}
+.bottom-nav>button>svg{transition:transform .2s ease-out}
+.bottom-nav>button.active>svg{transform:scale(1.08)}
+.bottom-nav>button>i{animation:bottom-nav-marker-in .2s ease-out both}
+@keyframes bottom-nav-marker-in{from{opacity:0;transform:scaleX(.65)}to{opacity:1;transform:scaleX(1)}}
+
+/* Native dialog open/close motion keeps the existing sheet scroll surface intact. */
+dialog{transition:opacity .27s ease-out,translate .27s ease-out,display .27s allow-discrete,overlay .27s allow-discrete!important;opacity:0;translate:0 20px}
+dialog[open]{opacity:1;translate:0 0}
+@starting-style{dialog[open]{opacity:0;translate:0 20px}}
+@media(prefers-reduced-motion:reduce){dialog{transition:none!important;opacity:1!important;translate:none!important}}
