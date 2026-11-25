@@ -2,14 +2,10 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
 const temp=mkdtempSync(tmpdir()+'/rooz-test-'),dbfile=temp+'/test.sqlite';
-function sql(query,params=[],script=false){let r=spawnSync('python',['-c',`import sqlite3,json,sys
-x=json.load(sys.stdin); db=sqlite3.connect(x['file']); db.row_factory=sqlite3.Row; db.execute('PRAGMA foreign_keys=ON')
-if x['script']: db.executescript(x['query']); rows=[]; changes=0
-else:
- c=db.execute(x['query'],x['params']); rows=[dict(r) for r in c.fetchall()]; changes=max(0,c.rowcount)
-db.commit(); print(json.dumps({'results':rows,'meta':{'changes':changes}}))`,],{input:JSON.stringify({file:dbfile,query,params,script}),encoding:'utf8'});if(r.status)throw Error(r.stderr);return JSON.parse(r.stdout)}
+const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');
+function sql(query,params=[],script=false){if(script){sqlite.exec(query);return {results:[],meta:{changes:0}}}const statement=sqlite.prepare(query);if(statement.columns().length)return {results:statement.all(...params),meta:{changes:0}};const result=statement.run(...params);return {results:[],meta:{changes:Number(result.changes)}}}
 function transpile(s){return ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText}
 const db={prepare(query){let params=[];return {bind(...p){params=p;return this},async first(){return sql(query,params).results[0]||null},async all(){return sql(query,params)},async run(){return sql(query,params)}}}};
 globalThis.__roozTest={env:{DB:db},user:null};
@@ -20,7 +16,7 @@ const post=body=>api.POST(new Request('https://test.local/api/calendar',{method:
 try{
  sql(readFileSync('drizzle/0000_wandering_joshua_kane.sql','utf8'),[],true);
  sql(readFileSync('drizzle/0001_open_hobgoblin.sql','utf8'),[],true);
- sql(readFileSync('deployment/telegram.sql','utf8'),[],true);
+ sql(readFileSync('tests/fixtures/legacy-telegram.sql','utf8'),[],true);
  assert.equal((await api.GET()).status,401);
  globalThis.__roozTest.user={userId:'owner-test',email:'ramanspo2i@gmail.com'};
  let d=await (await api.GET()).json();assert.equal(d.members.length,1);assert.equal(d.members[0].slot,1);

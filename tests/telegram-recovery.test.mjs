@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 // Real SQLite transactions; Telegram transport is mocked. No network or real users.
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -7,18 +8,18 @@ import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-recovery-'),originalFetch=globalThis.fetch;
 const sql=new DatabaseSync(':memory:');
 try {
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','telegram-quick','telegram-assistant','multiuser-telegram']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
  for(const name of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql'])sql.exec(readFileSync('staging-migrations/'+name,'utf8'));
  let failSave=false;
  const db={prepare(query){let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return{results:sql.prepare(query).all(...params)}},async run(){if(failSave&&query.startsWith('INSERT INTO mu_records'))throw Error('synthetic D1 failure');const r=sql.prepare(query).run(...params);return{meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
- const {runTelegramMulti}=await import(temp+'/multiuser-telegram.mjs');
- const {today,key,add,tehranDateKey}=await import(temp+'/calendar.mjs');
- const {telegramDate}=await import(temp+'/telegram.mjs');
- const {dataRequest}=await import(temp+'/multiuser-data.mjs');
- const {digest,sessionCookie}=await import(temp+'/multiuser-auth.mjs');
+ const {runTelegramMulti}=await import(pathToFileURL(temp+'/multiuser-telegram.mjs').href);
+ const {today,key,add,tehranDateKey}=await import(pathToFileURL(temp+'/calendar.mjs').href);
+ const {telegramDate}=await import(pathToFileURL(temp+'/telegram.mjs').href);
+ const {dataRequest}=await import(pathToFileURL(temp+'/multiuser-data.mjs').href);
+ const {digest,sessionCookie}=await import(pathToFileURL(temp+'/multiuser-auth.mjs').href);
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',TELEGRAM_BOT_TOKEN:'synthetic'};
  for(const [id,chat] of [['test-a',111],['test-b',222]]){
   sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,id+'@example.test','تست','unused');

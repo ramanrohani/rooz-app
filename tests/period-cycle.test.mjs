@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','cycle-sharing','multiuser-cycle']){
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -92,7 +92,21 @@ try{
  assert.equal(await summary(),null);
  assert.equal((await post(cookies[0],{action:'share',enabled:true})).status,200);
  assert.equal((await get(cookies[0])).sharing,true);
- assert.deepEqual(Object.keys(await summary()).sort(),['activeDay','marks','ovulation','period']);
+ assert.deepEqual(Object.keys(await summary()).sort(),['activeDay','marks','next','ovulation','period','phase']);
+ assert.equal((await cycleRequest(new Request(env.APP_ORIGIN+'/api/cycle?view=partner'),env)).status,401);
+ const asFemale=await summary();
+ sql.prepare("UPDATE mu_private_preferences SET gender='male' WHERE user_id='user-1'").run();
+ assert.deepEqual(await summary(),asFemale,'viewer gender cannot gate a valid grant');
+ sql.prepare("UPDATE mu_private_preferences SET gender='female' WHERE user_id='user-1'").run();
+ const partnerResponse=await cycleRequest(new Request(env.APP_ORIGIN+'/api/cycle?view=partner',{headers:{Cookie:cookies[1]}}),env);
+ assert.match(partnerResponse.headers.get('cache-control'),/no-store/);
+ assert.equal((await post(cookies[0],{action:'start',start_date:tehranDateKey()})).status,200);
+ assert.equal((await summary()).phase,'period','new actual start reaches partner immediately');
+ assert.ok((await summary()).next.days>0);
+ assert.equal((await get(cookies[0])).notifications,false);
+ assert.equal((await post(cookies[0],{action:'notifications',enabled:true})).status,200);
+ assert.equal((await get(cookies[0])).notifications,true);assert.equal((await get(cookies[1])).notifications,false);
+ assert.equal((await post(cookies[0],{action:'notifications',enabled:false})).status,200);
  await post(cookies[0],{action:'share',enabled:false});assert.equal(await summary(),null);
  await post(cookies[0],{action:'share',enabled:true});
  sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='couple'").run();
@@ -129,6 +143,6 @@ try{
  console.log('PASS: atomic three-input setup, future/invalid rejection, duplicate prevention, start-only history, settings, optional finish and owner isolation');
  assert.equal((await post(cookies[0],{action:'erase',confirm:true})).status,200);
  assert.equal((await get(cookies[0])).logs.length,0);
- assert.equal((await get(cookies[0])).logs.length,0);
+ assert.equal((await get(cookies[0])).notifications,false);
  console.log('PASS: cycle dates, projections, irregularity, disabled markers, owner-only CRUD, CSRF and erasure');
 }finally{rmSync(temp,{recursive:true,force:true})}

@@ -33,7 +33,7 @@ try{
    }
    const nav=width<768?page.locator('.bottom-nav'):page.locator('.sidebar nav');
    for(const label of ['روز من','تقویم',active?'زمان ما':'زمان من','کارها','تنظیمات']){
-    const target=label==='تنظیمات'&&couple&&width<768?page.locator('.header-settings'):nav.getByRole('button',{name:label,exact:true});
+    const target=label==='تنظیمات'&&couple&&width<768?page.locator('.header-settings'):nav.getByRole('button',{name:label,exact:label!=='زمان ما'});
     if(label==='کارها'&&width<768){
      const before=await page.locator('.bottom-nav').boundingBox();
      await page.evaluate(()=>{window.__roozScrollToCalls=0;const original=window.scrollTo;window.scrollTo=function(...args){window.__roozScrollToCalls++;return original.apply(this,args)}});
@@ -49,7 +49,7 @@ try{
    if(couple){
    await nav.getByRole('button',{name:'چرخه من',exact:true}).click();
    await page.locator('.cycle-page').waitFor();
-   if(couple)assert.equal(await page.locator('.double-ring svg g').count(),2);
+   if(couple)assert.equal(await page.locator('.cycle-clock svg .cycle-arc').count(),28);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`cycle overflow ${width}`);
    await page.locator('.header-settings').click();
    }
@@ -69,9 +69,12 @@ try{
    if(!active)assert.ok(!/پارتنر|دونفره/.test(await page.locator('dialog').innerText()));
    assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`modal overflow ${width}`);
    await page.getByRole('button',{name:'انصراف از رویداد'}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog').open);
    if(width===375){await page.screenshot({path:dir+`/${active?'couple':'solo'}-375.png`,fullPage:true})}
-   active=!active;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-   await nav.getByRole('button',{name:active?'زمان ما':'زمان من',exact:true}).waitFor();
+   active=!active;
+   if(width>=768)await page.getByRole('button',{name:'همگام‌سازی',exact:true}).click();
+   else await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await nav.getByRole('button',{name:active?'زمان ما':'زمان من',exact:!active}).waitFor({state:'attached'});
    assert.deepEqual(errors,[]);await page.close();
   }
  }

@@ -36,8 +36,8 @@ try{
  assert.ok(!solo.includes('کارهای مشترک'));assert.ok(couple.includes('کارهای مشترک'));assert.ok(solo.includes('کارهای خودم'));
  const page=ts.transpileModule(readFileSync('lib/multiuser-pages.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText;
  const {accountPage}=await import('data:text/javascript;base64,'+Buffer.from(page).toString('base64'));
- for(const mode of ['login','forgot','reset','verify','resend','invite'])assert.ok(!(await accountPage(mode).text()).includes('id="name-label"'));
- assert.ok((await accountPage('register').text()).includes('id="name-label"'));
+ for(const mode of ['login','forgot','reset','verify','resend','invite'])assert.ok(!(await accountPage(mode).text()).includes('id="signup-name"'));
+ assert.ok((await accountPage('register').text()).includes('id="signup-name"'));
  const settings=source.slice(source.indexOf("{page==='settings'"));
  assert.ok(settings.indexOf('theme-swatches')<settings.indexOf('ذخیره ظاهر در حساب'));
  assert.ok(settings.indexOf('تقویم اصلی')<settings.indexOf('ذخیره ظاهر در حساب'));

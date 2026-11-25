@@ -5,6 +5,7 @@ import {today} from './calendar';
 import {telegramDate} from './telegram';
 import {telegramQuickUpdate} from './telegram-quick';
 import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
+import {runCycleReminders} from './cycle-reminders';
 
 const transportVersion='callback-recovery-v1';
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
@@ -12,7 +13,8 @@ async function call(env:MultiEnv,method:string,body:unknown){
  const startedAt=Date.now();let code=0;
  try{
   if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
-  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  // One fetch only: do not retry or follow redirects after an ambiguous send.
+  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
   const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
  }catch(error){
   code=errorCode(error);
@@ -129,6 +131,7 @@ export async function runTelegramMulti(env:MultiEnv){
  }
  finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease' AND count=?").bind(pollOwner).run()}
  }
+ try{await runCycleReminders(env,(chat_id,text)=>call(env,'sendMessage',{chat_id,text}))}catch{console.error('Cycle reminder run failed')}
  await runTelegramReminders(env);
 }
 async function runTelegramReminders(env:MultiEnv){
