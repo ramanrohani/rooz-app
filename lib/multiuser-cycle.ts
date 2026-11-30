@@ -15,7 +15,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
  const symptoms=['درد','درد شکم','سردرد','نفخ','خستگی','تهوع','حساسیت','کمردرد','تغییر خلق','بدون علامت'];
  if(req.method==='GET'){
   if(new URL(req.url).searchParams.get('view')==='partner')return reply(await partnerSummary(env,user.id));
-  if(gender!=='female')return reply({gender,settings:defaults,logs:[],days:[],notifications:false});
+  if(gender!=='female')return reply({gender,settings:defaults,logs:[],days:[],notifications:false,sharing:false});
   const settings=await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>();
   const rows=(await db.prepare('SELECT id,start_date,end_date,start_only,flow,symptoms,mood,note FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
   const days=(await db.prepare('SELECT day,symptoms,mood FROM mu_cycle_days WHERE user_id=? ORDER BY day DESC').bind(user.id).all<any>()).results.map(row=>({...row,symptoms:JSON.parse(row.symptoms)}));
@@ -35,7 +35,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
   await db.prepare('INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0').bind(cycleReminderPreference(user.id),+b.enabled).run();
   return reply({ok:true});
  }
- if(b.action==='share'&&typeof b.enabled==='boolean')return await share(env,user.id,b.enabled)?reply({ok:true}):reply({error:'اتصال دونفره فعال نیست.'},409);
+ if(b.action==='share'&&typeof b.enabled==='boolean')return await share(env,user.id,b.enabled,typeof b.space==='string'?b.space:'')?reply({ok:true}):reply({error:'اتصال دونفره فعال نیست.'},409);
  if(b.action==='setup'||b.action==='start'){
   if(!validCycleDate(b.start_date)||b.start_date>today)return reply({error:'تاریخ شروع باید امروز یا قبل از امروز باشد.'},400);
   if(b.action==='setup'&&(!Number.isInteger(b.cycle_length)||b.cycle_length<21||b.cycle_length>45||!Number.isInteger(b.period_length)||b.period_length<1||b.period_length>10))return reply({error:'طول چرخه ۲۱ تا ۴۵ روز و مدت پریود ۱ تا ۱۰ روز باشد.'},400);

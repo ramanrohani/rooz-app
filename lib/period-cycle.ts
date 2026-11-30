@@ -18,7 +18,7 @@ export function cycleEstimate(logs:CycleLog[],settings:CycleSettings,now=tehranD
  const usable=gaps.filter(n=>n>=15&&n<=90);
  const length=usable.length?median(usable):settings.cycle_length;
  const irregular=usable.length!==gaps.length||(usable.length>1&&Math.max(...usable)-Math.min(...usable)>7);
- const activeDay=latest&&!latest.end_date&&day(now)>=day(latest.start_date)&&(!latest.start_only||day(now)-day(latest.start_date)<settings.period_length)?day(now)-day(latest.start_date)+1:null;
+ const activeDay=latest&&day(now)>=day(latest.start_date)&&(latest.end_date?now<=latest.end_date:!latest.start_only||day(now)-day(latest.start_date)<settings.period_length)?day(now)-day(latest.start_date)+1:null;
  return {latest,length,irregular,uncertain:usable.length<2||irregular,cycleDay:latest?day(now)-day(latest.start_date)+1:null,activeDay};
 }
 // Calendar-day arithmetic uses UTC date keys, while "today" is resolved in Tehran.
@@ -84,6 +84,7 @@ export function cycleTimeline(logs:CycleLog[],settings:CycleSettings,now=tehranD
  const overdue=day(now)>end;
  return {length:estimate.length,cycleDay:elapsed+1,overdue,uncertain:estimate.uncertain,
   phase:(elapsed<days.length?days[elapsed].phase:'unknown') as CyclePhase,
+  milestones:cycleMilestones(logs,settings,now),
   next:cycleMilestones(logs,settings,now).find(event=>event.days>=0)||null,
   days,todayIndex:Math.min(elapsed,estimate.length-1)};
 }

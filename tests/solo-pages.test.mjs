@@ -18,15 +18,15 @@ try{
  try{
   for(const cycleEligible of [false,true])for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
    let index=0;const data={me:'a',cycleEligible,couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
-   React.useState=initial=>{const n=index++;return originalState(n===8?data:n===11?false:n===14?page:initial)};
+   React.useState=initial=>{const n=index++;return originalState(n===9?data:n===12?false:n===15?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
-   assert.equal((bottom.match(/<button /g)||[]).length,5);
+   assert.equal((bottom.match(/<button /g)||[]).length,cycleEligible?5:4);
    assert.equal(bottom.includes('چرخه من'),cycleEligible);
-   assert.equal(bottom.includes('تنظیمات'),!cycleEligible);
-   assert.equal(html.includes('class="icon-button header-settings"'),cycleEligible);
-   assert.equal(html.includes('class="topbar has-mobile-settings"'),cycleEligible);
-   assert.equal(html.includes('class="header-settings-label">تنظیمات'),cycleEligible);
+   assert.equal(bottom.includes('تنظیمات'),false);
+   assert.equal(html.includes('class="icon-button header-settings"'),true);
+   assert.equal(html.includes('class="topbar has-mobile-settings"'),true);
+   assert.equal(html.includes('class="header-settings-label">تنظیمات'),true);
    assert.ok(!html.includes('settings-card cycle-link'));
    const main=html.match(/<main>([\s\S]*?)<\/main>/)[1];
    if(!couple&&page!=='settings')assert.ok(!/پارتنر|دونفره|هردومون|کارهای مشترک|کنار هم/.test(main),'Solo leakage on '+page);

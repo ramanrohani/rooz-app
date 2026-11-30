@@ -136,7 +136,10 @@ export async function dataRequest(req:Request,env:MultiEnv){
    await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(crypto.randomUUID(),record.space_id,user.id,'comments',JSON.stringify({event_id:record.id,body:b.body.trim(),created_at:new Date().toISOString()}),now,user.id,record.space_id).run();return reply({ok:true});
   }
   const canRespond=b.action==='respond'&&value.shared&&couple?.space_id===record.space_id&&(value.invitation_status==='pending'&&record.owner_id!==user.id||value.invitation_status==='proposed'&&value.proposal_by!==user.id);
-  const canToggle=b.action==='task_toggle'&&value.assignee===user.id;
+  // Every active member of the couple may complete or reopen a shared task.
+  // Personal tasks never reach this branch because their owner-only check
+  // remains unchanged below.
+  const canToggle=b.action==='task_toggle'&&!!couple&&couple.space_id===record.space_id;
   if(record.owner_id!==user.id&&!canRespond&&!canToggle)return reply({error:'دسترسی نداری.'},403);
   const revision=b.revision??(b.action==='milestone_delete'||b.action==='comment_delete'?record.revision:undefined);
   if(b.action.endsWith('delete')||b.action==='delete'){

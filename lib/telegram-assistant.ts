@@ -12,17 +12,18 @@ const dateOf=(s:string)=>quickParse('ساعت ۱۲ ظهر برنامه '+s);
 const userSql="SELECT t.user_id FROM mu_telegram t JOIN mu_users u ON u.id=t.user_id WHERE t.chat_id=? AND u.verified=1";
 const visibleSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.kind='events' AND m.user_id=? AND s.active=1 AND (r.owner_id=? OR (s.kind='couple' AND json_extract(r.body,'$.shared')=1 AND json_extract(r.body,'$.visibility')='details'))";
 const ownSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND r.owner_id=? AND r.kind='events' AND m.user_id=? AND s.active=1";
-const taskSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND (r.owner_id=? OR json_extract(r.body,'$.assignee')=?)))";
-async function taskById(env:MultiEnv,user:string,id:string){return env.DB.prepare(taskSql).bind(id,user,user,user,user).first<any>()}
+const taskSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple'))";
+async function taskById(env:MultiEnv,user:string,id:string){return env.DB.prepare(taskSql).bind(id,user,user).first<any>()}
 async function listTasks(env:MultiEnv,user:string,chat:string,send:Send,completed=false,overdue=false,todayOnly=false){
- const day=key(today()),rows=(await env.DB.prepare("SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple' AND json_extract(r.body,'$.assignee')=?)) ORDER BY r.updated DESC LIMIT 100").bind(user,user,user).all<any>()).results.filter((r:any)=>{const task=JSON.parse(r.body),remindDay=task.remind_at?new Date(Date.parse(task.remind_at)+12600000).toISOString().slice(0,10):'';return Boolean(task.done)===completed&&(!overdue||task.due&&task.due<day||task.remind_at&&Date.parse(task.remind_at)<Date.now())&&(!todayOnly||task.due===day||remindDay===day)});
+ const day=key(today()),rows=(await env.DB.prepare("SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple')) ORDER BY r.updated DESC LIMIT 100").bind(user,user).all<any>()).results.filter((r:any)=>{const task=JSON.parse(r.body),remindDay=task.remind_at?new Date(Date.parse(task.remind_at)+12600000).toISOString().slice(0,10):'';return Boolean(task.done)===completed&&(!overdue||task.due&&task.due<day||task.remind_at&&Date.parse(task.remind_at)<Date.now())&&(!todayOnly||task.due===day||remindDay===day)});
  if(!rows.length){await say(send,chat,completed?'کار انجام‌شده‌ای پیدا نشد.':'کاری در فهرستت نیست.',[[{text:'➕ کار جدید',callback_data:'m:new_task'},{text:'↩️ منوی اصلی',callback_data:'b:menu'}]]);return}
  await say(send,chat,`${completed?'کارهای انجام‌شده':'کارهای انجام‌نشده'}\n`+rows.slice(0,25).map((r:any,i:number)=>{const v=JSON.parse(r.body);return `${i+1}. ${v.title}${v.due?' · '+v.due:''}`}).join('\n'),[...rows.slice(0,12).map((r:any)=>[{text:'جزئیات · '+JSON.parse(r.body).title.slice(0,42),callback_data:`t:${r.id}:view`}]),[{text:'➕ کار جدید',callback_data:'m:new_task'},{text:'↩️ منوی اصلی',callback_data:'b:menu'}]]);
 }
 async function taskDetail(env:MultiEnv,user:string,chat:string,id:string,send:Send){
  const r=await taskById(env,user,id);if(!r){await say(send,chat,'این کار در دسترس نیست.');return}
  const v=JSON.parse(r.body),buttons:any[][]=[];
- if(r.kind==='personal_tasks'||v.assignee===user)buttons.push([{text:v.done?'↩️ بازگرداندن':'✅ انجام شد',callback_data:`t:${id}:toggle`},{text:'🔔 یادآوری مجدد',callback_data:`t:${id}:remind`}]);
+ if(r.kind==='personal_tasks'||r.kind==='tasks')buttons.push([{text:v.done?'↩️ بازگرداندن':'✅ انجام شد',callback_data:`t:${id}:toggle`}]);
+ if(r.kind==='personal_tasks'||v.assignee===user)buttons.push([{text:'🔔 یادآوری مجدد',callback_data:`t:${id}:remind`}]);
  if(r.owner_id===user)buttons.push([{text:'✏️ ویرایش',callback_data:`t:${id}:edit`},{text:'🗑 حذف',callback_data:`t:${id}:delete`}]);
  buttons.push([{text:'↩️ کارها',callback_data:'b:tasks'}]);
  await say(send,chat,`${v.title}\n${v.due?'مهلت: '+v.due+'\n':''}${v.remind_at?'یادآوری: '+v.remind_at+'\n':''}${v.done?'انجام شده':'انجام نشده'}`,buttons);
@@ -130,7 +131,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
    if(op==='view'){await taskDetail(env,user,chatId,id,send);return true}
    if(op==='remind'){const task=JSON.parse(r.body);if(task.done||r.kind==='tasks'&&task.assignee!==user){await say(send,chatId,'یادآوری این کار برای تو فعال نیست.');return true}await say(send,chatId,'چه زمانی دوباره یادآوری کنم؟',[[{text:'۱۰ دقیقه بعد',callback_data:`u:${id}:10`},{text:'۳۰ دقیقه بعد',callback_data:`u:${id}:30`}],[{text:'↩️ برگشت',callback_data:`t:${id}:view`}]]);return true}
    if(op==='toggle'){
-    const body=JSON.parse(r.body);if(r.kind==='tasks'&&body.assignee!==user){await say(send,chatId,'انجام‌دادن این کار به مسئول آن سپرده شده است.');return true}body.done=body.done?0:1;
+    const body=JSON.parse(r.body);body.done=body.done?0:1;
     const update=await db.prepare("UPDATE mu_records SET body=?,revision=revision+1,updated=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.space_id=mu_records.space_id AND s.active=1)").bind(JSON.stringify(body),Date.now(),id,r.revision,user).run();
     await say(send,chatId,update.meta.changes?body.done?'انجام‌شده ثبت شد.':'کار به فهرست انجام‌نشده‌ها برگشت.':'این کار تغییر کرده است.');return true;
    }

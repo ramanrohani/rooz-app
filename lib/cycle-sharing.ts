@@ -7,12 +7,12 @@ export type PartnerCycleSummary={period:string|null;ovulation:string|null;active
 export async function consent(env:MultiEnv,owner:string){
  return env.DB.prepare(`SELECT id FROM mu_records WHERE kind='cycle_consent' AND owner_id=? AND body=json_quote((${pairQuery}))`).bind(owner,owner).first();
 }
-export async function share(env:MultiEnv,owner:string,enabled:boolean){
+export async function share(env:MultiEnv,owner:string,enabled:boolean,space:string){
  const id='cycle-consent:'+owner;
  if(!enabled){await env.DB.prepare("DELETE FROM mu_records WHERE id=? AND owner_id=? AND kind='cycle_consent'").bind(id,owner).run();return true}
  const result=await env.DB.prepare(`INSERT OR REPLACE INTO mu_records(id,space_id,owner_id,kind,body,updated)
  SELECT ?,solo.space_id,?,'cycle_consent',json_quote(pair.space_id),? FROM mu_members solo JOIN (${pairQuery}) pair
- WHERE solo.user_id=? AND solo.kind='solo'`).bind(id,owner,Date.now(),owner,owner).run();
+ WHERE solo.user_id=? AND solo.kind='solo' AND pair.space_id=?`).bind(id,owner,Date.now(),owner,owner,space).run();
  return !!result.meta.changes;
 }
 export async function partnerSummary(env:MultiEnv,viewer:string):Promise<PartnerCycleSummary|null>{

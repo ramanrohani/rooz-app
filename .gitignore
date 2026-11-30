@@ -51,3 +51,5 @@ deployment/.wrangler/
 deployment/wrangler.local-test.json
 deployment/wrangler.staging.local.json
 staging-backup-*.sql
+
+/.cache/

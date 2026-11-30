@@ -39,3 +39,50 @@ Migration 0000 remains immutable. Migration 0001 adds the new tables and constan
 This branch targets only the existing `rooz-staging` Worker and its independent D1 database. See `STAGING-README.md` for the multi-user beta and verification steps. This documentation update tests the connected Cloudflare automatic build.
 
 Staging build retry: use the explicit `deployment/wrangler.staging.json` deployment configuration. Application source is unchanged by this documentation-only retry.
+
+## Reproducible PR #2 checks
+
+## Continuous integration and delivery
+
+GitHub Actions runs the following checks on pull requests and pushes to the protected
+branches:
+
+- TypeScript type checking, the repository lint policy, unit/integration tests, and a
+  production build.
+- Chromium and WebKit browser tests on Node.js 22 under Ubuntu.
+- CodeQL code-quality and security analysis as the final gate after all verification
+  steps.
+- SonarCloud analysis after the same structural checks.
+- A Cloudflare Workers staging deployment only after a successful push to `main`.
+
+Repository configuration required for the hosted workflows:
+
+- Add `SONAR_TOKEN` as a repository or environment secret. Set the optional repository
+  variables `SONAR_ORGANIZATION` and `SONAR_PROJECT_KEY` if the SonarCloud identifiers
+  differ from the GitHub owner/repository defaults.
+- Add `CLOUDFLARE_API_TOKEN` to the `staging` environment. The token needs permission to
+  deploy Workers and access the configured D1 database.
+- Keep `MAIL_API_KEY` and `TELEGRAM_BOT_TOKEN` configured as Cloudflare Worker secrets;
+  they are not placed in GitHub or workflow files.
+
+Dependabot checks npm packages and GitHub Actions weekly. Minor and patch updates are
+grouped by dependency type, while major updates remain isolated for review.
+
+Use Node 22.22.0 (the CI version) or a newer supported Node release. Start from a clean clone of `fix/telegram-at-most-once`:
+
+```sh
+npm ci --no-audit --no-fund
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npx playwright install --with-deps chromium webkit
+npm run test:browser
+npm run test:browser:webkit
+```
+
+`esbuild` and `playwright` are exact, direct development dependencies in the lockfile. Browser tests bundle the real React components, use synthetic API responses and run locally; Telegram tests use in-memory SQLite and mocked transport. No credentials, deployed database, real message or migration is required. `CHROMIUM_PATH` can select an installed Chromium browser; `PLAYWRIGHT_BROWSERS_PATH` can select a writable browser cache. WebKit mobile emulation does not replace a physical iPhone Safari smoke test.
+
+`npm run lint` rejects new errors above the explicit per-file/rule allowances in `eslint-baseline.json`, taken from PR #2 commit `ccc9199` (189 existing errors). It does not claim the inherited source is lint-clean. `npm run lint:strict` displays all existing debt. The unrelated nested `rooz-app/` checkout and generated files are excluded from checks. CI runs the commands above without secrets and has read-only repository permissions; it does not deploy.
+
+Reminder delivery is at-most-once dispatch: event/task, snooze, daily-summary, anniversary and cycle paths claim an occurrence before transport. An ambiguous response or a crash after the claim is never automatically resent, so a reminder can be lost. Existing delivery rows remain valid fences; dispatch fences are retained rather than aged out. No database schema migration is introduced. Cycle sharing defaults off and explicit grants are bound to the current pair; disconnect revokes server access in the existing transaction. Open partner views refresh every 10 seconds and clear on revocation/error; the disconnecting client clears immediately after acknowledgement.

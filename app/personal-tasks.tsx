@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {Check,Trash2} from 'lucide-react';
 import {PersonalTask} from '../lib/features';
 import {fa,fmt} from '../lib/calendar';
@@ -7,6 +7,20 @@ import {fa,fmt} from '../lib/calendar';
 export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];act:(body:any)=>Promise<any>;toast:(message:string)=>void}){
  const [title,setTitle]=useState(''),[date,setDate]=useState(''),[time,setTime]=useState('09:00');
  const [count,setCount]=useState(0),[interval,setInterval]=useState(60),[pending,setPending]=useState(false);
+ const reminderControl=useRef<HTMLSelectElement>(null),anchor=useRef<number|null>(null);
+ useLayoutEffect(()=>{
+  if(anchor.current===null)return;
+  // Safari does not support overflow-anchor. Preserve the control's position
+  // when reminder fields resize the document, including a keyboard viewport.
+  const top=anchor.current;anchor.current=null;
+  const frame=requestAnimationFrame(()=>{
+   const control=reminderControl.current;if(!control)return;
+   const box=control.getBoundingClientRect(),height=window.visualViewport?.height||window.innerHeight;
+   if(box.top<0||box.bottom>height-90)control.scrollIntoView({block:'center',behavior:'auto'});
+   else if(Math.abs(box.top-top)>1)window.scrollBy(0,box.top-top);
+  });
+  return()=>cancelAnimationFrame(frame);
+ },[count]);
  async function perform(body:any){
   setPending(true);
   try{await act(body);return true}catch(error){toast(error instanceof Error?error.message:'ذخیره نشد؛ دوباره امتحان کن.');return false}finally{setPending(false)}
@@ -17,7 +31,7 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
  }}>
   <h3>یک کار برای خودم</h3><p className="helper">فقط خودت این کارها را می‌بینی. یادآوری‌ها به تلگرام خودت فرستاده می‌شوند.</p>
   <label>عنوان<input required maxLength={150} value={title} onChange={e=>setTitle(e.target.value)}/></label>
-  <label>تعداد یادآوری<select value={count} onChange={e=>setCount(Number(e.target.value))}>
+  <label>تعداد یادآوری<select ref={reminderControl} value={count} onChange={e=>{anchor.current=e.target.getBoundingClientRect().top;setCount(Number(e.target.value))}}>
    <option value={0}>خاموش</option>{Array.from({length:10},(_,i)=><option key={i} value={i+1}>{fa(i+1)} بار</option>)}
   </select></label>
   {count>0&&<><div className="form-row"><label>تاریخ اولین یادآوری<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><label>ساعت تهران<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label></div>

@@ -134,7 +134,9 @@ export async function runTelegramMulti(env:MultiEnv){
  try{await runCycleReminders(env,(chat_id,text)=>call(env,'sendMessage',{chat_id,text}))}catch{console.error('Cycle reminder run failed')}
  await runTelegramReminders(env);
 }
-async function runTelegramReminders(env:MultiEnv){
+// mu_deliveries records dispatch claims before transport, including uncertain outcomes.
+// Never expire these fences or recycle a snooze claim after an ambiguous send.
+export async function runTelegramReminders(env:MultiEnv){
  const db=env.DB,now=Date.now();
  const owner=crypto.getRandomValues(new Uint32Array(1))[0],claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-reminder-lease',?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires WHERE expires<?").bind(owner,now+180000,now).run();
  if(!claim.meta.changes)return;
@@ -164,11 +166,10 @@ async function runTelegramReminders(env:MultiEnv){
     }
     for(const target of targets){
      const id=target.user_id+':'+item.id;
-     if(await db.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(id).first())continue;
+     if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
      const snoozeId=crypto.randomUUID().replaceAll('-',''),message='روز | یادآوری\n'+item.text;
      await db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) VALUES(?,?,?,?,?,2)').bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message}),now+86400000).run();
      try{await call(env,'sendMessage',{chat_id:target.chat_id,text:message,reply_markup:{inline_keyboard:[[{text:'⏰ ۱۰ دقیقه بعد',callback_data:`a:${snoozeId}:confirm`},...(row.kind==='personal_tasks'?[{text:'✅ انجام شد',callback_data:`t:${row.id}:toggle`}]:[])] ]}})}catch(error){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=?').bind(snoozeId).run();throw error}
-     await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run();
     }
    }
   }
@@ -177,22 +178,22 @@ async function runTelegramReminders(env:MultiEnv){
   for(const row of due){
    const claim=await db.prepare('UPDATE mu_telegram_drafts SET editing=4 WHERE id=? AND editing=3').bind(row.id).run();if(!claim.meta.changes)continue;
    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:JSON.parse(row.body).text});await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND editing=4').bind(row.id).run()}
-   catch{await db.prepare('UPDATE mu_telegram_drafts SET editing=3 WHERE id=? AND editing=4').bind(row.id).run();console.error('Telegram snooze delivery failed')}
+   catch{console.error('Telegram snooze outcome unknown; dispatch claim retained')}
   }
   const tehran=new Date(now+12600000).toISOString();
   if(tehran.slice(11,16)>='08:00'&&tehran.slice(11,16)<'08:05'){
    const accounts=(await db.prepare("SELECT t.user_id,t.chat_id FROM mu_telegram t JOIN mu_limits p ON p.key='telegram-digest:'||t.user_id AND p.count=1 WHERE t.chat_id IS NOT NULL LIMIT 100").all<any>()).results;
-   for(const a of accounts){const id='digest:'+a.user_id+':'+tehran.slice(0,10);if(await db.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(id).first())continue;
-    try{await sendDailyDigest(env,a.user_id,a.chat_id,(method,body)=>call(env,method,body));await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()}
+   for(const a of accounts){const id='digest:'+a.user_id+':'+tehran.slice(0,10);if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
+    try{await sendDailyDigest(env,a.user_id,a.chat_id,(method,body)=>call(env,method,body))}
     catch{console.error('Telegram digest failed')}
    }
    const anniversaries=(await db.prepare("SELECT r.id,r.body,t.user_id,t.chat_id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id JOIN mu_telegram t ON t.user_id=m.user_id WHERE r.kind='milestones' AND s.kind='couple' AND s.active=1 AND t.chat_id IS NOT NULL LIMIT 200").all<any>()).results;
    for(const row of anniversaries){const milestone={...JSON.parse(row.body),id:row.id};if(nextMilestone(milestone,today())?.days!==0)continue;
-    const id='anniversary:'+row.user_id+':'+row.id+':'+tehran.slice(0,10);if(await db.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(id).first())continue;
-    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:'روز | امروز '+milestone.title+' است.'});await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()}
+    const id='anniversary:'+row.user_id+':'+row.id+':'+tehran.slice(0,10);if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
+    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:'روز | امروز '+milestone.title+' است.'})}
     catch{console.error('Telegram anniversary reminder failed')}
    }
   }
-  await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_deliveries WHERE sent_at<?').bind(now-90*86400000),db.prepare('DELETE FROM mu_telegram_drafts WHERE expires<?').bind(now)]);
+  await db.batch([db.prepare('DELETE FROM mu_sessions WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_tokens WHERE expires<?').bind(now),db.prepare('DELETE FROM mu_telegram_drafts WHERE expires<?').bind(now)]);
  }finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-reminder-lease' AND count=?").bind(owner).run()}
 }

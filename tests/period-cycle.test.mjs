@@ -42,6 +42,8 @@ try{
  const longer={...settings,cycle_length:30,period_length:7};
  assert.equal(cycleForecasts([initial],longer,'2026-04-02')[0].end,'2026-05-07');
  assert.equal(cycleEstimate([initial],settings,'2026-04-05').activeDay,5);
+ assert.equal(cycleEstimate([log],settings,'2026-04-05').activeDay,5);
+ assert.equal(cycleEstimate([log],settings,'2026-04-06').activeDay,null);
  assert.equal(cycleEstimate([initial],settings,'2026-04-06').activeDay,null);
  result=cycleMarks([initial],settings,'2026-04-01','2026-08-31');
  assert.deepEqual(result.marks['2026-04-01'],['period']);assert.deepEqual(result.marks['2026-04-02'],['predicted-period']);
@@ -90,7 +92,7 @@ try{
  assert.equal((await post(cookies[0],{action:'save',...log,start_date:'2026-04-02',id:saved.id})).status,200);
  const summary=async()=> (await cycleRequest(new Request(env.APP_ORIGIN+'/api/cycle?view=partner',{headers:{Cookie:cookies[1]}}),env)).json();
  assert.equal(await summary(),null);
- assert.equal((await post(cookies[0],{action:'share',enabled:true})).status,200);
+ assert.equal((await post(cookies[0],{action:'share',enabled:true,space:'couple'})).status,200);
  assert.equal((await get(cookies[0])).sharing,true);
  assert.deepEqual(Object.keys(await summary()).sort(),['activeDay','marks','next','ovulation','period','phase']);
  assert.equal((await cycleRequest(new Request(env.APP_ORIGIN+'/api/cycle?view=partner'),env)).status,401);
@@ -108,14 +110,14 @@ try{
  assert.equal((await get(cookies[0])).notifications,true);assert.equal((await get(cookies[1])).notifications,false);
  assert.equal((await post(cookies[0],{action:'notifications',enabled:false})).status,200);
  await post(cookies[0],{action:'share',enabled:false});assert.equal(await summary(),null);
- await post(cookies[0],{action:'share',enabled:true});
+ await post(cookies[0],{action:'share',enabled:true,space:'couple'});
  sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='couple'").run();
  assert.equal(await summary(),null);
  sql.prepare("DELETE FROM mu_members WHERE space_id='couple'").run();
  sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES('new-couple','couple')").run();
  for(const id of ['user-0','user-1'])sql.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,'new-couple','couple')").run(id);
  assert.equal(await summary(),null,'sharing must be enabled again after reconnection');
- assert.equal((await post(cookies[0],{action:'share',enabled:true})).status,200);
+ assert.equal((await post(cookies[0],{action:'share',enabled:true,space:'new-couple'})).status,200);
  const disconnect=await dataRequest(new Request(env.APP_ORIGIN+'/api/calendar',{method:'POST',headers:{Cookie:cookies[1],Origin:env.APP_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify({action:'disconnect',confirm:true})}),env);
  assert.equal(disconnect.status,200);
  assert.equal(await summary(),null);

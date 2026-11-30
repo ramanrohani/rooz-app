@@ -5,7 +5,7 @@ export type TelegramEnv=InternalConfig&{DB:D1Database;TELEGRAM_BOT_TOKEN?:string
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'private, no-store'}});
 export async function telegramCall(env:TelegramEnv,method:string,body:unknown){
  if(!env.TELEGRAM_BOT_TOKEN)throw Error('TELEGRAM_NOT_CONFIGURED');
- const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
  const value:any=await r.json();if(!r.ok||!value.ok)throw Error(value.error_code===401?'BOT_TOKEN_INVALID':value.error_code===409?'BOT_POLLING_CONFLICT':value.error_code===403?'BOT_BLOCKED':'TELEGRAM_REQUEST_FAILED');return value.result;
 }
 export function telegramDate(date:string){
@@ -88,10 +88,11 @@ export async function runTelegram(env:TelegramEnv,now=Date.now()){
  for(const event of dueReminders(rows,now))for(const a of accounts){
  if(a.user_id!==event.owner_id&&!(event.shared&&['none','accepted'].includes(event.invitation_status||'none')))continue;
  const id=[a.user_id,event.id,event.date,event.start,event.reminder_minutes].join('|');
- if(await db.prepare('SELECT id FROM telegram_deliveries WHERE id=?').bind(id).first())continue;
+ // Durable pre-send fence: ambiguous outcomes and expired Cron leases never resend.
+ const claim=await db.prepare('INSERT OR IGNORE INTO telegram_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run();if(!claim.meta.changes)continue;
  const title=a.user_id!==event.owner_id&&event.visibility==='busy'?'برنامهٔ مشترک':event.title;
  try{await telegramCall(env,'sendMessage',{chat_id:a.chat_id,text:`روز | یادآوری\n${title}\n${telegramDate(event.date)}، ساعت ${persianTime(event.start)} به وقت تهران`,reply_markup:{inline_keyboard:[[{text:'باز کردن روز',url:'https://raman.life'}]]}});
- await db.prepare('INSERT OR IGNORE INTO telegram_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run();}catch{console.error("Telegram reminder delivery failed") }
+ }catch{console.error("Telegram reminder delivery failed") }
  }
 
  const personalTasks=(await db.prepare('SELECT * FROM personal_tasks WHERE done=0 AND reminder_count>0').all<{id:string;owner_id:string;title:string;remind_at:string;reminder_count:number;interval_minutes:number}>()).results;
@@ -105,15 +106,15 @@ export async function runTelegram(env:TelegramEnv,now=Date.now()){
    if(await db.prepare('SELECT id FROM telegram_deliveries WHERE id=?').bind(id).first())continue;
    const current=await db.prepare('SELECT done FROM personal_tasks WHERE id=?').bind(task.id).first<{done:number}>();
    if(!current||current.done)break;
+   const claim=await db.prepare('INSERT OR IGNORE INTO telegram_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run();if(!claim.meta.changes)continue;
    const local=new Date(due+12600000).toISOString();
    try{
     await telegramCall(env,'sendMessage',{chat_id:account.chat_id,text:'روز | یادآوری کار شخصی '+persianTime(String(index+1))+' از '+persianTime(String(task.reminder_count))+'\n'+task.title+'\n'+telegramDate(local.slice(0,10))+'، ساعت '+persianTime(local.slice(11,16))+' به وقت تهران'});
-    await db.prepare('INSERT OR IGNORE INTO telegram_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run();
    }catch{console.error('Personal task reminder delivery failed')}
   }
  }
  await db.prepare('DELETE FROM telegram_links WHERE expires_at<?').bind(now).run();
- await db.prepare('DELETE FROM telegram_deliveries WHERE sent_at<?').bind(now-90*86400000).run();
+ // Keep dispatch fences: a later schedule edit must not recycle an occurrence.
  }finally{await db.prepare('UPDATE telegram_state SET lease_until=0 WHERE id=1 AND lease=?').bind(lock).run()}
 }
 

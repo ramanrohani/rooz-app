@@ -17,7 +17,7 @@ export const fmt=(d:Date,opts:Intl.DateTimeFormatOptions={},cal='persian')=>new 
 export const minutes=(t:string)=>Number(t.slice(0,2))*60+Number(t.slice(3));
 export const clock=(m:number)=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
 export function availability(member:Member){
- const start=Math.max(0,minutes(member.available_start)),end=Math.min(24*60,minutes(member.available_end));
+ const start=Math.max(0,minutes(member.available_start||'06:00')),end=Math.min(24*60,minutes(member.available_end||'24:00'));
  return end>start?[start,end]:null;
 }
 export function freeSlots(members:Member[],events:Event[],date:string,duration=30){

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
-const {chromium}=createRequire(import.meta.url)('playwright');
+const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
 const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'');
@@ -13,7 +13,7 @@ const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Con
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser,checks=0;
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),args:['--no-sandbox']});
+ browser=await engine.launch({headless:true,...(process.env.BROWSER==='webkit'&&process.env.WEBKIT_EXECUTABLE_PATH?{executablePath:process.env.WEBKIT_EXECUTABLE_PATH}:{}),...(process.env.BROWSER!=='webkit'&&process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
  for(const width of [320,375,390,430,768,1366,1920]){
   for(const couple of [false,true]){
    const page=await browser.newPage({viewport:{width,height:950}});let active=couple;
@@ -22,6 +22,7 @@ try{
    await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('/api/cycle')?route.request().url().includes('view=partner')?null:{gender:'female',days:[],sharing:false,settings:{enabled:couple,show_dots:true,cycle_length:28,period_length:5},logs:couple?[{id:'synthetic',start_date:new Date().toISOString().slice(0,10),end_date:new Date().toISOString().slice(0,10),flow:'',mood:'',symptoms:[]}]:[]}:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
+   if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
    const headerMatchesCanvas=await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor);
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){
@@ -33,7 +34,7 @@ try{
    }
    const nav=width<768?page.locator('.bottom-nav'):page.locator('.sidebar nav');
    for(const label of ['روز من','تقویم',active?'زمان ما':'زمان من','کارها','تنظیمات']){
-    const target=label==='تنظیمات'&&couple&&width<768?page.locator('.header-settings'):nav.getByRole('button',{name:label,exact:label!=='زمان ما'});
+    const target=label==='تنظیمات'&&width<768?page.locator('.header-settings'):nav.getByRole('button',{name:label,exact:label!=='زمان ما'});
     if(label==='کارها'&&width<768){
      const before=await page.locator('.bottom-nav').boundingBox();
      await page.evaluate(()=>{window.__roozScrollToCalls=0;const original=window.scrollTo;window.scrollTo=function(...args){window.__roozScrollToCalls++;return original.apply(this,args)}});
@@ -57,7 +58,7 @@ try{
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
    await nav.getByRole('button',{name:'تقویم',exact:true}).click();
    if(width<768){
-    const filter=page.locator('.calendar-panel>.person-filters'),box=await filter.boundingBox(),panel=await page.locator('.calendar-panel').boundingBox();
+    const filter=page.locator('.calendar-panel>.person-filters');await filter.waitFor({state:'visible'});const box=await filter.boundingBox(),panel=await page.locator('.calendar-panel').boundingBox();
     assert.ok(box&&panel&&Math.abs((box.x+box.width/2)-(panel.x+panel.width/2))<=1,`centered calendar filter ${width}`);
     assert.ok(box.width<panel.width*.85,`compact calendar filter ${width}`);
    }
@@ -80,4 +81,4 @@ try{
  }
  console.log('PASS: '+checks+' rendered Solo/Couple page-width combinations, event dialogs, theme selection and live membership transitions');
  console.log('Screenshots: '+dir);
-}finally{await browser?.close();server.close()}
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}

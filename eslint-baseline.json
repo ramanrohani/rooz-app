@@ -1,0 +1,76 @@
+{
+  "commit": "ccc9199c4a99b5fa0fad9c48ff4386c604f7ccc7",
+  "files": {
+    "app/api/auth/login/route.ts": {
+      "@typescript-eslint/no-explicit-any": 2
+    },
+    "app/api/calendar/route.ts": {
+      "prefer-const": 1,
+      "@typescript-eslint/no-explicit-any": 2
+    },
+    "app/calendar-app.tsx": {
+      "react-hooks/set-state-in-effect": 8,
+      "@typescript-eslint/no-explicit-any": 12,
+      "prefer-const": 18,
+      "@next/next/no-html-link-for-pages": 1,
+      "react-hooks/static-components": 6
+    },
+    "app/couple-settings.tsx": {
+      "@typescript-eslint/no-explicit-any": 3,
+      "react-hooks/set-state-in-effect": 1
+    },
+    "app/day-timeline.tsx": {
+      "@typescript-eslint/no-explicit-any": 1
+    },
+    "app/feature-panels.tsx": {
+      "@typescript-eslint/no-explicit-any": 6,
+      "react-hooks/purity": 1,
+      "prefer-const": 2,
+      "react-hooks/set-state-in-effect": 4
+    },
+    "app/login/internal-form.tsx": {
+      "react-hooks/set-state-in-effect": 1
+    },
+    "app/period-tracker.tsx": {
+      "react-hooks/set-state-in-effect": 1,
+      "@typescript-eslint/no-explicit-any": 1
+    },
+    "app/personal-tasks.tsx": {
+      "@typescript-eslint/no-explicit-any": 3
+    },
+    "app/telegram-settings.tsx": {
+      "@typescript-eslint/no-explicit-any": 2,
+      "react-hooks/set-state-in-effect": 1
+    },
+    "lib/access-auth.ts": {
+      "@typescript-eslint/no-explicit-any": 1
+    },
+    "lib/calendar.ts": {
+      "prefer-const": 3
+    },
+    "lib/features.ts": {
+      "prefer-const": 12
+    },
+    "lib/multiuser-auth.ts": {
+      "@typescript-eslint/no-explicit-any": 5
+    },
+    "lib/multiuser-cycle.ts": {
+      "@typescript-eslint/no-explicit-any": 5
+    },
+    "lib/multiuser-data.ts": {
+      "@typescript-eslint/no-explicit-any": 8
+    },
+    "lib/multiuser-telegram.ts": {
+      "@typescript-eslint/no-explicit-any": 14
+    },
+    "lib/telegram-assistant.ts": {
+      "@typescript-eslint/no-explicit-any": 51
+    },
+    "lib/telegram-quick.ts": {
+      "@typescript-eslint/no-explicit-any": 11
+    },
+    "lib/telegram.ts": {
+      "@typescript-eslint/no-explicit-any": 2
+    }
+  }
+}

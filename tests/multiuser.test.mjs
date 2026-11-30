@@ -128,14 +128,21 @@ try{
  const shared=await (await post(a.cookie,{action:'save',event:{...event,shared:true,visibility:'details'}})).json();
  assert.equal((await post(b.cookie,{action:'respond',id:shared.id,revision:1,response:'accept'})).status,200);
  assert.equal((await post(b.cookie,{action:'respond',id:shared.id,revision:1,response:'decline'})).status,403);
- assert.equal((await post(a.cookie,{action:'task_save',title:'خرید',assignee:b.id,due:''})).status,200);
+ const sharedTaskResponse=await post(a.cookie,{action:'task_save',title:'خرید',assignee:b.id,due:''});assert.equal(sharedTaskResponse.status,200);
+ const calendarTaskId=(await sharedTaskResponse.json()).id;
  assert.equal((await get(b.cookie)).tasks.length,1);assert.equal((await get(c.cookie)).tasks.length,0);
+ assert.equal((await post(b.cookie,{action:'task_toggle',id:calendarTaskId,revision:1,done:true})).status,200);
+ assert.equal((await get(a.cookie)).tasks.find(task=>task.id===calendarTaskId).done,1);
+ assert.equal((await post(a.cookie,{action:'task_toggle',id:calendarTaskId,revision:2,done:false})).status,200);
+ assert.equal((await get(b.cookie)).tasks.find(task=>task.id===calendarTaskId).done,0);
+ assert.equal((await post(c.cookie,{action:'task_toggle',id:calendarTaskId,revision:3,done:true})).status,404);
  assert.equal((await post(a.cookie,{action:'personal_save',title:'راز',date:'2099-01-01',time:'09:00',reminder_count:3,interval_minutes:15})).status,200);
  assert.equal((await get(b.cookie)).personal_tasks.length,0);
  assert.equal((await post(a.cookie,{action:'disconnect',confirm:true})).status,200);
  assert.equal((await get(a.cookie)).personal_tasks.length,1);
  assert.equal((await get(a.cookie)).events.length,1);
  assert.equal((await get(b.cookie)).tasks.length,0);assert.equal((await get(b.cookie)).events.length,0);
+ assert.equal((await post(b.cookie,{action:'task_toggle',id:calendarTaskId,revision:3,done:true})).status,404);
  assert.equal((await post(a.cookie,{action:'task_save',title:'نباید ساخته شود',assignee:b.id,due:''})).status,400);
  assert.equal((await post(a.cookie,{action:'save',event:{...event,shared:true}})).status,409);
 
@@ -354,10 +361,10 @@ try{
  assert.ok(sent.at(-1).payload.text.includes(JSON.parse(personal.body).title));
  await telegramAssistantUpdate(env,{callback_query:{id:'owner-shared-task',message:{chat:chatA},from:actorA,data:`t:${sharedTaskId}:edit`}},send);
  assert.ok(sent.at(-1).payload.text.includes('عنوان جدید'));
- await telegramAssistantUpdate(env,{callback_query:{id:'owner-cannot-toggle',message:{chat:chatA},from:actorA,data:`t:${sharedTaskId}:toggle`}},send);
- assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(sharedTaskId).body).done,0);
- await telegramAssistantUpdate(env,{callback_query:{id:'assignee-toggle',message:{chat:{id:222,type:'private'}},from:{id:222},data:`t:${sharedTaskId}:toggle`}},send);
+ await telegramAssistantUpdate(env,{callback_query:{id:'owner-toggle',message:{chat:chatA},from:actorA,data:`t:${sharedTaskId}:toggle`}},send);
  assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(sharedTaskId).body).done,1);
+ await telegramAssistantUpdate(env,{callback_query:{id:'assignee-toggle',message:{chat:{id:222,type:'private'}},from:{id:222},data:`t:${sharedTaskId}:toggle`}},send);
+ assert.equal(JSON.parse(sql.prepare('SELECT body FROM mu_records WHERE id=?').get(sharedTaskId).body).done,0);
  const editingTask=sql.prepare("SELECT id FROM mu_telegram_drafts WHERE user_id=? AND editing=2 AND json_extract(body,'$.action_type')='task_edit' LIMIT 1").get(a.id);
  await telegramAssistantUpdate(env,{callback_query:{id:'cancel-task-edit',message:{chat:chatA},from:actorA,data:`a:${editingTask.id}:cancel`}},send);
  console.log('PASS: Telegram private task list, complete, edit and confirmed delete');
