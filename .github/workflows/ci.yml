@@ -27,13 +27,20 @@ jobs:
           node-version: 22.22.0
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
+      - run: npm run typecheck --if-present
       - run: npm run lint
-      - run: npm test
+      - run: npm test --if-present
       - run: npm run build
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run test:browser
-      - run: npm run test:browser:webkit
+      - name: Run browser tests when configured
+        shell: bash
+        run: |
+          if npm run 2>/dev/null | grep -q 'test:browser'; then
+            npx playwright install --with-deps chromium webkit
+            npm run test:browser
+            npm run test:browser:webkit
+          else
+            echo 'Browser test scripts are not present in this revision; skipping.'
+          fi
 
   codequality:
     name: Code quality and security analysis

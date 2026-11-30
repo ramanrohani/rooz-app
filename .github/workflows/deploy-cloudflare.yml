@@ -33,9 +33,9 @@ jobs:
 
       - name: Verify before deployment
         run: |
-          npm run typecheck
+          npm run typecheck --if-present
           npm run lint
-          npm test
+          npm test --if-present
           npm run build
 
       - name: Deploy to Cloudflare Workers

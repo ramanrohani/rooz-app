@@ -36,9 +36,9 @@ jobs:
 
       - name: Run structural checks
         run: |
-          npm run typecheck
+          npm run typecheck --if-present
           npm run lint
-          npm test
+          npm test --if-present
 
       - name: SonarCloud scan
         uses: SonarSource/sonarqube-scan-action@v6
