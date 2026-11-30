@@ -1,14 +1,14 @@
 'use client';
 import {useState} from 'react';
 import {Clock3,Send} from 'lucide-react';
-import {type Event,type Member,fa,minutes,clock,fmt,parse} from '../lib/calendar';
+import {type Event,type Member,availability,fa,minutes,clock,fmt,parse} from '../lib/calendar';
 export default function DayTimeline({date,members,events,hasPartner=false}:{date:string;members:Member[];events:Event[];hasPartner?:boolean}){
  const [sending,setSending]=useState(false),[feedback,setFeedback]=useState('');
  async function remind(){setSending(true);setFeedback('');try{const r=await fetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remind_partner'})}),b:any=await r.json();setFeedback(r.ok?'یادآوری برای پارتنرت ارسال شد.':b.error||'ارسال نشد.')}catch{setFeedback('ارتباط برقرار نشد.')}finally{setSending(false)}}
  const [detail,setDetail]=useState('');const start=360,end=1440;
  return <section className="day-timeline" aria-label="زمان‌های پر و خالی روز انتخاب‌شده"><div className="timeline-head"><h3><Clock3 size={17}/>زمان‌های پر و خالی</h3><span>۶ صبح تا ۱۲ شب</span></div><p className="helper">{fmt(parse(date),{weekday:'long',day:'numeric',month:'long'})}</p><div className="timeline-scale" dir="ltr">{[0,3,6,9,12,15,18].map(h=><span key={h}>{fa(start/60+h)}</span>)}</div>{members.map((member,index)=>{
  const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined'&&(e.owner_id===member.id||!!e.shared&&['accepted','none'].includes(e.invitation_status||'none')));
- const a=start,b=end;
+ const range=availability(member),a=Math.max(start,range?.[0]??start),b=Math.min(end,range?.[1]??start);
  return <div className="timeline-person" key={member.id}><b>{member.name}</b><div className="timeline-track" dir="ltr" aria-label={'زمان‌بندی '+member.name}>
  {b>a&&<div className="timeline-available" style={{left:(a-start)/1080*100+'%',width:(b-a)/1080*100+'%'}}/>}
  {Array.from({length:18},(_,i)=><span className="timeline-grid" key={i} style={{left:i/18*100+'%'}}/>)}

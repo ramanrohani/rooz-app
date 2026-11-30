@@ -46,9 +46,10 @@ try{
  assert.equal((await post({action:'profile',name:'Owner',available_start:'22:00',available_end:'09:00'})).status,400);
  globalThis.__roozTest.user={userId:'partner-test',email:'partner@example.test'};d=await (await api.GET()).json();assert.equal(d.events[0].title,'Private title');assert.equal(d.events[0].shared,1);
  const ms=[{available_start:'09:00',available_end:'20:00'},{available_start:'10:00',available_end:'18:00'}];
- assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'10:00',end:'11:00'},{date:'2099-11-18',start:'10:30',end:'12:00'},{date:'2099-11-18',start:'14:00',end:'15:00'}],'2099-11-18',60),[[360,600],[720,840],[900,1440]]);
+ assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'10:00',end:'11:00'},{date:'2099-11-18',start:'10:30',end:'12:00'},{date:'2099-11-18',start:'14:00',end:'15:00'}],'2099-11-18',60),[[720,840],[900,1080]]);
  assert.deepEqual(c.freeSlots(ms.slice(0,1),[],'2099-11-18'),[]);
- assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'09:00',end:'19:00'}],'2099-11-18'),[[360,540],[1140,1440]]);
+ assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'09:00',end:'19:00'}],'2099-11-18'),[]);
+ assert.deepEqual(c.availability(ms[0]),[540,1200]);
  assert.equal(c.key(c.startMonth(c.parse('2026-11-18'),'persian')),'2026-10-23');
  assert.equal(c.key(c.startMonth(c.parse('2026-11-18'),'gregory')),'2026-11-01');
 

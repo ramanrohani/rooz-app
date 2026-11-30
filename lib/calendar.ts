@@ -16,9 +16,15 @@ export const startWeek=(d:Date)=>add(d,-((d.getDay()+1)%7));
 export const fmt=(d:Date,opts:Intl.DateTimeFormatOptions={},cal='persian')=>new Intl.DateTimeFormat(cal==='persian'?'fa-IR':'en-GB',{calendar:cal,...opts}).format(d);
 export const minutes=(t:string)=>Number(t.slice(0,2))*60+Number(t.slice(3));
 export const clock=(m:number)=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+export function availability(member:Member){
+ const start=Math.max(0,minutes(member.available_start)),end=Math.min(24*60,minutes(member.available_end));
+ return end>start?[start,end]:null;
+}
 export function freeSlots(members:Member[],events:Event[],date:string,duration=30){
  if(members.length!==2)return [];
- let a=360,b=1440;
+ const ranges=members.map(availability);if(ranges.some(range=>!range))return [];
+ let a=Math.max(...ranges.map(range=>range![0])),b=Math.min(...ranges.map(range=>range![1]));
+ if(b<=a)return [];
  const current=key(today());if(date<current)return [];if(date===current){let time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());a=Math.max(a,Math.ceil(minutes(time)/30)*30)}
  const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined').map(e=>[minutes(e.start),minutes(e.end)]).sort((x,y)=>x[0]-y[0]);
  let free:number[][]=[],p=a;for(const [s,e] of busy){if(e<=p||s>=b)continue;if(s>p&&s-p>=duration)free.push([p,Math.min(s,b)]);p=Math.max(p,e);if(p>=b)break}if(b-p>=duration)free.push([p,b]);return free;
