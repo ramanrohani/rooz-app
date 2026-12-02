@@ -98,8 +98,8 @@ export async function dataRequest(req:Request,env:MultiEnv){
  }
 
  if(b.action==='preferences'){
-  if(!['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo'].includes(b.theme)||!['persian','gregory'].includes(b.calendar))return reply({error:'تنظیم نامعتبر'},400);
-  kind='preferences';id='preferences:'+user.id;value={theme:b.theme,calendar:b.calendar};
+  if(!['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','liquid-glass'].includes(b.theme)||!['persian','gregory'].includes(b.calendar)||b.glassIntensity!==undefined&&(!Number.isInteger(b.glassIntensity)||b.glassIntensity<0||b.glassIntensity>100))return reply({error:'تنظیم نامعتبر'},400);
+  kind='preferences';id='preferences:'+user.id;value={theme:b.theme,calendar:b.calendar,glassIntensity:b.glassIntensity??55};
  }
  if(b.action==='mood'){
   const labels=['دلم بغل می‌خواد','دلم خیلی تنگ شده، لطفاً همو ببینیم','غم اومده خونه‌م، انگشت رو در می‌زنه','خیلی دوستت دارم','خوشحالم'];
