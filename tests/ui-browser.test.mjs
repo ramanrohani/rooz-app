@@ -58,8 +58,10 @@ try{
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
    await nav.getByRole('button',{name:'تقویم',exact:true}).click();
    if(width<768){
-    const filter=page.locator('.calendar-panel>.person-filters');await filter.waitFor({state:'visible'});const box=await filter.boundingBox(),panel=await page.locator('.calendar-panel').boundingBox();
-    assert.ok(box&&panel&&Math.abs((box.x+box.width/2)-(panel.x+panel.width/2))<=1,`centered calendar filter ${width}`);
+    const filter=page.locator('.calendar-panel>.person-filters');await filter.waitFor({state:'visible'});
+    await page.waitForFunction(()=>{const filter=document.querySelector('.calendar-panel>.person-filters'),panel=document.querySelector('.calendar-panel');return !!filter&&!!panel&&filter.getBoundingClientRect().width>0&&panel.getBoundingClientRect().width>0});
+    const {box,panel}=await page.evaluate(()=>({box:document.querySelector('.calendar-panel>.person-filters').getBoundingClientRect().toJSON(),panel:document.querySelector('.calendar-panel').getBoundingClientRect().toJSON()}));
+    assert.ok(Math.abs((box.x+box.width/2)-(panel.x+panel.width/2))<=1,`centered calendar filter ${width}`);
     assert.ok(box.width<panel.width*.85,`compact calendar filter ${width}`);
    }
    await page.getByRole('button',{name:'ماه',exact:true}).click();

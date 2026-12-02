@@ -91,7 +91,7 @@ try{
   await nav.getByRole('button',{name:'روز من',exact:true}).click();await page.locator('.fab').click();
   const dialog=page.locator('dialog');await page.waitForFunction(()=>document.querySelector('dialog').dataset.motion==='open');
   assert.ok(await dialog.evaluate(el=>parseFloat(getComputedStyle(el).transitionDuration)>0),'opening uses a real transition');
-  await page.waitForTimeout(330);assert.equal(await dialog.evaluate(el=>getComputedStyle(el).opacity),'1');
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('dialog')).opacity==='1');
   await page.getByLabel('عنوان رویداد',{exact:true}).fill('متن آزمایشی');
   assert.equal(await dialog.evaluate(el=>getComputedStyle(el).opacity),'1','typing never restarts motion');
   await page.setViewportSize({width,height:480});await page.getByRole('button',{name:'ذخیره رویداد',exact:true}).scrollIntoViewIfNeeded();
