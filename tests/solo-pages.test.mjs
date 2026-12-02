@@ -18,7 +18,7 @@ try{
  try{
   for(const cycleEligible of [false,true])for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
    let index=0;const data={me:'a',cycleEligible,couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
-   React.useState=initial=>{const n=index++;return originalState(n===9?data:n===12?false:n===15?page:initial)};
+   React.useState=initial=>{const n=index++;return originalState(n===10?data:n===13?false:n===16?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
    assert.equal((bottom.match(/<button /g)||[]).length,cycleEligible?5:4);
