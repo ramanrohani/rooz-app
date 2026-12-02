@@ -3,7 +3,7 @@ import {createServer} from 'node:http';
 import {readFileSync,mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 
 const dir=mkdtempSync(tmpdir()+'/rooz-glass-');
 const shots=process.env.ROOZ_SCREENSHOT_DIR;
@@ -14,7 +14,8 @@ const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Con
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;
 try{
- browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+ const engine=process.env.BROWSER==='webkit'?webkit:chromium;
+ browser=await engine.launch({headless:true,...(process.env.BROWSER==='webkit'&&process.env.WEBKIT_EXECUTABLE_PATH?{executablePath:process.env.WEBKIT_EXECUTABLE_PATH}:process.env.BROWSER!=='webkit'&&process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
  for(const width of [375,390,430]){
   let preference=null;
   const context=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true});
