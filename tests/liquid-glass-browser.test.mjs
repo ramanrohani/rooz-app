@@ -35,7 +35,7 @@ try{
    await route.fulfill({json:url.includes('/api/cycle')?cycle:url.includes('/api/telegram')?{configured:false,connected:false}:calendar});
   });
   await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('.loading').waitFor({state:'hidden'});
-  const geometry=()=>page.evaluate(()=>Object.fromEntries(['main','.topbar','.bottom-nav','.fab','.day-timeline'].map(selector=>{const el=document.querySelector(selector),r=el?.getBoundingClientRect();return [selector,r&&{x:r.x,y:r.y+(getComputedStyle(el).position==='fixed'?0:scrollY),width:r.width,height:r.height}]})));
+  const geometry=()=>page.evaluate(()=>{const mainTop=document.querySelector('main').getBoundingClientRect().top;return Object.fromEntries(['main','.topbar','.bottom-nav','.fab','.day-timeline'].map(selector=>{const el=document.querySelector(selector),r=el?.getBoundingClientRect();return [selector,r&&{x:r.x,y:r.y-(getComputedStyle(el).position==='fixed'?0:mainTop),width:r.width,height:r.height}]}))});
   const before=await geometry();
   if(shots&&width===390)await page.screenshot({path:`${shots}/before-default-today-390.png`,fullPage:true});
   await page.locator('.header-settings').click();await page.getByRole('button',{name:'شیشه‌ای'}).click();
