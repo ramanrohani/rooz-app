@@ -22,6 +22,7 @@ try{
   let preference=null;
   const context=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,...(videos&&width===390?{recordVideo:{dir:videos,size:{width,height:844}}}:{})});
   const page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.addInitScript(()=>Object.defineProperty(navigator,'hardwareConcurrency',{configurable:true,get:()=>8}));
   await page.route('**/api/**',async route=>{
    const url=route.request().url();
    if(url.includes('/api/calendar')&&route.request().method()==='POST'){
@@ -43,6 +44,7 @@ try{
   const motion=page.getByRole('switch',{name:'افکت‌های حرکتی'});
   assert.equal(await motion.isChecked(),true);
   await page.getByRole('slider',{name:'شدت حرکت'}).fill('70');
+  assert.notEqual(await page.locator('html').getAttribute('data-glass-lite'),'true');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
   await motion.uncheck();
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'off');
