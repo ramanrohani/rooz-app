@@ -378,3 +378,43 @@ dialog[data-motion=open]::backdrop{opacity:1}
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root[data-theme=liquid-glass]:not([data-glass-lite=true]) :is(.bottom-nav,.mobile-nav,dialog){backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur))}}
 :root[data-theme=liquid-glass][data-glass-lite=true] :is(.bottom-nav,.mobile-nav,dialog){background:#213955f2;box-shadow:inset 0 1px 0 #d9eaff99,0 5px 16px #06111f88}
 @media(prefers-reduced-transparency:reduce){:root[data-theme=liquid-glass] :is(.bottom-nav,.mobile-nav,dialog){background:#213955f2;backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+/* Motion and optical finish for the existing Liquid Glass surfaces only. */
+:root[data-theme=liquid-glass]{--glass-motion-time:300ms;--glass-motion-scale:.55}
+:root[data-theme=liquid-glass] body{background-color:#091728}
+:root[data-theme=liquid-glass] .app-shell{position:relative;isolation:isolate}
+:root[data-theme=liquid-glass] .app-shell::before{content:"";position:fixed;inset:-16%;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 68% 28%,#90badb1e,transparent 36%),radial-gradient(ellipse at 20% 73%,#b5a9dc18,transparent 40%);opacity:.65}
+:root[data-theme=liquid-glass] :is(.sidebar,.bottom-nav,.mobile-nav,.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,dialog,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.together-card,.period-navigation,.sidebar-note,.quick-entry,.cycle-onboarding,.partner-cycle-card){background:linear-gradient(132deg,rgba(244,250,255,.16) 0%,rgba(130,168,202,.13) 4%,rgba(40,70,105,var(--glass-tint)) 29%,rgba(18,37,62,.74) 72%,rgba(125,132,174,.14) 100%);border-color:#b4d2ec83;box-shadow:inset 0 1px 0 #f6fbff9c,inset 1px 0 0 #b0dbec35,inset -1px 0 0 #dfc5df30,inset 0 -1px 0 #7da4ce36,0 8px 24px #020b1a66}
+:root[data-theme=liquid-glass] :is(.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card){position:relative}
+:root[data-theme=liquid-glass] :is(.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog)::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(ellipse at var(--glass-x,18%) var(--glass-y,0%),#f7fbff29,transparent 44%);opacity:.8}
+:root[data-theme=liquid-glass] .event-card:hover{background:linear-gradient(125deg,#d9ebff2b,#1d3859b8 50%,#b1acd324)!important}
+:root[data-theme=liquid-glass] :is(.primary,.fab,.outline-button,.week-strip>button.selected,.segments button.active){box-shadow:inset 0 1px 0 #fff9,inset 1px 0 0 #c8efff70,inset -1px 0 0 #ebbbdb65,0 4px 14px #091c3680}
+:root[data-theme=liquid-glass] .glass-preview{background:radial-gradient(circle at 20% 0%,#fff5,transparent 40%),linear-gradient(140deg,#abc8dd55,#1a3b5fba 52%,#9e94bf50),#10243e;box-shadow:inset 0 1px 0 #fff9,inset 1px 0 #a6defb88,inset -1px 0 #d9b7dc66,0 7px 20px #09172c77}
+:root[data-theme=liquid-glass] .glass-motion-toggle{display:flex;align-items:center;gap:8px}
+:root[data-theme=liquid-glass] .glass-motion-toggle input{width:auto;margin:0;accent-color:#b9d8ff}
+:root[data-theme=liquid-glass] #glass-motion-intensity{width:100%;accent-color:#b9d8ff}
+:root[data-theme=liquid-glass][data-glass-motion=on] .app-shell::before{animation:glass-ambient 26s ease-in-out infinite alternate}
+:root[data-theme=liquid-glass][data-glass-motion=on] :is(.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog)::before{transition:background-position var(--glass-motion-time) ease,opacity var(--glass-motion-time) ease}
+:root[data-theme=liquid-glass][data-glass-motion=on] .bottom-nav::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 15%,#f4faff24 45%,#bedcff14 55%,transparent 80%);transform:translate3d(var(--glass-scroll,0px),0,0)}
+:root[data-theme=liquid-glass][data-glass-motion=on] .bottom-nav[data-glass-indicator=ready]::after{content:"";position:absolute;top:0;left:0;width:20px;height:2px;border-radius:3px;background:linear-gradient(90deg,#c7eafa,#f9fbff 52%,#eacde8);box-shadow:0 1px 5px #dcefff9c;transform:translate3d(var(--glass-nav-x,0px),0,0);transition:transform var(--glass-motion-time) cubic-bezier(.2,1.3,.35,1);pointer-events:none}
+:root[data-theme=liquid-glass][data-glass-motion=on] .bottom-nav[data-glass-indicator=ready] button.active i{opacity:0}
+:root[data-theme=liquid-glass][data-glass-motion=on] button:not(:disabled){transition:background-color var(--glass-motion-time) ease,border-color var(--glass-motion-time) ease,box-shadow var(--glass-motion-time) ease,transform var(--glass-motion-time) cubic-bezier(.2,1.4,.35,1)}
+:root[data-theme=liquid-glass][data-glass-motion=on] button:active:not(:disabled){transform:translateY(1px) scale(.975)}
+:root[data-theme=liquid-glass][data-glass-motion=on] .app-shell button{position:relative}
+:root[data-theme=liquid-glass][data-glass-motion=on] .glass-touch-ripple{position:absolute;width:18px;height:18px;top:0;left:0;margin:-9px;border-radius:50%;pointer-events:none;background:radial-gradient(circle,#fff8 0%,#c9e6f84d 32%,#c4cde81e 65%,transparent 70%);animation:glass-ripple var(--glass-motion-time) ease-out both;z-index:2}
+:root[data-theme=liquid-glass][data-glass-motion=on] :is(.week-strip>button.selected,.month-day.selected>span){animation:glass-select var(--glass-motion-time) cubic-bezier(.18,1.25,.4,1) both}
+:root[data-theme=liquid-glass][data-glass-motion=on] :is(.week-strip>button,.month-day,.segments button){transition:background-color var(--glass-motion-time),border-color var(--glass-motion-time),box-shadow var(--glass-motion-time),color var(--glass-motion-time),transform var(--glass-motion-time) cubic-bezier(.2,1.3,.4,1)}
+:root[data-theme=liquid-glass][data-glass-motion=on] dialog{transition:opacity var(--glass-motion-time) ease,transform var(--glass-motion-time) cubic-bezier(.18,1.15,.35,1),border-radius var(--glass-motion-time) ease;transform:translateY(16px) scale(.975);border-radius:26px}
+:root[data-theme=liquid-glass][data-glass-motion=on] dialog[open][data-motion=open]{transform:translateY(0) scale(1);border-radius:22px}
+:root[data-theme=liquid-glass][data-glass-motion=on] details[open] > :not(summary){animation:glass-reveal var(--glass-motion-time) ease-out both}
+:root[data-theme=liquid-glass][data-glass-motion=on] .cycle-clock{animation:glass-reveal var(--glass-motion-time) ease-out both}
+:root[data-theme=liquid-glass][data-glass-motion=on] .cycle-arc{transition:stroke-dasharray var(--glass-motion-time) ease,stroke-dashoffset var(--glass-motion-time) ease;animation:cycle-arc-in var(--glass-motion-time) ease-out both}
+:root[data-theme=liquid-glass][data-glass-motion=on] .cycle-day-center{animation:glass-reveal var(--glass-motion-time) ease-out both}
+@keyframes glass-ambient{from{transform:translate3d(-2%,1%,0) scale(1)}to{transform:translate3d(2%,-1%,0) scale(1.025)}}
+@keyframes glass-ripple{from{opacity:.55;transform:scale(.3)}to{opacity:0;transform:scale(var(--glass-ripple-scale))}}
+@keyframes glass-select{from{transform:scale(.94);filter:brightness(.9)}to{transform:scale(1);filter:brightness(1)}}
+@keyframes glass-reveal{from{opacity:.65;transform:translateY(5px) scale(.992)}to{opacity:1;transform:translateY(0) scale(1)}}
+:root[data-theme=liquid-glass][data-glass-motion=off] .app-shell :is(button,dialog,.cycle-clock,.cycle-arc,.week-strip,.month-grid,details[open] > :not(summary)){animation:none!important;transition:none!important}
+:root[data-theme=liquid-glass][data-glass-lite=true] .app-shell::before{animation:none!important;opacity:.35}
+:root[data-theme=liquid-glass][data-glass-lite=true] :is(.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog)::before{display:none}
+@media(prefers-reduced-motion:reduce){:root[data-theme=liquid-glass] .app-shell::before{animation:none!important}:root[data-theme=liquid-glass] .glass-touch-ripple{display:none}}
