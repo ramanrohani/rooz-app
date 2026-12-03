@@ -395,7 +395,7 @@ dialog[data-motion=open]::backdrop{opacity:1}
 :root[data-theme=liquid-glass] .glass-motion-toggle input{width:auto;margin:0;accent-color:#b9d8ff}
 :root[data-theme=liquid-glass] #glass-motion-intensity{width:100%;accent-color:#b9d8ff}
 :root[data-theme=liquid-glass] .week-strip>button>span,:root[data-theme=liquid-glass] .week-strip>button>small{color:#c2d4ea;opacity:1}
-:root[data-theme=liquid-glass] .week-strip>button.selected{background:linear-gradient(135deg,#e3f0fc,#a9c7e6 62%,#c2bce5);color:#0a1a2e;border-color:#e2effa}
+:root[data-theme=liquid-glass] .app-shell .week-strip>button.selected{background:linear-gradient(135deg,#e3f0fc,#a9c7e6 62%,#c2bce5);color:#0a1a2e;border-color:#e2effa}
 :root[data-theme=liquid-glass] .week-strip>button.selected>span,:root[data-theme=liquid-glass] .week-strip>button.selected>small{color:#172d45;opacity:1}
 :root[data-theme=liquid-glass] .timeline-busy small{display:block;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.1}
 :root[data-theme=liquid-glass] .timeline-busy small span{display:block;width:auto;font-size:8px;white-space:nowrap;overflow:visible;text-overflow:clip}
