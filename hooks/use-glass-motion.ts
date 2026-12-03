@@ -1,60 +1,29 @@
 import {useEffect} from 'react';
 
-const surfaceSelector='.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog,.bottom-nav';
+const surfaceSelector='.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog,.primary,.outline-button,.period-step,.fab,.week-strip>button.selected,.bottom-nav button.active';
 
-// One passive, delegated listener per event; no work is done for other themes.
+// Decorative light runs only on visible surfaces. No input or scroll listeners affect it.
 export function useGlassMotion(theme:string,enabled:boolean,intensity:number,page:string,view:string,cursor:number){
  useEffect(()=>{
   const root=document.documentElement;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const coarse=matchMedia('(pointer: coarse)');
   const active=theme==='liquid-glass'&&enabled&&intensity>0&&root.dataset.glassLite!=='true';
-  const syncReduced=()=>{root.dataset.glassMotion=active&&!reduced.matches?'on':'off';if(reduced.matches)document.querySelectorAll('.glass-touch-ripple').forEach(ripple=>ripple.remove())};
+  const syncReduced=()=>{root.dataset.glassMotion=active&&!reduced.matches?'on':'off'};
   syncReduced();
-  root.style.setProperty('--glass-motion-scale',String(Math.max(0,Math.min(100,intensity))/100));
   root.style.setProperty('--glass-motion-time',`${Math.round(160+intensity*1.8)}ms`);
-  root.style.setProperty('--glass-ripple-scale',String(5+intensity*.09));
+  root.style.setProperty('--glass-light-duration',`${Math.round(27000-intensity*120)}ms`);
+  root.style.setProperty('--glass-light-opacity',String((.12+intensity*.0018).toFixed(3)));
   if(!active)return;
   reduced.addEventListener('change',syncReduced);
-  let pointerFrame=0,scrollFrame=0;
-  let pointer:{surface:HTMLElement;x:number;y:number}|null=null;
-  const light=(surface:HTMLElement,x:number,y:number)=>{
-   const bounds=surface.getBoundingClientRect();
-   surface.style.setProperty('--glass-x',`${Math.round((x-bounds.left)/bounds.width*100)}%`);
-   surface.style.setProperty('--glass-y',`${Math.round((y-bounds.top)/bounds.height*100)}%`);
-  };
-  const move=(event:PointerEvent)=>{
-   if(coarse.matches||event.pointerType==='touch'||reduced.matches||document.visibilityState!=='visible')return;
-   const surface=(event.target as Element).closest<HTMLElement>(surfaceSelector);
-   if(!surface)return;
-   pointer={surface,x:event.clientX,y:event.clientY};
-   if(!pointerFrame)pointerFrame=requestAnimationFrame(()=>{pointerFrame=0;if(pointer)light(pointer.surface,pointer.x,pointer.y)});
-  };
-  const press=(event:PointerEvent)=>{
-   if(reduced.matches)return;
-   const target=event.target as Element;
-   const surface=target.closest<HTMLElement>(surfaceSelector);
-   if(surface)light(surface,event.clientX,event.clientY);
-   const button=target.closest<HTMLButtonElement>('button:not(:disabled)');
-   if(!button)return;
-   const bounds=button.getBoundingClientRect();
-   const ripple=document.createElement('span');
-   ripple.className='glass-touch-ripple';ripple.setAttribute('aria-hidden','true');
-   ripple.style.left=`${event.clientX-bounds.left}px`;ripple.style.top=`${event.clientY-bounds.top}px`;
-   button.appendChild(ripple);
-   ripple.addEventListener('animationend',()=>ripple.remove(),{once:true});
-   // Animation-end may be skipped when a tab is hidden or the theme changes.
-   setTimeout(()=>ripple.remove(),800);
-  };
-  const scroll=()=>{
-   if(scrollFrame||reduced.matches||document.visibilityState!=='visible')return;
-   scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;root.style.setProperty('--glass-scroll',`${Math.round(Math.sin(window.scrollY/240)*10)}px`)});
-  };
-  document.addEventListener('pointermove',move,{passive:true});
-  document.addEventListener('pointerdown',press,{passive:true});
-  window.addEventListener('scroll',scroll,{passive:true});
-  return()=>{reduced.removeEventListener('change',syncReduced);document.removeEventListener('pointermove',move);document.removeEventListener('pointerdown',press);window.removeEventListener('scroll',scroll);cancelAnimationFrame(pointerFrame);cancelAnimationFrame(scrollFrame);document.querySelectorAll('.glass-touch-ripple').forEach(ripple=>ripple.remove());pointer=null};
- },[theme,enabled,intensity]);
+  const visible=new IntersectionObserver(entries=>{for(const entry of entries)(entry.target as HTMLElement).dataset.glassVisible=entry.isIntersecting?'true':'false'},{rootMargin:'48px'});
+  const observed=new Set<HTMLElement>();
+  const shell=document.querySelector('.app-shell');
+  const scan=()=>{shell?.querySelectorAll<HTMLElement>(surfaceSelector).forEach((surface)=>{if(observed.has(surface))return;surface.style.setProperty('--glass-delay',`-${(observed.size*3.7)%22}s`);observed.add(surface);visible.observe(surface)})};
+  scan();
+  const changes=new MutationObserver(scan);
+  if(shell)changes.observe(shell,{childList:true,subtree:true});
+  return()=>{reduced.removeEventListener('change',syncReduced);changes.disconnect();visible.disconnect();for(const surface of observed){delete surface.dataset.glassVisible;surface.style.removeProperty('--glass-delay')}};
+ },[theme,enabled,intensity,page,view,cursor]);
 
  useEffect(()=>{
   if(theme!=='liquid-glass'||!enabled||document.documentElement.dataset.glassMotion!=='on')return;
