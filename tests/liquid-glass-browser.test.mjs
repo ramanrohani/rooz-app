@@ -35,7 +35,7 @@ try{
    await route.fulfill({json:url.includes('/api/cycle')?cycle:url.includes('/api/telegram')?{configured:false,connected:false}:calendar});
   });
   await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('.loading').waitFor({state:'hidden'});
-  const geometry=()=>page.evaluate(()=>Object.fromEntries(['main','.topbar','.bottom-nav','.fab','.day-timeline'].map(selector=>{const el=document.querySelector(selector),r=el?.getBoundingClientRect();return [selector,r&&{x:r.x,y:r.y,width:r.width,height:r.height}]})));
+  const geometry=()=>page.evaluate(()=>Object.fromEntries(['main','.topbar','.bottom-nav','.fab','.day-timeline'].map(selector=>{const el=document.querySelector(selector),r=el?.getBoundingClientRect();return [selector,r&&{x:r.x,y:r.y+(getComputedStyle(el).position==='fixed'?0:scrollY),width:r.width,height:r.height}]})));
   const before=await geometry();
   if(shots&&width===390)await page.screenshot({path:`${shots}/before-default-today-390.png`,fullPage:true});
   await page.locator('.header-settings').click();await page.getByRole('button',{name:'شیشه‌ای'}).click();
@@ -85,12 +85,14 @@ try{
     assert.ok(scrolled.x>=-1&&scrolled.x+scrolled.width<=width+1&&Math.abs(scrolled.y-fab.top)<1,`+ fixed while scrolling ${slug} ${width}`);
    }
    if(slug==='calendar'){
+    await page.waitForTimeout(370);
     const days=page.locator('.calendar-panel .week-strip>button');
     assert.equal(await days.count(),7,`seven calendar days at ${width}`);
-    const labels=await days.evaluateAll(buttons=>buttons.map(el=>({weekday:el.querySelector('span')?.textContent,gregorian:el.querySelector('small')?.textContent,selected:el.classList.contains('selected'),textColor:getComputedStyle(el.querySelector('small')).color,background:getComputedStyle(el).backgroundColor})));
+    const labels=await days.evaluateAll(buttons=>buttons.map(el=>({weekday:el.querySelector('span')?.textContent,gregorian:el.querySelector('small')?.textContent,selected:el.classList.contains('selected'),textColor:getComputedStyle(el.querySelector('small')).color,background:getComputedStyle(el).backgroundImage})));
     assert.ok(labels.every(d=>d.weekday?.trim()&&d.gregorian?.trim()),`weekdays and Gregorian dates at ${width}: ${JSON.stringify(labels)}`);
     assert.equal(labels.filter(d=>d.selected).length,1,`selected day at ${width}`);
     assert.notEqual(labels.find(d=>d.selected).textColor,labels.find(d=>!d.selected).textColor,`selected day contrast at ${width}`);
+    assert.notEqual(labels.find(d=>d.selected).background,labels.find(d=>!d.selected).background,`selected day material at ${width}`);
    }
    if(slug==='today'){
     const time=await page.locator('.timeline-busy small').first().evaluate(el=>({text:el.textContent,clipped:[...el.querySelectorAll('span')].some(s=>s.scrollWidth>s.clientWidth+1)}));
@@ -112,6 +114,7 @@ try{
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='on');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
+  await page.evaluate(()=>scrollTo(0,0));
   const after=await geometry();for(const selector of Object.keys(before))if(before[selector]&&after[selector])for(const dimension of ['x','y','width','height'])assert.ok(Math.abs(before[selector][dimension]-after[selector][dimension])<1,`${selector} ${dimension} geometry unchanged at ${width}: ${before[selector][dimension]} vs ${after[selector][dimension]}`);
   await page.reload();await page.locator('.loading').waitFor({state:'hidden'});
   assert.equal(await page.locator('html').getAttribute('data-theme'),'liquid-glass');
