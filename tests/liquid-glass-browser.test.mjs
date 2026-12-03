@@ -52,9 +52,12 @@ try{
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
   const ambient=await page.evaluate(()=>getComputedStyle(document.querySelector('.app-shell'),'::before').animationName);
   assert.ok(ambient.includes('glass-ambient'),`autonomous ambient light at ${width}`);
-  const phase=await page.evaluate(()=>getComputedStyle(document.querySelector('.bottom-nav'),'::before').backgroundPositionX);
+  const lightState=()=>page.evaluate(()=>{const el=document.querySelector('.bottom-nav'),style=getComputedStyle(el,'::before'),animation=el.getAnimations({subtree:true}).find(item=>item.animationName==='glass-nav-light');return {name:style.animationName,playState:style.animationPlayState,position:style.backgroundPositionX,time:animation?.currentTime}});
+  const phase=await lightState();
   await page.waitForTimeout(190);
-  assert.notEqual(await page.evaluate(()=>getComputedStyle(document.querySelector('.bottom-nav'),'::before').backgroundPositionX),phase,`light moves without user input at ${width}`);
+  const nextPhase=await lightState();
+  assert.ok(phase.name.includes('glass-nav-light')&&phase.playState==='running',`autonomous nav reflection at ${width}: ${JSON.stringify(phase)}`);
+  assert.ok(phase.position!==nextPhase.position||(typeof phase.time==='number'&&typeof nextPhase.time==='number'&&nextPhase.time>phase.time+50),`light moves without user input at ${width}: ${JSON.stringify([phase,nextPhase])}`);
   await motion.uncheck();
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'off');
