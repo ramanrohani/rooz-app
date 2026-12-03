@@ -37,6 +37,7 @@ try{
   const metrics=()=>page.locator('.day-timeline').boundingBox();
   const before=await metrics();
   await page.locator('.header-settings').click();await page.getByRole('button',{name:'شیشه‌ای'}).click();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='liquid-glass');
   assert.equal(await page.locator('html').getAttribute('data-theme'),'liquid-glass');
   assert.ok(await page.locator('.glass-preview').isVisible());
   await page.getByRole('slider',{name:'شدت جلوهٔ شیشه‌ای'}).fill('80');
@@ -45,11 +46,14 @@ try{
   assert.equal(await motion.isChecked(),true);
   await page.getByRole('slider',{name:'شدت حرکت'}).fill('70');
   assert.notEqual(await page.locator('html').getAttribute('data-glass-lite'),'true');
+  await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='on');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
   await motion.uncheck();
+  await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'off');
   assert.equal(await page.getByRole('slider',{name:'شدت حرکت'}).isDisabled(),true);
   await motion.check();
+  await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='on');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
   await page.getByRole('button',{name:'ذخیره ظاهر در حساب'}).click();
   assert.equal(preference.theme,'liquid-glass');assert.equal(preference.glassIntensity,80);assert.equal(preference.motionEffects,true);assert.equal(preference.motionIntensity,70);
@@ -69,8 +73,10 @@ try{
   await nav.getByRole('button',{name:'روز من',exact:true}).tap();
   assert.ok(await page.locator('.glass-touch-ripple').count()>0,`touch ripple at ${width}`);
   await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'off');
   await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='on');
   assert.equal(await page.locator('html').getAttribute('data-glass-motion'),'on');
   const after=await metrics();assert.ok(before&&after&&Math.abs(before.width-after.width)<1,`timeline width unchanged at ${width}`);
   await page.reload();await page.locator('.loading').waitFor({state:'hidden'});
@@ -80,7 +86,7 @@ try{
   assert.equal(await page.getByRole('slider',{name:'شدت حرکت'}).inputValue(),'70');
   assert.equal(await page.getByRole('switch',{name:'افکت‌های حرکتی'}).isChecked(),true);
   if(shots)await page.screenshot({path:`${shots}/liquid-settings-${width}.png`,fullPage:true});
-  await page.getByRole('button',{name:'سرمه‌ای'}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'navy');
+  await page.getByRole('button',{name:'سرمه‌ای'}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='navy');assert.equal(await page.locator('html').getAttribute('data-theme'),'navy');
   await page.waitForFunction(()=>!document.querySelector('.glass-touch-ripple'));
   await page.getByRole('button',{name:'سرمه‌ای'}).tap();
   assert.equal(await page.locator('.glass-touch-ripple').count(),0,'non-glass theme has no ripple');
