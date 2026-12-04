@@ -1,4 +1,5 @@
 import {publicPage} from '../lib/public-pages';
+import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
 import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
@@ -25,6 +26,11 @@ const worker = {
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/auth/continue')return Response.redirect(new URL('/account?mode=login',request.url).href,302);
+      if(path==='/onboarding'){
+       const user=await currentUser(request.headers.get('cookie')||'',multi);
+       if(!user)return Response.redirect(new URL('/account?mode=login',request.url).href,302);
+       if(!await needsOnboarding(multi,user.id)&&new URL(request.url).searchParams.get('revisit')!=='1')return Response.redirect(new URL('/',request.url).href,302);
+      }
       if(path==='/login'||path==='/account'){
        const mode=new URL(request.url).searchParams.get('mode')||'login';
        if(['partner','disconnect'].includes(mode))return Response.redirect(new URL('/?page=settings',request.url).href,302);
@@ -34,13 +40,18 @@ const worker = {
       if(path.startsWith('/api/')){
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
+       if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar')return await dataRequest(request,multi);
        if(path==='/api/cycle')return await cycleRequest(request,multi);
        if(path==='/api/goals')return await goalsRequest(request,multi);
        if(path==='/api/telegram')return await telegramRequestMulti(request,multi);
        return reply({error:'یافت نشد'},404);
       }
-      if(path==='/'&&!await currentUser(request.headers.get('cookie')||'',multi))return publicPage(request,multi,path);
+      if(path==='/'){
+       const user=await currentUser(request.headers.get('cookie')||'',multi);
+       if(!user)return publicPage(request,multi,path);
+       if(await needsOnboarding(multi,user.id))return Response.redirect(new URL('/onboarding',request.url).href,302);
+      }
      }catch(error){return error instanceof RangeError?reply({error:error.message},400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
     }
     if(new URL(request.url).pathname==='/api/telegram')return telegramRequest(request,env as unknown as TelegramEnv);
@@ -65,7 +76,7 @@ const worker = {
     }
     const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
     const pathname=new URL(request.url).pathname;
-    if(pathname==='/'||pathname==='/login'||pathname.startsWith('/api/')){
+    if(pathname==='/'||pathname==='/login'||pathname==='/onboarding'||pathname.startsWith('/api/')){
       const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store, max-age=0');headers.set('CDN-Cache-Control','no-store');headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.set('Vary','Cookie');
       return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
     }

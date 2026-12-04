@@ -8,19 +8,20 @@ export async function cycleRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);
  if(!user)return reply({error:'وارد حساب شو.'},401);
  const db=env.DB;
- const preference=await db.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string}>();
+ const preference=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
  const gender=preference?.gender||'';
- const defaults={enabled:gender==='female',show_dots:true,cycle_length:28,period_length:5};
+ const settings=gender==='female'?await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>():null;
+ const optedIn=!!preference?.period_tracker||!!settings?.enabled;
+ const defaults={enabled:gender==='female'&&optedIn,show_dots:true,cycle_length:28,period_length:5};
  const today=tehranDateKey();
  const symptoms=['درد','درد شکم','سردرد','نفخ','خستگی','تهوع','حساسیت','کمردرد','تغییر خلق','بدون علامت'];
  if(req.method==='GET'){
   if(new URL(req.url).searchParams.get('view')==='partner')return reply(await partnerSummary(env,user.id));
   if(gender!=='female')return reply({gender,settings:defaults,logs:[],days:[],notifications:false,sharing:false});
-  const settings=await db.prepare('SELECT enabled,show_dots,cycle_length,period_length FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<any>();
   const rows=(await db.prepare('SELECT id,start_date,end_date,start_only,flow,symptoms,mood,note FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user.id).all<any>()).results;
   const days=(await db.prepare('SELECT day,symptoms,mood FROM mu_cycle_days WHERE user_id=? ORDER BY day DESC').bind(user.id).all<any>()).results.map(row=>({...row,symptoms:JSON.parse(row.symptoms)}));
   const notifications=!!await db.prepare('SELECT 1 FROM mu_limits WHERE key=? AND count=1').bind(cycleReminderPreference(user.id)).first();
-  return reply({notifications,sharing:!!await consent(env,user.id),gender,days,settings:settings?{...settings,enabled:!!settings.enabled,show_dots:!!settings.show_dots}:defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
+  return reply({notifications,sharing:!!await consent(env,user.id),gender,days,settings:settings?{...settings,enabled:!!settings.enabled&&optedIn,show_dots:!!settings.show_dots}:defaults,logs:rows.map((r:any)=>({...r,symptoms:JSON.parse(r.symptoms)}))});
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  if(!await rateLimit(env,'cycle:'+user.id,30,60000))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
@@ -30,7 +31,7 @@ export async function cycleRequest(req:Request,env:MultiEnv){
   await db.prepare('INSERT INTO mu_private_preferences(user_id,gender) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET gender=excluded.gender').bind(user.id,b.gender).run();
   return reply({ok:true});
  }
- if(gender!=='female'&&b.action!=='erase')return reply({error:'دسترسی به چرخه فعال نیست.'},403);
+ if((gender!=='female'||!optedIn)&&b.action!=='erase')return reply({error:'ردیاب چرخه را در تنظیمات فعال کن.'},403);
  if(b.action==='notifications'&&typeof b.enabled==='boolean'){
   await db.prepare('INSERT INTO mu_limits(key,count,expires) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=0').bind(cycleReminderPreference(user.id),+b.enabled).run();
   return reply({ok:true});

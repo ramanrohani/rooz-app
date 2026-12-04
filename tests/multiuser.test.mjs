@@ -6,11 +6,11 @@ import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));sql.exec(readFileSync('staging-migrations/0003_telegram_drafts.sql','utf8'));sql.exec(readFileSync('staging-migrations/0007_smart_goals.sql','utf8'));
+ const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));sql.exec(readFileSync('staging-migrations/0003_telegram_drafts.sql','utf8'));sql.exec(readFileSync('staging-migrations/0004_period_cycles.sql','utf8'));sql.exec(readFileSync('staging-migrations/0007_smart_goals.sql','utf8'));
  const db={
   prepare(query){
    let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){const r=sql.prepare(query).run(...params);return {meta:{changes:Number(r.changes)}}}};
@@ -20,6 +20,7 @@ try{
  const importTestModule=name=>import(pathToFileURL(temp+'/'+name+'.mjs').href);
  const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await importTestModule('multiuser-auth');
  const {dataRequest,coupleFor}=await importTestModule('multiuser-data');
+ const {onboardingRequest,needsOnboarding}=await importTestModule('onboarding');
  const {runTelegramMulti,telegramRequestMulti}=await importTestModule('multiuser-telegram');
  const {parseTelegramQuick,telegramQuickUpdate}=await importTestModule('telegram-quick');
  const {telegramAssistantUpdate,sendDailyDigest}=await importTestModule('telegram-assistant');
@@ -56,11 +57,40 @@ try{
  const ticket=(await (await auth('signup-verify',{email:wizardEmail,code:fresh})).json()).ticket;
  const details={email:wizardEmail,ticket,name:'آزمایشی',password:'A strong passphrase 123',confirmPassword:'A strong passphrase 123',gender:'female',birthDate:'2001-05-10',periodTracker:true};
  assert.equal((await auth('signup-complete',{...details,birthDate:'2026-02-30'})).status,400);
- assert.equal((await auth('signup-complete',details)).status,200);
+ const completedSignup=await auth('signup-complete',details);
+ assert.equal(completedSignup.status,200);
+ assert.equal((await completedSignup.json()).next,'/onboarding');
+ assert.match(completedSignup.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Lax/);
+ const signupCookie=completedSignup.headers.get('set-cookie').split(';')[0];
+ assert.ok(await currentUser(signupCookie,env));
+ const onboardingGet=await onboardingRequest(new Request('https://therealraman.shop/api/onboarding',{headers:{cookie:signupCookie}}),env);
+ assert.equal((await onboardingGet.json()).state.completed,false);
  assert.equal((await auth('signup-complete',details)).status,400);
  assert.equal((await auth('login',{email:wizardEmail,password:details.password})).status,200);
  const privateRow=sql.prepare('SELECT * FROM mu_private_preferences WHERE user_id=(SELECT id FROM mu_users WHERE email=?)').get(wizardEmail);
- assert.equal(privateRow.period_tracker,1);assert.equal(privateRow.gender,'female');
+ assert.equal(privateRow.period_tracker,0);assert.equal(privateRow.gender,'female');
+ const guidePost=(body,cookie=signupCookie)=>onboardingRequest(request('/api/onboarding',body,cookie),env);
+ const initial=(await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json());
+ assert.equal(initial.state.step,0);
+ assert.equal(initial.cycleOptIn,false);
+ const appearance={theme:'light',calendar:'persian',glassEnabled:true,glassIntensity:55,glassBlur:50,reflectionIntensity:50,motionEffects:true,motionIntensity:55};
+ const progress={...initial.state,step:3,mode:'couple',features:['calendar','tasks','goals','couple','free-time'],appearance};
+ assert.equal((await guidePost({action:'progress',revision:initial.revision,state:progress})).status,200);
+ const resumed=await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json();
+ assert.equal(resumed.state.step,3);assert.equal(resumed.state.mode,'couple');
+ assert.equal((await guidePost({action:'complete',revision:initial.revision,state:{...progress,completed:true,step:4}})).status,409);
+ assert.equal((await guidePost({action:'complete',revision:resumed.revision,state:{...progress,completed:true,step:4,features:[...progress.features,'cycle']}})).status,200);
+ const finished=await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json();
+ assert.equal(finished.state.completed,true);assert.equal(finished.cycleOptIn,true);
+ assert.equal((await get(signupCookie)).preferences[0].theme,'light');
+ assert.equal((await get(signupCookie)).preferences[0].glassEnabled,true);
+ assert.equal((await get(signupCookie)).cycleEligible,true);
+ assert.equal((await get(signupCookie)).couple,null);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind='cycle_consent'").get((await currentUser(signupCookie,env)).id).n,0);
+ assert.equal((await guidePost({action:'cycle',revision:finished.revision,enabled:false})).status,200);
+ assert.equal((await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json()).cycleOptIn,false);
+ assert.equal(sql.prepare('SELECT enabled FROM mu_cycle_settings WHERE user_id=?').get((await currentUser(signupCookie,env)).id).enabled,0);
+ assert.equal((await guidePost({action:'complete',revision:resumed.revision,state:{...progress,completed:true,step:4}})).status,409);
  console.log('PASS: staged signup code expiry, resend cooldown, server verification, private preferences, replay and existing login');
  sql.prepare('DELETE FROM mu_limits WHERE key=?').run(await digest('auth:local')); 
  const accounts=[];
@@ -88,6 +118,17 @@ try{
   accounts.push({cookie,id:user.id,email});
  }
  const [a,b,c]=accounts;
+ sql.prepare("DELETE FROM mu_records WHERE owner_id=? AND kind='onboarding'").run(a.id);
+ assert.equal(await needsOnboarding(env,a.id),false);
+ assert.equal((await (await onboardingRequest(request('/api/onboarding',null,a.cookie,'GET'),env)).json()).state.completed,true);
+ assert.equal(await needsOnboarding(env,b.id),true);
+ const cGuide=await (await onboardingRequest(request('/api/onboarding',null,c.cookie,'GET'),env)).json();
+ const skipped={...cGuide.state,step:4,completed:true,appearance:{theme:'green',calendar:'persian',glassEnabled:false,glassIntensity:55,glassBlur:50,reflectionIntensity:50,motionEffects:true,motionIntensity:55}};
+ assert.equal((await onboardingRequest(request('/api/onboarding',{action:'complete',revision:cGuide.revision,state:skipped},c.cookie),env)).status,200);
+ assert.equal(await needsOnboarding(env,c.id),false);
+ assert.equal(await needsOnboarding(env,b.id),true);
+ assert.equal((await (await onboardingRequest(request('/api/onboarding',null,c.cookie,'GET'),env)).json()).state.features.includes('cycle'),false);
+ assert.equal((await onboardingRequest(request('/api/onboarding',{action:'cycle',revision:cGuide.revision+1,enabled:true},c.cookie),env)).status,403);
  assert.equal((await get(c.cookie)).members[0].name,'تنها');
  sql.prepare("UPDATE mu_users SET name='' WHERE id=?").run(c.id);
  assert.equal((await get(c.cookie)).members[0].name,'');

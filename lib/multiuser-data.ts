@@ -1,5 +1,6 @@
 import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
+import {establishedFeatures} from './onboarding';
 
 
 const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
@@ -20,13 +21,16 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
   const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
-  const cycleProfile=await db.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string}>();
+  const cycleProfile=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
+  const legacyCycle=cycleProfile?.gender==='female'&&!cycleProfile.period_tracker?await db.prepare('SELECT enabled FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<{enabled:number}>():null;
+  const guide=await db.prepare("SELECT body FROM mu_records WHERE id=? AND owner_id=? AND kind='onboarding'").bind('onboarding:'+user.id,user.id).first<{body:string}>();
+  const guideState=guide?JSON.parse(guide.body):null;
   let goal_sessions:Record<string,unknown>[]=[];
   try{
    const goalRows=(await db.prepare("SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.revision,g.title,g.icon,g.color,g.owner_id,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE s.status='scheduled' AND ((g.owner_id=? AND g.space_id=?) OR (g.space_id=? AND EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=? AND m.space_id=g.space_id AND m.kind='couple')) OR (g.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members v WHERE v.space_id=mu_members.space_id AND v.user_id=?)) AND g.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) ORDER BY s.date,s.start LIMIT 500").bind(user.id,solo.space_id,couple?.space_id||'',user.id,couple?.space_id||'',user.id).all<Record<string,unknown>>()).results;
    goal_sessions=goalRows.map((s)=>{const shared=!!couple&&s.space_id===couple.space_id,own=s.owner_id===user.id;return {id:s.id,goal_id:s.goal_id,title:own||shared?`${String(s.icon)} ${String(s.title)}`:'زمان مشغول',date:s.date,start:s.start,end:s.end,color:s.color||'#ACC8B0',owner_id:s.owner_id,shared:shared?1:0,visibility:own||shared?'details':'busy',source:s.source,revision:s.revision,status:s.status}});
   }catch{}
-  const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female',members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
+  const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    const value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
    if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){value.title='زمان مشغول';value.notes='';value.category='personal'}

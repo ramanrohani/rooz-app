@@ -8,11 +8,11 @@ import ts from 'typescript';
 const temp=mkdtempSync(tmpdir()+'/rooz-recovery-'),originalFetch=globalThis.fetch;
 const sql=new DatabaseSync(':memory:');
 try {
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- for(const name of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0007_smart_goals.sql'])sql.exec(readFileSync('staging-migrations/'+name,'utf8'));
+ for(const name of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0004_period_cycles.sql','0007_smart_goals.sql'])sql.exec(readFileSync('staging-migrations/'+name,'utf8'));
  let failSave=false;
  const db={prepare(query){let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return{results:sql.prepare(query).all(...params)}},async run(){if(failSave&&query.startsWith('INSERT INTO mu_records'))throw Error('synthetic D1 failure');const r=sql.prepare(query).run(...params);return{meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
  const {runTelegramMulti}=await import(pathToFileURL(temp+'/multiuser-telegram.mjs').href);

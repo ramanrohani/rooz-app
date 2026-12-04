@@ -1,6 +1,7 @@
 import {scrypt as nodeScrypt, timingSafeEqual} from 'node:crypto';
 export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string};
 export const sessionCookie='__Host-rooz_staging';
+const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
  const origin=env.APP_ORIGIN;
  if(!origin)throw Error('APP_ORIGIN_NOT_CONFIGURED');
@@ -101,19 +102,21 @@ export async function authRequest(req:Request,env:MultiEnv){
   if(gender!==null&&!['female','male','other','undisclosed'].includes(gender))return reply({error:'گزینه جنسیت نامعتبر است.'},400);
   const birth=body.birthDate===undefined||body.birthDate===''?null:body.birthDate;
   if(birth!==null){const date=new Date(birth+'T00:00:00Z');if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==birth||date.getTime()>Date.now()||date.getUTCFullYear()<1900)return reply({error:'تاریخ تولد معتبر نیست.'},400)}
-  if(typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
-  const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password);
+  if(body.periodTracker!==undefined&&typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
+  const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password),session=randomToken();
   try{
    const results=await env.DB.batch([
     env.DB.prepare('DELETE FROM mu_signup_codes WHERE email=? AND verified_hash=? AND verified_until>? RETURNING email').bind(email,ticketHash,now),
     env.DB.prepare('INSERT INTO mu_users(id,email,name,password,verified) SELECT ?,?,?,?,1 WHERE changes()=1').bind(id,email,body.name.trim(),password),
     env.DB.prepare("INSERT INTO mu_spaces(id,kind) SELECT ?,'solo' WHERE changes()=1").bind(space),
     env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT ?,?,'solo' WHERE changes()=1").bind(id,space),
-    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,birth_date,period_tracker) SELECT ?,?,?,? WHERE changes()=1').bind(id,gender,birth,body.periodTracker?1:0)
+    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,birth_date,period_tracker) SELECT ?,?,?,0 WHERE changes()=1').bind(id,gender,birth),
+    env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) SELECT ?,?,? WHERE changes()=1').bind(await digest(session),id,now+7*86400000),
+    env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,'onboarding',?,? WHERE changes()=1").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),now)
    ]);
    if(!results[0].meta.changes)return reply({error:'تأیید ایمیل منقضی شده است.'},400);
   }catch{return reply({error:'ساخت حساب انجام نشد؛ ایمیل یا کد را دوباره بررسی کن.'},409)}
-  return reply({ok:true,message:'حساب ساخته شد؛ وارد شو.'});
+  return reply({ok:true,next:'/onboarding',message:'حساب ساخته شد.'},200,{'Set-Cookie':sessionHeader(session)});
  }
  if(action==='register'||action==='forgot'||action==='resend'){
   if(!accountMailKey(env)||!env.MAIL_FROM)return reply({error:'ارسال ایمیل هنوز در این محیط تنظیم نشده است.'},503);
@@ -126,7 +129,9 @@ export async function authRequest(req:Request,env:MultiEnv){
     try{await env.DB.batch([
      env.DB.prepare('INSERT INTO mu_users(id,email,name,password) VALUES(?,?,?,?)').bind(id,email,body.name.trim(),password),
      env.DB.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").bind(space),
-     env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").bind(id,space)
+     env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").bind(id,space),
+     env.DB.prepare('INSERT INTO mu_private_preferences(user_id,period_tracker) VALUES(?,0)').bind(id),
+     env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'onboarding',?,?)").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),Date.now())
     ])}catch{ /* Concurrent registration is reported generically. */ }
     user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();
    }
@@ -157,7 +162,7 @@ export async function authRequest(req:Request,env:MultiEnv){
   if(!valid||!user?.verified)return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
   const token=randomToken(),expires=Date.now()+7*86400000;
   await env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();
-  return reply({ok:true},200,{'Set-Cookie':sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800'});
+  return reply({ok:true},200,{'Set-Cookie':sessionHeader(token)});
  }
  return reply({error:'مسیر نامعتبر'},404);
 }

@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','onboarding','appearance','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -59,6 +59,7 @@ try{
  const db={prepare(query){let args=[];return {bind(...values){args=values;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const results=[];for(const s of statements)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
  const {digest,sessionCookie}=await load('multiuser-auth');
  const {cycleRequest}=await load('multiuser-cycle');
+ const {onboardingRequest}=await load('onboarding');
  const {dataRequest}=await load('multiuser-data');
  const env={DB:db,AUTH_MODE:'multiuser',APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop'};
  const cookies=[];
@@ -78,6 +79,7 @@ try{
  assert.equal((await post(cookies[0],{action:'settings',...settings},'https://evil.test')).status,403);
  assert.equal((await post(cookies[0],{action:'settings',...settings})).status,403);
  for(const cookie of cookies)assert.equal((await post(cookie,{action:'gender',gender:'female'})).status,200);
+ for(const cookie of cookies)assert.equal((await onboardingRequest(request(cookie,{action:'cycle',revision:0,enabled:true}),env)).status,200);
  assert.equal((await post(cookies[0],{action:'settings',...settings})).status,200);
  assert.equal((await post(cookies[0],{action:'save',...log,id:undefined,start_date:'2026-03-01',end_date:''})).status,200);
  const open=(await get(cookies[0])).logs[0];
