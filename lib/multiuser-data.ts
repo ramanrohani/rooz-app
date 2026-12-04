@@ -123,8 +123,9 @@ export async function dataRequest(req:Request,env:MultiEnv){
  }
 
  if(b.action==='preferences'){
-  if(!['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','liquid-glass'].includes(b.theme)||!['persian','gregory'].includes(b.calendar)||b.glassIntensity!==undefined&&(!Number.isInteger(b.glassIntensity)||b.glassIntensity<0||b.glassIntensity>100)||b.motionEffects!==undefined&&typeof b.motionEffects!=='boolean'||b.motionIntensity!==undefined&&(!Number.isInteger(b.motionIntensity)||b.motionIntensity<0||b.motionIntensity>100))return reply({error:'تنظیم نامعتبر'},400);
-  kind='preferences';id='preferences:'+user.id;value={theme:b.theme,calendar:b.calendar,glassIntensity:b.glassIntensity??55,motionEffects:b.motionEffects??true,motionIntensity:b.motionIntensity??55};
+  const validLevel=(level:unknown)=>level===undefined||Number.isInteger(level)&&Number(level)>=0&&Number(level)<=100;
+  if(!['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light','liquid-glass'].includes(b.theme)||!['persian','gregory'].includes(b.calendar)||!validLevel(b.glassIntensity)||!validLevel(b.glassBlur)||!validLevel(b.reflectionIntensity)||b.glassEnabled!==undefined&&typeof b.glassEnabled!=='boolean'||b.motionEffects!==undefined&&typeof b.motionEffects!=='boolean'||!validLevel(b.motionIntensity))return reply({error:'تنظیم نامعتبر'},400);
+  kind='preferences';id='preferences:'+user.id;value={theme:b.theme==='liquid-glass'?'navy':b.theme,calendar:b.calendar,glassEnabled:b.theme==='liquid-glass'||b.glassEnabled===true,glassIntensity:b.glassIntensity??55,glassBlur:b.glassBlur??50,reflectionIntensity:b.reflectionIntensity??50,motionEffects:b.motionEffects??true,motionIntensity:b.motionIntensity??55};
  }
  if(b.action==='mood'){
   const labels=['دلم بغل می‌خواد','دلم خیلی تنگ شده، لطفاً همو ببینیم','غم اومده خونه‌م، انگشت رو در می‌زنه','خیلی دوستت دارم','خوشحالم'];

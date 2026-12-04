@@ -20,7 +20,7 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`goals dashboard overflow at ${width}`);
   await page.getByRole('button',{name:'شروع تمرکز'}).click();await page.reload();await page.getByText('پایان و ثبت').waitFor();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`timer overflow at ${width}`);
   await page.getByRole('button',{name:'ویرایش'}).click();await page.getByRole('button',{name:'تنظیمات پیشرفته'}).click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`goal editor overflow at ${width}`);
-  for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','liquid-glass']){await page.locator('html').evaluate((el,theme)=>el.dataset.theme=theme,theme);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${theme} overflow at ${width}`)}
+  for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light']){await page.locator('html').evaluate((el,theme)=>el.dataset.theme=theme,theme);for(const appearance of ['normal','glass']){await page.locator('html').evaluate((el,appearance)=>el.dataset.appearance=appearance,appearance);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${theme}/${appearance} overflow at ${width}`)}}
   assert.deepEqual(errors,[]);await page.close();
  }
  console.log('PASS: goal creation, editor, timer persistence, themes and 375/390/430px overflow');

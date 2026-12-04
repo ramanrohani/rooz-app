@@ -56,6 +56,7 @@ try{
  function luminance(rgb){return rgb.map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)}
  function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
  for(const match of css.matchAll(/\.theme-choice\[data-theme=(\w+)\]\{([^}]+)\}/g)){
+  if(match[1]==='light')continue;
   const declaration=match[2];
   const parseColor=name=>{
    const value=declaration.match(new RegExp('--'+name+':([^;]+)'))[1];

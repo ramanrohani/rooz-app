@@ -3,18 +3,18 @@ import {useEffect} from 'react';
 const surfaceSelector='.settings-card,.feature-card,.calendar-panel,.event-card,.day-timeline,.together-card,.period-navigation,.partner-top,.free-panel,.milestone-card,.task-card,.install-card,.quick-entry,.cycle-onboarding,.partner-cycle-card,dialog,.primary,.outline-button,.period-step,.fab,.week-strip>button.selected,.bottom-nav button.active';
 
 // Decorative light runs only on visible surfaces. No input or scroll listeners affect it.
-export function useGlassMotion(theme:string,enabled:boolean,intensity:number,page:string,view:string,cursor:number){
+export function useGlassMotion(glassEnabled:boolean,enabled:boolean,intensity:number,page:string,view:string,cursor:number,reflectionIntensity:number){
  useEffect(()=>{
   const root=document.documentElement;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const active=theme==='liquid-glass'&&enabled&&intensity>0&&root.dataset.glassLite!=='true';
-  const syncReduced=()=>{root.dataset.glassMotion=active&&!reduced.matches?'on':'off'};
+  const active=glassEnabled&&enabled&&intensity>0&&root.dataset.glassLite!=='true';
+  const syncReduced=()=>{root.dataset.glassMotion=active&&!reduced.matches&&document.visibilityState==='visible'?'on':'off'};
   syncReduced();
   root.style.setProperty('--glass-motion-time',`${Math.round(160+intensity*1.8)}ms`);
   root.style.setProperty('--glass-light-duration',`${Math.round(27000-intensity*120)}ms`);
-  root.style.setProperty('--glass-light-opacity',String((.12+intensity*.0018).toFixed(3)));
+  root.style.setProperty('--glass-light-opacity',String((.04+reflectionIntensity*.003).toFixed(3)));
   if(!active)return;
-  reduced.addEventListener('change',syncReduced);
+  reduced.addEventListener('change',syncReduced);document.addEventListener('visibilitychange',syncReduced);
   const visible=new IntersectionObserver(entries=>{for(const entry of entries)(entry.target as HTMLElement).dataset.glassVisible=entry.isIntersecting?'true':'false'},{rootMargin:'48px'});
   const observed=new Set<HTMLElement>();
   const shell=document.querySelector('.app-shell');
@@ -22,11 +22,11 @@ export function useGlassMotion(theme:string,enabled:boolean,intensity:number,pag
   scan();
   const changes=new MutationObserver(scan);
   if(shell)changes.observe(shell,{childList:true,subtree:true});
-  return()=>{reduced.removeEventListener('change',syncReduced);changes.disconnect();visible.disconnect();for(const surface of observed){delete surface.dataset.glassVisible;surface.style.removeProperty('--glass-delay')}};
- },[theme,enabled,intensity,page,view,cursor]);
+  return()=>{reduced.removeEventListener('change',syncReduced);document.removeEventListener('visibilitychange',syncReduced);changes.disconnect();visible.disconnect();for(const surface of observed){delete surface.dataset.glassVisible;surface.style.removeProperty('--glass-delay')}};
+ },[glassEnabled,enabled,intensity,reflectionIntensity,page,view,cursor]);
 
  useEffect(()=>{
-  if(theme!=='liquid-glass'||!enabled||document.documentElement.dataset.glassMotion!=='on')return;
+  if(!glassEnabled||!enabled||document.documentElement.dataset.glassMotion!=='on')return;
   const nav=document.querySelector<HTMLElement>('.bottom-nav');
   if(!nav)return;
   let frame=0;
@@ -40,13 +40,13 @@ export function useGlassMotion(theme:string,enabled:boolean,intensity:number,pag
   frame=requestAnimationFrame(position);
   window.addEventListener('resize',position,{passive:true});
   return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',position)};
- },[theme,enabled,page]);
+ },[glassEnabled,enabled,page]);
 
  useEffect(()=>{
-  if(theme!=='liquid-glass'||!enabled||document.documentElement.dataset.glassMotion!=='on'||document.visibilityState!=='visible')return;
+  if(!glassEnabled||!enabled||document.documentElement.dataset.glassMotion!=='on'||document.visibilityState!=='visible')return;
   const grid=document.querySelector<HTMLElement>(page==='calendar'?(view==='month'?'.month-grid':'.calendar-panel .week-strip'):'.week-strip');
   if(!grid||!grid.animate)return;
   const animation=grid.animate([{opacity:.78,transform:'translate3d(0,5px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],{duration:Math.round(150+intensity*1.1),easing:'cubic-bezier(.2,.8,.2,1)'});
   return()=>animation.cancel();
- },[theme,enabled,intensity,page,view,cursor]);
+ },[glassEnabled,enabled,intensity,page,view,cursor]);
 }

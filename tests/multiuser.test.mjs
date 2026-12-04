@@ -115,16 +115,21 @@ try{
  assert.equal((await post(a.cookie,{action:'save',event:{...event,id:eventId,revision:1,title:'ویرایش'}})).status,200);
  assert.equal((await post(a.cookie,{action:'save',event:{...event,id:eventId,revision:1}})).status,409);
  assert.equal((await post(a.cookie,{action:'preferences',theme:'liquid-glass',calendar:'persian',glassIntensity:80,motionEffects:false,motionIntensity:65})).status,200);
- assert.equal((await get(a.cookie)).preferences[0].theme,'liquid-glass');
+ assert.equal((await get(a.cookie)).preferences[0].theme,'navy');
+ assert.equal((await get(a.cookie)).preferences[0].glassEnabled,true);
  assert.equal((await get(a.cookie)).preferences[0].glassIntensity,80);
  assert.equal((await get(a.cookie)).preferences[0].motionEffects,false);
  assert.equal((await get(a.cookie)).preferences[0].motionIntensity,65);
  assert.equal((await post(a.cookie,{action:'preferences',theme:'liquid-glass',calendar:'persian',glassIntensity:101})).status,400);
  assert.equal((await post(a.cookie,{action:'preferences',theme:'liquid-glass',calendar:'persian',motionIntensity:101})).status,400);
  assert.equal((await post(a.cookie,{action:'preferences',theme:'liquid-glass',calendar:'persian',motionEffects:'off'})).status,400);
+ assert.equal((await post(a.cookie,{action:'preferences',theme:'light',calendar:'persian',glassEnabled:true,glassIntensity:40,glassBlur:70,reflectionIntensity:35,motionEffects:true,motionIntensity:20})).status,200);
+ assert.deepEqual((({theme,calendar,glassEnabled,glassIntensity,glassBlur,reflectionIntensity,motionEffects,motionIntensity})=>({theme,calendar,glassEnabled,glassIntensity,glassBlur,reflectionIntensity,motionEffects,motionIntensity}))((await get(a.cookie)).preferences[0]),{theme:'light',calendar:'persian',glassEnabled:true,glassIntensity:40,glassBlur:70,reflectionIntensity:35,motionEffects:true,motionIntensity:20});
+ assert.equal((await post(a.cookie,{action:'preferences',theme:'light',calendar:'persian',glassBlur:101})).status,400);
+ assert.equal((await post(a.cookie,{action:'preferences',theme:'light',calendar:'persian',reflectionIntensity:-1})).status,400);
  assert.equal((await get(b.cookie)).preferences.length,0);
  const loginAgain=await auth('login',{email:a.email,password:'A strong passphrase 123'});
- assert.equal((await get(loginAgain.headers.get('set-cookie').split(';')[0])).preferences[0].theme,'liquid-glass');
+ assert.equal((await get(loginAgain.headers.get('set-cookie').split(';')[0])).preferences[0].theme,'light');
  assert.equal((await post(a.cookie,{action:'profile',name:'الف نو'})).status,200);
  assert.equal((await get(b.cookie)).members.find(member=>member.id===a.id).name,'الف نو');
 
