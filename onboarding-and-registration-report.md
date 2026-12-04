@@ -45,10 +45,10 @@ These screenshots come from local browser tests with synthetic account data, aft
 
 ## Known limitations and deployment
 
-Live Staging registration through a real email inbox could not be completed without an isolated deliverable mailbox and verification code. The live public landing and account pages were inspected before this change. A post-deployment check and CI status will be recorded below. No real Telegram notification was sent.
+Live Staging registration through a real email inbox could not be completed without an isolated deliverable mailbox and verification code. After the push, live Staging served the Persian and English landing, privacy, terms, support and data-deletion pages. Its registration page showed the new three-step flow without the Cycle Tracker question, and a guest request to `/onboarding` redirected to login. These observations show updated routing content on Staging but do not establish how it was deployed or verify an authenticated end-to-end signup. No real Telegram notification was sent.
 
 - Implementation and screenshots commit: `a75c164` on `feature/multiuser-staging`.
-- Push: pending.
-- CI: pending.
-- Staging deployment: pending.
+- Push: `a75c164` and `48fbf74` reached `origin/feature/multiuser-staging`.
+- CI on `48fbf74`: the Deploy workflow passed its verification step but Wrangler deployment failed because `CLOUDFLARE_API_TOKEN` is missing from its noninteractive environment. Verify Rooz passed typecheck, lint, unit tests, build and browser tests; its workflow was still finalizing at this report update. SonarCloud failed because its scanner was not authorized for the configured organization/project.
+- Staging deployment: the GitHub Actions deployment did not complete. The live site showed the updated registration UI and guest onboarding redirect, but deployment provenance and the authenticated flow remain unconfirmed. The owner must restore the Cloudflare deployment credential and SonarCloud authorization, then rerun normal CI/deployment.
 - Production: untouched.
