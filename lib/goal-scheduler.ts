@@ -1,8 +1,8 @@
 import {add,clock,key,minutes,parse,tehranDateKey,type Event} from './calendar';
 import {expandEvents} from './features';
 
-export type GoalPlan={id:string;start_date:string;deadline:string;target:number;completed:number;scheduled:number;session_minutes:number;priority:string;weekdays:string;preferred_start:string;preferred_end:string;excluded_dates:string;daily_limit:number;break_minutes:number;unit:string;mode:string;status:string};
-export type GoalSession={id:string;goal_id:string;date:string;start:string;end:string;status:string};
+export type GoalPlan={id:string;start_date:string;deadline:string;target:number;completed:number;scheduled:number;session_minutes:number;priority:string;weekdays:string;preferred_start:string;preferred_end:string;excluded_dates:string;excluded_ranges?:string;daily_limit:number;break_minutes:number;unit:string;mode:string;status:string};
+export type GoalSession={id:string;goal_id:string;date:string;start:string;end:string;status:string;source?:string};
 export type GoalSuggestion={goal_id:string;date:string;start:string;end:string;minutes:number};
 const jsonArray=(value:string):unknown[]=>{try{const result=JSON.parse(value);return Array.isArray(result)?result:[]}catch{return []}};
 const overlaps=(a:number,b:number,c:number,d:number,rest=0)=>a<d+rest&&b+rest>c;
@@ -20,7 +20,7 @@ export function planGoals(goals:GoalPlan[],sessions:GoalSession[],events:Event[]
  for(const goal of sorted){
   let remaining=Math.max(0,goal.target-goal.completed-goal.scheduled);
   if(!remaining)continue;
-  const weekdays=jsonArray(goal.weekdays).map(Number),excluded=jsonArray(goal.excluded_dates);
+  const weekdays=jsonArray(goal.weekdays).map(Number),excluded=jsonArray(goal.excluded_dates),excludedRanges=jsonArray(goal.excluded_ranges||'[]') as {start:string;end:string}[];
   const limit=Math.min(366,Math.max(0,Math.round((+parse(goal.deadline)-+parse(today))/86400000)));
   for(let day=0;day<=limit&&remaining>0;day++){
    const date=key(add(parse(today),day));if(date<goal.start_date||!weekdays.includes(parse(date).getDay())||excluded.includes(date))continue;
@@ -36,6 +36,7 @@ export function planGoals(goals:GoalPlan[],sessions:GoalSession[],events:Event[]
     if(duration<15)continue;
     const finish=at+duration;
     if((busy.get(date)||[]).some(([s,e])=>overlaps(at,finish,s,e,goal.break_minutes)))continue;
+    if(excludedRanges.some(range=>overlaps(at,finish,minutes(range.start),minutes(range.end))))continue;
     if(rejections.some(r=>r.goal_id===goal.id&&r.date===date&&r.start===clock(at)))continue;
     suggestions.push({goal_id:goal.id,date,start:clock(at),end:clock(finish),minutes:duration});
     const list=busy.get(date)||[];list.push([at,finish]);busy.set(date,list);

@@ -133,7 +133,7 @@ export async function runTelegramMulti(env:MultiEnv){
  finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease' AND count=?").bind(pollOwner).run()}
  }
  try{await runCycleReminders(env,(chat_id,text)=>call(env,'sendMessage',{chat_id,text}))}catch{console.error('Cycle reminder run failed')}
-  try{await runGoalReminders(env,(chat_id,text,reply_markup)=>call(env,'sendMessage',{chat_id,text,reply_markup}))}catch{console.error('Goal reminder run failed')}
+  try{await runGoalReminders(env,(chat_id,text,reply_markup)=>call(env,'sendMessage',{chat_id,text,...(reply_markup?{reply_markup}:{})}))}catch{console.error('Goal reminder run failed')}
  await runTelegramReminders(env);
 }
 // mu_deliveries records dispatch claims before transport, including uncertain outcomes.
