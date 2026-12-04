@@ -6,6 +6,7 @@ import {telegramDate} from './telegram';
 import {telegramQuickUpdate} from './telegram-quick';
 import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
 import {runCycleReminders} from './cycle-reminders';
+import {runGoalReminders} from './goal-reminders';
 
 const transportVersion='callback-recovery-v1';
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
@@ -132,6 +133,7 @@ export async function runTelegramMulti(env:MultiEnv){
  finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease' AND count=?").bind(pollOwner).run()}
  }
  try{await runCycleReminders(env,(chat_id,text)=>call(env,'sendMessage',{chat_id,text}))}catch{console.error('Cycle reminder run failed')}
+  try{await runGoalReminders(env,(chat_id,text,reply_markup)=>call(env,'sendMessage',{chat_id,text,reply_markup}))}catch{console.error('Goal reminder run failed')}
  await runTelegramReminders(env);
 }
 // mu_deliveries records dispatch claims before transport, including uncertain outcomes.

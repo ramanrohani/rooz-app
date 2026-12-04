@@ -1,4 +1,4 @@
-import {add,key,today,freeSlots} from './calendar';
+import {add,key,today,freeSlots,minutes} from './calendar';
 import {quickParse,normalize,expandEvents} from './features';
 import {parseTelegramQuick,telegramQuickUpdate,telegramQuickPreview} from './telegram-quick';
 import {coupleFor} from './multiuser-data';
@@ -119,9 +119,18 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  if(msg&&(mainKeys.has(s)||s==='/menu'||s==='/start'||s.startsWith('/start ')))await db.prepare('DELETE FROM mu_telegram_drafts WHERE user_id=? AND chat_id=? AND editing IN (1,2,5,6)').bind(user,chatId).run();
  if(callback){
   const v=String(callback.data||'').match(/^e:([a-f0-9-]{36}):(view|edit|delete|remind|accept|decline|propose)$/),t=String(callback.data||'').match(/^t:([a-f0-9-]{36}):(view|edit|delete|toggle|remind)$/),a=String(callback.data||'').match(/^a:([a-f0-9]{32}):(confirm|cancel)$/),m=String(callback.data||'').match(/^m:(today|tasks|new|new_task|reminders|couple|settings|digest_on|digest_off)$/),b=String(callback.data||'').match(/^b:(menu|events|tasks)$/),w=String(callback.data||'').match(/^w:([a-f0-9]{32}):(today|tomorrow|other|t9|t12|t17|t20|custom|r0|r5|r15|r30|r60|cancel)$/),rem=String(callback.data||'').match(/^r:([a-f0-9-]{36}):(0|5|15|30|60)$/),u=String(callback.data||'').match(/^u:([a-f0-9-]{36}):(10|30)$/);
-  if(!v&&!t&&!a&&!m&&!b&&!w&&!rem&&!u)return false;
+  const goalAction=String(callback.data||'').match(/^g:([a-f0-9-]{36}):(done|cancel)$/);
+  if(!v&&!t&&!a&&!m&&!b&&!w&&!rem&&!u&&!goalAction)return false;
   if(!await rateLimit(env,'telegram-buttons:'+user,60,60000)){await send('answerCallbackQuery',{callback_query_id:callback.id,text:'کمی بعد دوباره تلاش کن.'});return true}
   await send('answerCallbackQuery',{callback_query_id:callback.id});
+  if(goalAction){
+   const session=await db.prepare("SELECT s.*,g.unit,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id JOIN mu_spaces space ON space.id=g.space_id AND space.active=1 JOIN mu_members member ON member.space_id=g.space_id AND member.user_id=? WHERE s.id=?").bind(user,goalAction[1]).first<{id:string;goal_id:string;status:string;unit:string;start:string;end:string;revision:number}>();
+   if(!session||session.status!=='scheduled'){await say(send,chatId,'این جلسه دیگر در دسترس نیست.');return true}
+   const status=goalAction[2]==='done'?'completed':'cancelled',now=Date.now();
+   const update=db.prepare("UPDATE mu_goal_sessions SET status=?,revision=revision+1 WHERE id=? AND status='scheduled' AND revision=?").bind(status,session.id,session.revision);
+   const outcome=status==='completed'&&session.unit==='minute'?(await db.batch([update,db.prepare("INSERT OR IGNORE INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,source,session_id,created_at) SELECT ?,?,?,?,?,'session',?,? WHERE EXISTS(SELECT 1 FROM mu_goal_sessions WHERE id=? AND status='completed')").bind(crypto.randomUUID(),session.goal_id,user,minutes(session.end)-minutes(session.start),now,session.id,now,session.id)]))[0]:await update.run();
+   await say(send,chatId,outcome.meta.changes?status==='completed'?'انجام جلسه ثبت شد.':'جلسه رد شد؛ زمان‌های بعدی دوباره محاسبه می‌شوند.':'این جلسه قبلاً تغییر کرده است.');return true;
+  }
   if(b){await db.prepare('DELETE FROM mu_telegram_drafts WHERE user_id=? AND chat_id=? AND editing IN (1,2,5,6)').bind(user,chatId).run();if(b[1]==='menu')await menu(env,user,chatId,send);else if(b[1]==='events')await listEvents(env,user,chatId,send,key(today()),key(today()));else await listTasks(env,user,chatId,send);return true}
   if(w){const draft=await db.prepare('SELECT * FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=5 AND expires>?').bind(w[1],user,chatId,Date.now()).first<any>();if(!draft){await say(send,chatId,'این فرم منقضی شده است؛ از منو دوباره شروع کن.');return true}await createStep(env,user,chatId,draft,w[2],send);return true}
   if(rem){const record=await eventById(env,user,rem[1],true);if(!record){await say(send,chatId,'این برنامه دیگر در دسترس نیست.');return true}await actionPreview(env,user,chatId,{action_type:'event_edit',record_id:record.id,revision:record.revision,replacement:{...JSON.parse(record.body),reminder_minutes:Number(rem[2])}},send);return true}

@@ -6,7 +6,7 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
-  "keep_vars": true,
+  "keep_vars": false,
   "secrets": {
     "required": ["MAIL_API_KEY", "TELEGRAM_BOT_TOKEN"]
   },

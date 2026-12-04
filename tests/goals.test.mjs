@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
+import {database} from './helpers/d1.mjs';
+const dir=mkdtempSync(tmpdir()+'/rooz-goals-');
+const {sql,db}=database();
+try{
+ await build({stdin:{contents:"export * from './lib/multiuser-goals';export * from './lib/multiuser-auth';export * from './lib/goal-scheduler';export * from './lib/goal-reminders';export * from './lib/telegram-assistant';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',outfile:dir+'/api.mjs'});
+ const {goalsRequest,digest,sessionCookie,planGoals,runGoalReminders,telegramAssistantUpdate}=await import(pathToFileURL(dir+'/api.mjs'));
+ const cookies={};for(const id of ['a','b','c']){const token=id.repeat(64);sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,id+'@test.example',id,'unused');sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").run(id);sql.prepare("INSERT INTO mu_members VALUES(?,?,'solo')").run(id,id);sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await digest(token),id,Date.now()+60000);cookies[id]=sessionCookie+'='+token}
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser'};
+ const request=(user,body)=>new Request('https://test.example/api/goals',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const post=async(user,body)=>{const r=await goalsRequest(request(user,body),env);return {status:r.status,...await r.json()}};
+ const get=async(user)=>(await goalsRequest(request(user),env)).json();
+ const deadline=new Date(Date.now()+30*86400000).toISOString().slice(0,10),start=new Date().toISOString().slice(0,10);
+ const draft={title:'مطالعه',icon:'📚',color:'#ACC8B0',unit:'minute',target:900,start_date:start,deadline,period:'monthly',session_minutes:60,priority:'high',mode:'suggested',weekdays:[0,1,2,3,4,5,6],preferred_start:'09:00',preferred_end:'21:00',excluded_dates:[],daily_limit:180,break_minutes:15,reminders:false,shared:false};
+ const created=await post('a',{action:'save',...draft});assert.equal(created.status,200);
+ assert.equal((await get('b')).goals.length,0,'personal goal stays private');
+ assert.equal((await post('b',{action:'progress',goal_id:created.id,amount:60,entry_id:'x'})).status,404);
+ const first=await get('a');assert.equal(first.goals.length,1);assert.ok(first.suggestions.length>0);
+ const suggestion=first.suggestions[0];await post('a',{action:'reject',...suggestion});assert.ok(!(await get('a')).suggestions.some(s=>s.date===suggestion.date&&s.start===suggestion.start));
+ assert.equal((await post('a',{action:'progress',goal_id:created.id,amount:60,entry_id:'once'})).duplicate,false);
+ assert.equal((await post('a',{action:'progress',goal_id:created.id,amount:60,entry_id:'once'})).duplicate,true);
+ assert.equal((await get('a')).goals[0].completed,60);
+ const accepted=(await get('a')).suggestions[0];const session=await post('a',{action:'session',...accepted,source:'suggested'});assert.equal(session.status,200);
+ assert.equal((await post('a',{action:'session',...accepted,source:'suggested'})).status,409);
+ const scheduled=(await get('a')).sessions[0];assert.equal((await post('a',{action:'session_status',goal_id:created.id,session_id:session.id,revision:scheduled.revision,status:'completed'})).status,200);
+ assert.equal((await post('a',{action:'session_status',goal_id:created.id,session_id:session.id,revision:scheduled.revision,status:'completed'})).status,409);
+ assert.equal((await get('a')).goals[0].completed,120);
+ assert.equal((await post('a',{action:'status',goal_id:created.id,status:'archived',revision:(await get('a')).goals[0].revision})).status,200);
+ assert.equal((await post('a',{action:'delete',goal_id:created.id,revision:(await get('a')).goals[0].revision})).status,200);
+ assert.equal((await get('a')).goals.length,0);
+ const reminderGoal=await post('a',{action:'save',...draft,reminders:true});sql.prepare("INSERT INTO mu_telegram(user_id,chat_id) VALUES('a','123')").run();sql.prepare("INSERT INTO mu_telegram(user_id,chat_id) VALUES('b','456')").run();const reminderSession='11111111-1111-4111-8111-111111111111';sql.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) VALUES(?,?,'2026-12-04','17:30','18:30','scheduled','manual','a',0)").run(reminderSession,reminderGoal.id);
+ const sent=[];const at=Date.parse('2026-12-04T13:45:00Z');assert.equal(await runGoalReminders(env,async(chat,text)=>sent.push({chat,text}),at),1);assert.equal(await runGoalReminders(env,async(chat,text)=>sent.push({chat,text}),at),0);assert.equal(sent.length,1);assert.match(sent[0].text,/مطالعه/);
+ const callback=chat=>({callback_query:{id:'cb'+chat,data:`g:${reminderSession}:done`,from:{id:Number(chat)},message:{chat:{id:Number(chat),type:'private'}}}}),responses=[];const send=async(method,body)=>{responses.push({method,body});return true};
+ assert.equal(await telegramAssistantUpdate(env,callback('456'),send),true);assert.equal(sql.prepare('SELECT status FROM mu_goal_sessions WHERE id=?').get(reminderSession).status,'scheduled','other user callback cannot complete personal session');
+ assert.equal(await telegramAssistantUpdate(env,callback('123'),send),true);assert.equal(await telegramAssistantUpdate(env,callback('123'),send),true);assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM mu_goal_progress WHERE session_id=?').get(reminderSession).n,1,'Telegram replay cannot duplicate progress');
+ const measurable=await post('a',{action:'save',...draft,title:'خواندن',unit:'صفحه',target:10,session_minutes:30,mode:'automatic'});assert.equal(measurable.status,200);const auto=(await get('a')).sessions.filter(s=>s.goal_id===measurable.id);assert.ok(auto.length>0,'opted-in automatic mode creates sessions');assert.equal((await get('a')).sessions.filter(s=>s.goal_id===measurable.id).length,auto.length,'automatic scheduling is idempotent');assert.equal((await get('a')).goals.find(g=>g.id===measurable.id).scheduled,auto.length,'measurable scheduled amount counts sessions');
+ sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple')").run();for(const id of ['a','b'])sql.prepare("INSERT INTO mu_members VALUES(?,'pair','couple')").run(id);
+ const shared=await post('a',{action:'save',...draft,shared:true});assert.equal(shared.status,200);assert.equal((await get('b')).goals.length,1);assert.equal((await get('c')).goals.length,0);
+ const privatePartner=await post('b',{action:'save',...draft,title:'خصوصی'});const busyDay=new Date(Date.now()+86400000).toISOString().slice(0,10);assert.equal((await post('b',{action:'session',goal_id:privatePartner.id,date:busyDay,start:'10:00',end:'11:00'})).status,200);const sharedView=await get('a');assert.ok(!sharedView.goals.some(g=>g.id===privatePartner.id),'partner personal goal details remain private');assert.ok(!sharedView.suggestions.filter(s=>s.goal_id===shared.id&&s.date===busyDay).some(s=>s.start<'11:00'&&s.end>'10:00'),'shared suggestions respect partner private busy time');
+ sql.prepare("DELETE FROM mu_members WHERE space_id='pair'").run();sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='pair'").run();assert.ok(!(await get('b')).goals.some(g=>g.id===shared.id),'disconnect revokes shared access');
+ const plan=planGoals([{id:'x',deadline:start,target:300,completed:0,scheduled:0,session_minutes:60,priority:'high',weekdays:'[0,1,2,3,4,5,6]',preferred_start:'09:00',preferred_end:'10:00',excluded_dates:'[]',daily_limit:60,break_minutes:15,unit:'minute',mode:'suggested',status:'active'}],[],[],[],[{start:'09:00',end:'10:00'}],new Date(start+'T00:00:00Z'));assert.ok(plan.impossible.includes('x'));
+ const plans=['urgent','other'].map(id=>({id,start_date:'2026-12-05',deadline:'2026-12-06',target:120,completed:0,scheduled:0,session_minutes:60,priority:id==='urgent'?'high':'low',weekdays:'[0,1,2,3,4,5,6]',preferred_start:'09:00',preferred_end:'13:00',excluded_dates:'[]',daily_limit:120,break_minutes:15,unit:'minute',mode:'suggested',status:'active'}));
+ const recurring={id:'calendar',owner_id:'a',title:'busy',date:'2026-12-05',start:'09:00',end:'10:00',category:'personal',notes:'',visibility:'busy',shared:0,revision:1,repeat_rule:'daily',repeat_until:'2026-12-06'};
+ const competition=planGoals(plans,[],[recurring],[],[{start:'09:00',end:'13:00'}],new Date('2026-12-05T03:00:00Z'));
+ assert.ok(competition.suggestions.every(s=>s.start>='10:00'),'recurring calendar event blocks the slot');
+ for(let i=0;i<competition.suggestions.length;i++)for(let j=i+1;j<competition.suggestions.length;j++){const a=competition.suggestions[i],b=competition.suggestions[j];if(a.date===b.date)assert.ok(a.end<=b.start||b.end<=a.start,'competing goals cannot overlap')}
+}finally{sql.close();rmSync(dir,{recursive:true,force:true})}
