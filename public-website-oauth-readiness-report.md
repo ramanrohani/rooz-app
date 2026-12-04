@@ -43,7 +43,7 @@ This local verification does not prove that the deployed Worker is externally ac
 - [x] The landing page does not claim Google Calendar is available.
 - [x] Google Calendar policy text is explicitly marked as a future draft.
 - [x] Canonical origin is configurable for a future `roozama.ir` launch.
-- [ ] Confirm staging deployment and external HTTP 200 responses for all pages and languages.
+- [ ] Confirm staging deployment and external HTTP 200 responses for all pages and languages. GitHub Actions deployment is currently blocked by a missing Cloudflare API token.
 - [ ] Approve final branding, legal wording, provider identity, contact channel and effective dates.
 - [ ] Decide exact Google OAuth scopes and implement the corresponding user feature, OAuth consent, token protection, disconnect, revocation and imported data deletion before requesting verification.
 - [ ] Confirm Google API Services User Data Policy and Limited Use compliance in the implemented integration. Google's [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth) and [User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) are the source references for the draft.
@@ -64,4 +64,4 @@ The public wording therefore does not promise full deletion, a response time, or
 
 ## Commit and deployment status
 
-Initial commit `d9d9f73` was pushed to `feature/multiuser-staging`. Its Verify Rooz and deployment workflows failed at a preexisting Telegram preview test assertion that assumed Solo state; that assertion has been corrected and locally passed. SonarCloud failed separately because the scanner reported `Not authorized or organization not found`; the owner must repair its credentials or organization configuration. A follow-up commit will trigger the gated staging workflow again. No manual deployment or Production change was made.
+Commits `d9d9f73` and `0052f3b` were pushed to `feature/multiuser-staging`. On `0052f3b`, the deployment workflow passed typecheck, lint, all 21 unit tests and build, then stopped at the Cloudflare deployment step: `CLOUDFLARE_API_TOKEN` is absent from the noninteractive GitHub Actions environment. The newer pages are therefore **not confirmed deployed** or externally accessible. Local Wrangler is also unauthenticated. The separate SonarCloud workflow reported `Not authorized or organization not found`; the owner must repair its credentials or organization configuration. Verify Rooz browser tests were still running when this status was recorded. No manual deployment or Production change was made.
