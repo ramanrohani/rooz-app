@@ -31,6 +31,7 @@ Chrome rendered these at 1440×900 and 390×844; no horizontal overflow was foun
 | `npm run build` | Passed |
 | `node --test tests/public-pages.test.mjs tests/welcome-page.test.mjs` | Passed: public pages, both languages, links, configurable canonical origin and guest route |
 | `npm test` on this Windows workstation | Failed: 6 existing esbuild based tests could not resolve relative paths from stdin or read `..`; the old landing test also failed during the first run and was updated for the new route. Full suite must pass in CI before deployment. |
+| `node --test tests/multiuser.test.mjs` | Passed after correcting a brittle button count assertion to reflect whether the test account is in Couple Mode. |
 | `git diff --check` | Passed |
 
 This local verification does not prove that the deployed Worker is externally accessible. The existing staging deployment workflow runs typecheck, lint, tests and build before deploying; its result must be checked after push. No checks were bypassed.
@@ -63,4 +64,4 @@ The public wording therefore does not promise full deletion, a response time, or
 
 ## Commit and deployment status
 
-Changes are prepared for commit and push to `feature/multiuser-staging`. Deployment status must be confirmed from the staging GitHub Actions workflow after push; no manual deployment or Production change was made in this preparation step.
+Initial commit `d9d9f73` was pushed to `feature/multiuser-staging`. Its Verify Rooz and deployment workflows failed at a preexisting Telegram preview test assertion that assumed Solo state; that assertion has been corrected and locally passed. SonarCloud failed separately because the scanner reported `Not authorized or organization not found`; the owner must repair its credentials or organization configuration. A follow-up commit will trigger the gated staging workflow again. No manual deployment or Production change was made.

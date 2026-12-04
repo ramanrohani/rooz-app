@@ -211,7 +211,7 @@ try{
  const draftRow=sql.prepare('SELECT * FROM mu_telegram_drafts WHERE user_id=?').get(c.id);
  assert.equal(JSON.parse(draftRow.body).title,'شام با باران');
  assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard[0][0].text,'✅ ثبت');
- assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard.length,1);
+ assert.equal(sent.at(-1).payload.reply_markup.inline_keyboard.length,1+(await coupleFor(env,c.id)?1:0));
  await telegramQuickUpdate(env,{callback_query:{id:'cb1',from,message:{chat},data:'q:'+draftRow.id+':save'}},send);
  assert.equal(sql.prepare(`SELECT count(*) n FROM mu_records WHERE owner_id=? AND kind=? AND json_extract(body,'$.title')=?`).get(c.id,'events','شام با باران').n,1);
  await telegramQuickUpdate(env,{callback_query:{id:'cb2',from,message:{chat},data:'q:'+draftRow.id+':save'}},send);
