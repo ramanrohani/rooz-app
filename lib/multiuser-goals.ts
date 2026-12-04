@@ -22,7 +22,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
  const goal=async(id:unknown)=>typeof id==='string'?(await db.prepare(`SELECT g.* FROM mu_goals g WHERE g.id=? AND (${accessible})`).bind(id,user.id,solo.space_id,scope,user.id).first<any>()):null;
  if(req.method==='GET'){
   const goals=await visible(),ids=goals.map(g=>g.id);
-  if(!ids.length)return reply({goals:[],sessions:[],progress:[],suggestions:[],impossible:[]});
+  if(!ids.length)return reply({goals:[],sessions:[],progress:[],suggestions:[],impossible:[],conflicts:[]});
   const q=ids.map(()=>'?').join(',');
   const today=tehranDateKey(),timeNow=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
   await db.prepare(`UPDATE mu_goal_sessions SET status='missed',revision=revision+1 WHERE goal_id IN (${q}) AND status='scheduled' AND (date<? OR (date=? AND end<?))`).bind(...ids,today,today,timeNow).run();
@@ -34,11 +34,17 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const records=(await db.prepare("SELECT r.body,r.owner_id FROM mu_records r WHERE r.kind='events' AND (r.owner_id=? OR r.space_id=? OR (r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?) AND json_extract(r.body,'$.visibility') IN ('busy','details'))) AND (json_extract(r.body,'$.date')<=? OR json_extract(r.body,'$.repeat_rule')<>'none') LIMIT 5000").bind(user.id,scope,scope,to).all<any>()).results;
   const events:Event[]=records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id}));
   const occurrences=expandEvents(events,from,to);
-  for(const session of sessions){if(session.status!=='scheduled'||session.source!=='automatic')continue;const g=summaries.find(g=>g.id===session.goal_id);if(!g)continue;
-   const blocked=occurrences.some(e=>e.date===session.date&&e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<session.end&&e.end>session.start);
-   if(!blocked)continue;
-   const result=await db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND status='scheduled' AND source='automatic'").bind(session.id).run();
-   if(result.meta.changes){session.status='cancelled';g.scheduled-=g.unit==='minute'?minutes(session.end)-minutes(session.start):1}
+  const conflicts:{session_id:string;goal_id:string;date:string;start:string;end:string;event_title:string;event_start:string;event_end:string}[]=[];
+  for(const session of sessions){if(session.status!=='scheduled')continue;const g=summaries.find(g=>g.id===session.goal_id);if(!g)continue;
+   const hit=occurrences.find(e=>e.date===session.date&&e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<session.end&&e.end>session.start);
+   if(!hit)continue;
+   if(session.source==='automatic'){
+    const result=await db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND status='scheduled' AND source='automatic'").bind(session.id).run();
+    if(result.meta.changes){session.status='cancelled';g.scheduled-=g.unit==='minute'?minutes(session.end)-minutes(session.start):1}
+   }else{
+    const own=hit.owner_id===user.id||hit.visibility!=='busy';
+    conflicts.push({session_id:session.id,goal_id:g.id,date:session.date,start:session.start,end:session.end,event_title:own?hit.title:'زمان مشغول',event_start:hit.start,event_end:hit.end});
+   }
   }
   const rejected=(await db.prepare(`SELECT goal_id,date,start FROM mu_goal_rejections WHERE goal_id IN (${q})`).bind(...ids).all<any>()).results;
   const members=scope?(await db.prepare('SELECT u.available_start AS start,u.available_end AS end FROM mu_users u JOIN mu_members m ON m.user_id=u.id WHERE m.space_id=?').bind(scope).all<any>()).results:[];
@@ -53,7 +59,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
    const id=crypto.randomUUID();const result=await db.prepare("INSERT OR IGNORE INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled','automatic',?,? WHERE NOT EXISTS(SELECT 1 FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?)) AND s.start<? AND s.end>?)").bind(id,g.id,item.date,item.start,item.end,g.owner_id,Date.now(),item.date,g.owner_id,g.space_id,g.space_id===scope?scope:'',item.end,item.start).run();
    if(result.meta.changes){sessions.push({id,goal_id:g.id,date:item.date,start:item.start,end:item.end,status:'scheduled'});g.scheduled+=g.unit==='minute'?item.minutes:1}
   }
-  return reply({goals:summaries,sessions,progress,suggestions:proposed.filter(s=>summaries.find(g=>g.id===s.goal_id)?.mode!=='automatic'),impossible:[...first.impossible,...second.impossible]});
+  return reply({goals:summaries,sessions,progress,suggestions:proposed.filter(s=>summaries.find(g=>g.id===s.goal_id)?.mode!=='automatic'),impossible:[...first.impossible,...second.impossible],conflicts});
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  if(!await rateLimit(env,'goals:'+user.id,90,60000))return reply({error:'کمی صبر کن.'},429);
@@ -100,6 +106,21 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const r=b.status==='completed'&&g.unit==='minute'?(await db.batch([update,db.prepare("INSERT OR IGNORE INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,source,session_id,created_at) SELECT ?,?,?,?,?,'session',?,? WHERE EXISTS(SELECT 1 FROM mu_goal_sessions WHERE id=? AND goal_id=? AND status='completed')").bind(crypto.randomUUID(),g.id,user.id,minutes(session.end)-minutes(session.start),now,session.id,now,session.id,g.id)]))[0]:await update.run();
   if(!r.meta.changes)return reply({error:errors.conflict},409);
   return reply({ok:true});
+ }
+ if(b.action==='reschedule'){
+  const session=await db.prepare('SELECT * FROM mu_goal_sessions WHERE id=? AND goal_id=?').bind(b.session_id,g.id).first<any>();if(!session)return reply({error:'جلسه پیدا نشد.'},404);
+  if(g.status!=='active'||!int(b.revision,1,1000000)||!date(b.date)||!time(b.start)||!time(b.end)||b.end<=b.start||b.date<tehranDateKey()||b.date>g.deadline)return reply({error:errors.invalid},400);
+  const existing=(await db.prepare(`SELECT s.* FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.id<>? AND s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))`).bind(session.id,b.date,user.id,scope,g.space_id===scope?scope:'').all<any>()).results;
+  if(existing.some(s=>s.start<b.end&&s.end>b.start))return reply({error:'این زمان با جلسهٔ دیگری تداخل دارد.'},409);
+  const records=(await db.prepare("SELECT body,owner_id FROM mu_records WHERE kind='events' AND (owner_id=? OR space_id=? OR owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))").bind(user.id,scope,scope).all<any>()).results;
+  if(expandEvents(records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id})),b.date,b.date).some(e=>e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<b.end&&e.end>b.start))return reply({error:'این زمان با تقویم تداخل دارد.'},409);
+  const newId=crypto.randomUUID();
+  const batch=await db.batch([
+   db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND goal_id=? AND revision=? AND status='scheduled'").bind(session.id,g.id,b.revision),
+   db.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled','suggested',?,? WHERE EXISTS(SELECT 1 FROM mu_goal_sessions WHERE id=? AND revision=? AND status='cancelled')").bind(newId,g.id,b.date,b.start,b.end,user.id,now,session.id,Number(b.revision)+1)
+  ]);
+  if(!batch[0].meta.changes)return reply({error:errors.conflict},409);
+  return reply({ok:true,id:newId});
  }
  return reply({error:'عملیات پشتیبانی نشده.'},400);
 }

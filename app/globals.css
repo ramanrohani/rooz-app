@@ -431,3 +431,62 @@ dialog[data-motion=open]::backdrop{opacity:1}
 /* Smart goals use the app's theme tokens in every theme. */
 .goals-page,.goals-today{min-width:0}.goals-today,.goal-card,.goals-empty{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}.goals-today{margin:18px 0}.goals-today .section-heading{margin:0 0 12px}.goals-today-list{display:grid;gap:8px}.goals-today-list>div{display:flex;justify-content:space-between;gap:12px}.goals-today-list strong{color:var(--accent)}.goals-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:16px}.goal-card{min-width:0;box-shadow:0 14px 35px #0001}.goal-head{display:flex;align-items:center;gap:12px}.goal-head h3{font-size:16px}.goal-head small{color:var(--muted)}.goal-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:color-mix(in srgb,var(--goal-color) 16%,var(--elevated));font-size:23px}.goal-ring{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;margin-right:auto;flex:none}.goal-ring span{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--panel);font-size:12px;font-weight:700}.goal-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:20px 0}.goal-metrics span{font-size:11px;color:var(--muted);min-width:0}.goal-metrics b{display:block;color:var(--ink);font-weight:600;font-size:12px;overflow-wrap:anywhere}.goal-bar{height:6px;border-radius:9px;background:var(--elevated);overflow:hidden}.goal-bar i{height:100%;display:block;background:var(--goal-color);border-radius:9px}.goal-card .helper{margin-top:10px}.goal-alert,.goal-feedback{padding:10px 12px;border-radius:10px;margin:12px 0;background:var(--elevated);color:var(--accent)}.goal-alert{color:#e9b79a}.goal-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.goal-actions button,.goal-suggestions button,.goal-more button{border:1px solid var(--line);font-size:11px}.goal-suggestions{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}.goal-suggestions h4{margin-bottom:8px}.goal-suggestions>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 0}.goal-suggestions>div span{margin-left:auto;font-size:11px}.goal-more{margin-top:12px;color:var(--muted);font-size:11px}.goal-more summary{cursor:pointer}.goal-past{margin-top:24px}.goal-past summary{cursor:pointer;margin-bottom:12px}.goals-empty{text-align:center;padding:44px 20px}.goals-empty>span{font-size:42px}.goals-empty p{color:var(--muted);margin:8px 0 18px}.goal-timer{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:20px;z-index:35;background:var(--elevated);border:1px solid var(--accent);box-shadow:0 12px 40px #0007;border-radius:16px;padding:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.goal-timer button{background:var(--accent);color:var(--bg)}.goal-dialog-backdrop{position:fixed;inset:0;background:#0009;z-index:60;display:grid;place-items:center;padding:16px}.goal-dialog{width:min(100%,560px);max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:20px}.goal-dialog .section-heading{margin:0 0 16px}.goal-dialog form{display:grid;gap:12px}.goal-dialog label{display:grid;gap:5px;font-size:12px}.goal-dialog input,.goal-dialog select{width:100%;min-width:0;background:var(--elevated);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px}.goal-form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.goal-dialog .goal-check{display:flex;align-items:center;gap:7px}.goal-check input,.goal-weekdays input{width:auto}.goal-weekdays{display:flex;flex-wrap:wrap;gap:12px}.goal-weekdays label{display:flex;align-items:center;gap:3px}.goal-dialog fieldset{border:1px solid var(--line);border-radius:10px}.goal-dialog .primary{width:100%}@media(max-width:650px){.goals-page{padding-bottom:88px}.goals-page>.section-heading{align-items:flex-start}.goals-page>.section-heading .primary{white-space:nowrap}.goal-timer{left:10px;right:10px;bottom:calc(74px + env(safe-area-inset-bottom))}.bottom-nav button{min-width:0;padding-inline:2px}.bottom-nav button span{font-size:9px}}@media(prefers-reduced-motion:reduce){.goal-card,.goal-ring,.goal-bar i{animation:none;transition:none}}
 .goal-manual{margin-top:12px}.goal-manual form{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-top:10px}.goal-manual label{display:grid;gap:4px;font-size:11px}.goal-manual input{min-width:0;background:var(--elevated);border:1px solid var(--line);color:var(--ink);border-radius:9px;padding:8px}.goal-history{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}.goal-history summary{cursor:pointer;color:var(--accent);font-size:12px}.goal-periods{display:flex;gap:5px;margin:10px 0}.goal-periods button{border:1px solid var(--line);font-size:11px}.goal-periods button[aria-pressed=true]{background:var(--accent);color:var(--bg)}.goal-chart{height:120px;display:flex;align-items:end;gap:5px;padding:10px 0 22px}.goal-chart>div{height:100%;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0}.goal-chart i{width:min(100%,24px);background:var(--goal-color);border-radius:5px 5px 2px 2px}.goal-chart small{font-size:8px;white-space:nowrap;color:var(--muted)}
+
+/* Global stabilization fixes: select arrows, desktop proportions, safe-areas, Cycle Ring fit, Liquid Glass modal contrast, and touch targets. */
+html,body{min-height:100dvh}
+body{background-attachment:fixed}
+select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23b5c4ba' d='M2.2 4.2 6 8l3.8-3.8-.9-.9L6 6.2 3.1 3.3z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:left 12px center;background-size:12px 12px;padding-inline:12px 34px;line-height:1.5;min-height:44px}
+:root[data-theme=liquid-glass] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23dbeaff' d='M2.2 4.2 6 8l3.8-3.8-.9-.9L6 6.2 3.1 3.3z'/%3E%3C/svg%3E"),linear-gradient(135deg,#a8d1ff20,#213b60aa 48%,#abb7f328);background-repeat:no-repeat,no-repeat;background-position:left 12px center,0 0;background-size:12px 12px,100% 100%}
+.compact-btn,.goals-today .outline-button,.goal-actions .outline-button,.goal-manual .outline-button,.day-timeline .outline-button,.telegram-actions .outline-button,.cycle-actions .outline-button{width:auto;min-height:42px;padding:9px 16px}
+.goal-manual{margin-top:0}
+.settings-grid{align-items:start}
+.task-card>div:not(.task-actions){flex:1;min-width:0}
+.task-card>button:last-child{margin-right:auto;flex-shrink:0}
+.searchbox input{flex:1;width:100%;border:0!important;background:transparent!important;box-shadow:none!important}
+.goal-toast{position:fixed;z-index:100;bottom:30px;left:50%;transform:translateX(-50%);background:var(--elevated);color:var(--accent);border:1px solid var(--muted);padding:12px 18px;border-radius:13px;box-shadow:0 12px 50px #0006;font-size:12px;max-width:90vw;width:max-content}
+.goal-toast.is-error{background:#3a2621;color:#f3c0b0;border-color:#8a5343}
+.goal-dialog.compact-dialog{width:min(100%,420px)}
+.goal-deadline-field{display:grid;gap:5px;min-width:0}
+.goal-deadline-field .field-label{font-size:12px;color:var(--accent)}
+.goal-deadline-field .jalali-picker>button{width:100%;min-height:44px;justify-content:flex-start;white-space:normal;text-align:right}
+.session-conflict-row{border:1px solid #8a5343;background:color-mix(in srgb,#8a5343 16%,var(--elevated));border-radius:10px;padding:8px 10px!important;margin:4px 0}
+.session-conflict-tag{display:inline-block;margin-inline-start:6px;padding:2px 7px;border-radius:6px;background:#593329;color:#f4c5b5;font-style:normal;font-size:10px}
+.goal-conflict-choices{display:grid;gap:6px;margin-top:8px}
+.goal-conflict-option{display:flex!important;align-items:center;gap:8px;margin:0!important;font-size:11px!important;color:var(--ink)!important;cursor:pointer}
+.goal-conflict-option input{width:auto!important;margin:0!important;min-height:auto!important}
+.timeline-busy{min-width:14px}
+@media(min-width:761px){.period-actions{max-width:460px;margin-inline:auto}}
+@media(max-width:760px){
+ main{padding-bottom:calc(152px + env(safe-area-inset-bottom))}
+ .top-actions .icon-button,.selected-date-title .icon-button{min-width:44px;min-height:44px;width:44px;height:44px}
+ .segments button,.person-filters button{min-height:44px;min-width:44px}
+ .bottom-nav{padding:8px 4px calc(8px + env(safe-area-inset-bottom))}
+ .bottom-nav>button{padding:4px 2px;gap:4px;font-size:9px;min-height:44px}
+ .bottom-nav>button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+ .fab{bottom:calc(86px + env(safe-area-inset-bottom));left:16px}
+ .toast,.goal-toast{bottom:calc(96px + env(safe-area-inset-bottom))}
+}
+@media(max-width:360px){
+ .top-actions{gap:2px}
+ .top-actions .icon-button{min-width:38px;width:38px;min-height:44px;height:44px}
+ .mobile-brand strong{font-size:20px}
+ .together-tag{padding-right:6px;font-size:9px}
+ .bottom-nav>button{font-size:8px;padding:4px 1px}
+}
+.glass-appearance input[type=range]{padding:0;margin:6px 0 14px;min-height:32px;background:transparent;border:0}
+.settings-card :is(input,button,select,label){scroll-margin-bottom:130px}
+/* Cycle Ring inner countdown safe fit inside inner radius */
+.cycle-clock{width:min(100%,300px)}
+.clock-countdown{inset:20% 21%;gap:3px;line-height:1.35;padding:6px 4px;border-radius:50%}
+.cycle-day-center{gap:1px;padding-bottom:2px}
+.cycle-day-center strong{font-size:clamp(14px,4.2vw,18px);line-height:1.2}
+.clock-countdown .clock-prediction strong{font-size:clamp(17px,5.2vw,22px);line-height:1.15}
+.clock-countdown .clock-prediction span{display:block;font-size:10px;line-height:1.35;max-width:118px;margin-inline:auto}
+.clock-countdown .clock-prediction small{font-size:9px}
+.clock-prediction+.clock-prediction{padding-top:4px}
+/* Liquid Glass modal contrast & clean close without ghosting */
+dialog:not([open]){display:none;visibility:hidden;opacity:0}
+dialog[data-motion=closed]{pointer-events:none}
+:root[data-theme=liquid-glass] dialog{background:linear-gradient(132deg,rgba(227,242,252,.13),rgba(20,42,70,.94) 30%,rgba(11,24,42,.97) 80%,rgba(74,84,126,.22)),#0c1b30;border-color:#9fc2e899;box-shadow:inset 0 1px 0 #f6fbff69,0 18px 48px #010814cc}
+:root[data-theme=liquid-glass] dialog::backdrop{background:rgb(4 11 22 / .72)}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root[data-theme=liquid-glass]:not([data-glass-lite=true]) dialog{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}:root[data-theme=liquid-glass]:not([data-glass-lite=true]) dialog::backdrop{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}}

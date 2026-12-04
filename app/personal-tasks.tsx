@@ -6,7 +6,7 @@ import {fa,fmt} from '../lib/calendar';
 
 export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];act:(body:any)=>Promise<any>;toast:(message:string)=>void}){
  const [title,setTitle]=useState(''),[date,setDate]=useState(''),[time,setTime]=useState('09:00');
- const [count,setCount]=useState(0),[interval,setInterval]=useState(60),[pending,setPending]=useState(false);
+ const [count,setCount]=useState(0),[interval,setInterval]=useState(60),[pending,setPending]=useState(false),[confirmDelete,setConfirmDelete]=useState<PersonalTask|null>(null);
  const reminderControl=useRef<HTMLSelectElement>(null),anchor=useRef<number|null>(null);
  useLayoutEffect(()=>{
   if(anchor.current===null)return;
@@ -25,8 +25,10 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
   setPending(true);
   try{await act(body);return true}catch(error){toast(error instanceof Error?error.message:'ذخیره نشد؛ دوباره امتحان کن.');return false}finally{setPending(false)}
  }
- return <><form className="feature-card" onSubmit={async e=>{
+ return <><form className="feature-card" noValidate onSubmit={async e=>{
   e.preventDefault();
+  if(!title.trim()){toast('عنوان کار را وارد کن.');return}
+  if(count>0&&(!date||!time)){toast('تاریخ و ساعت یادآوری را وارد کن.');return}
   if(await perform({action:'personal_save',title,date,time,reminder_count:count,interval_minutes:interval}))setTitle('');
  }}>
   <h3>یک کار برای خودم</h3><p className="helper">فقط خودت این کارها را می‌بینی. یادآوری‌ها به تلگرام خودت فرستاده می‌شوند.</p>
@@ -41,6 +43,6 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
  </form><div className="section-heading"><h2>{fa(tasks.filter(task=>!task.done).length)} کار باقی‌مانده</h2><span className="muted-label">{fa(tasks.filter(task=>task.done).length)} انجام‌شده</span></div><div className="task-list">{tasks.map(task=><article className={'task-card '+(task.done?'done':'')} key={task.id}>
   <button aria-label={task.done?'انجام نشده':'انجام شد'} className="task-check" disabled={pending} onClick={()=>perform({action:'personal_toggle',id:task.id,revision:task.revision,done:!task.done})}>{!!task.done&&<Check className="task-checkmark" size={16}/>}</button>
   <div><strong>{task.title}</strong><small>{task.reminder_count?fa(task.reminder_count)+' یادآوری · '+fmt(new Date(task.remind_at),{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}):'بدون یادآوری'}</small></div>
-  <button aria-label="حذف کار شخصی" disabled={pending} onClick={()=>{if(confirm('این کار حذف شود؟'))perform({action:'personal_delete',id:task.id,revision:task.revision})}}><Trash2 size={16}/></button>
-  </article>)}{!tasks.length&&<div className="empty"><Check size={28}/><strong>اولین کار شخصی‌ات را ثبت کن.</strong></div>}</div></>;
+  <button aria-label="حذف کار شخصی" disabled={pending} onClick={()=>setConfirmDelete(task)}><Trash2 size={16}/></button>
+  </article>)}{!tasks.length&&<div className="empty"><Check size={28}/><strong>اولین کار شخصی‌ات را ثبت کن.</strong></div>}</div>{confirmDelete&&<div className="goal-dialog-backdrop" onClick={()=>setConfirmDelete(null)}><div className="goal-dialog compact-dialog" role="alertdialog" aria-modal="true" aria-label="حذف کار شخصی" onClick={e=>e.stopPropagation()}><div className="section-heading"><h2>حذف کار شخصی</h2><button type="button" onClick={()=>setConfirmDelete(null)} aria-label="بستن">×</button></div><p className="helper">آیا «{confirmDelete.title}» حذف شود؟</p><div className="modal-actions"><button type="button" className="danger-button" disabled={pending} onClick={async()=>{if(await perform({action:'personal_delete',id:confirmDelete.id,revision:confirmDelete.revision}))setConfirmDelete(null)}}>تأیید حذف</button><button type="button" className="outline-button compact-btn" onClick={()=>setConfirmDelete(null)}>انصراف</button></div></div></div>}</>;
 }

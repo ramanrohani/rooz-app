@@ -21,7 +21,12 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
   const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
   const cycleProfile=await db.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string}>();
-  const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female',members:safeMembers,events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
+  let goal_sessions:Record<string,unknown>[]=[];
+  try{
+   const goalRows=(await db.prepare("SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.revision,g.title,g.icon,g.color,g.owner_id,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE s.status='scheduled' AND ((g.owner_id=? AND g.space_id=?) OR (g.space_id=? AND EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=? AND m.space_id=g.space_id AND m.kind='couple')) OR (g.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members v WHERE v.space_id=mu_members.space_id AND v.user_id=?)) AND g.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) ORDER BY s.date,s.start LIMIT 500").bind(user.id,solo.space_id,couple?.space_id||'',user.id,couple?.space_id||'',user.id).all<Record<string,unknown>>()).results;
+   goal_sessions=goalRows.map((s)=>{const shared=!!couple&&s.space_id===couple.space_id,own=s.owner_id===user.id;return {id:s.id,goal_id:s.goal_id,title:own||shared?`${String(s.icon)} ${String(s.title)}`:'زمان مشغول',date:s.date,start:s.start,end:s.end,color:s.color||'#ACC8B0',owner_id:s.owner_id,shared:shared?1:0,visibility:own||shared?'details':'busy',source:s.source,revision:s.revision,status:s.status}});
+  }catch{}
+  const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female',members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    const value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
    if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){value.title='زمان مشغول';value.notes='';value.category='personal'}
@@ -80,6 +85,26 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean')return reply({error:'رویداد نامعتبر'},400);
   kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
   value={title:e.title.trim(),date:e.date,start:e.start,end:e.end,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none'};
+  const goalConflicts:{session_id:string;goal_id:string;title:string;date:string;start:string;end:string;source:string;revision:number;can_reschedule:boolean}[]=[];
+  try{
+   const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.date;
+   const occ=expandEvents([{...value,id:id||'draft',owner_id:user.id,revision:0}],value.date,checkEnd);
+   const dates=[...new Set(occ.map(o=>o.date))];
+   if(dates.length){
+    const dq=dates.map(()=>'?').join(',');
+    const gs=(await db.prepare(`SELECT s.id,s.goal_id,s.date,s.start,s.end,s.source,s.revision,g.title,g.icon,g.owner_id,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE s.status='scheduled' AND s.date IN (${dq}) AND (g.owner_id=? OR g.space_id=? OR (g.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?) AND ?))`).bind(...dates,user.id,couple?.space_id||'',couple?.space_id||'',e.shared?1:0).all<{id:string;goal_id:string;date:string;start:string;end:string;source:string;revision:number;title:string;icon:string;owner_id:string;space_id:string}>()).results;
+    for(const s of gs){
+     if(occ.some(o=>o.date===s.date&&o.start<s.end&&o.end>s.start)){
+      const own=s.owner_id===user.id||(!!couple&&s.space_id===couple.space_id);
+      goalConflicts.push({session_id:s.id,goal_id:s.goal_id,title:own?`${s.icon} ${s.title}`:'زمان مشغول پارتنر',date:s.date,start:s.start,end:s.end,source:s.source,revision:s.revision,can_reschedule:own});
+     }
+    }
+   }
+  }catch{}
+  if(goalConflicts.length&&!b.allow_goal_conflict)return reply({error:'این زمان با جلسهٔ زمان‌بندی‌شدهٔ هدف تداخل دارد.',goal_conflicts:goalConflicts},409);
+  if(goalConflicts.length&&b.reschedule_goal_sessions){
+   for(const c of goalConflicts)if(c.can_reschedule)await db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND status='scheduled'").bind(c.session_id).run();
+  }
  }
  if(b.action==='task_save'){
   if(!text(b.title,150)||!couple||!await db.prepare('SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?').bind(b.assignee,couple.space_id).first()||b.due&&!validDate(b.due))return reply({error:'کار نامعتبر'},400);

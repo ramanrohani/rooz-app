@@ -1,5 +1,5 @@
 export type Member={id:string;slot:number;name:string;available_start:string;available_end:string;free_until?:string};
-export type Event={color?:string;id:string;owner_id:string;title:string;date:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;reminder_minutes?:number;invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string};
+export type Event={color?:string;id:string;owner_id:string;title:string;date:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;reminder_minutes?:number;invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string;is_goal_session?:boolean;goal_id?:string;session_source?:string};
 export const fa=(n:number|string)=>new Intl.NumberFormat('fa-IR',{useGrouping:false}).format(Number(n));
 export const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const parse=(s:string)=>new Date(s+'T12:00:00');

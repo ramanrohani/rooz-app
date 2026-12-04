@@ -70,7 +70,8 @@ try{
    if(width===375){
     await page.locator('.header-settings').click();delayCalendar=true;await page.evaluate(()=>dispatchEvent(new Event('focus')));
     for(let attempt=0;!releaseCalendar&&attempt<700;attempt++)await new Promise(r=>setTimeout(r,10));assert.ok(releaseCalendar,'calendar revalidation started');
-    page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'قطع ارتباط',exact:true}).click();
+    await page.getByRole('button',{name:'قطع ارتباط',exact:true}).click();
+    await page.getByRole('button',{name:'تأیید قطع ارتباط',exact:true}).click();
     await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor();
     failCalendar=true;releaseCalendar();await page.getByRole('status').filter({hasText:'هنوز پارتنری متصل نیست.'}).waitFor();
     await page.waitForTimeout(150);assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');failCalendar=false;

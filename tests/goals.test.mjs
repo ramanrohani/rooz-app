@@ -7,8 +7,8 @@ import {database} from './helpers/d1.mjs';
 const dir=mkdtempSync(tmpdir()+'/rooz-goals-');
 const {sql,db}=database();
 try{
- await build({stdin:{contents:"export * from './lib/multiuser-goals';export * from './lib/multiuser-auth';export * from './lib/goal-scheduler';export * from './lib/goal-reminders';export * from './lib/telegram-assistant';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',outfile:dir+'/api.mjs'});
- const {goalsRequest,digest,sessionCookie,planGoals,runGoalReminders,telegramAssistantUpdate}=await import(pathToFileURL(dir+'/api.mjs'));
+ await build({stdin:{contents:"export * from './lib/multiuser-goals';export * from './lib/multiuser-data';export * from './lib/multiuser-auth';export * from './lib/goal-scheduler';export * from './lib/goal-reminders';export * from './lib/telegram-assistant';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',outfile:dir+'/api.mjs'});
+ const {goalsRequest,dataRequest,digest,sessionCookie,planGoals,runGoalReminders,telegramAssistantUpdate}=await import(pathToFileURL(dir+'/api.mjs'));
  const cookies={};for(const id of ['a','b','c']){const token=id.repeat(64);sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,id+'@test.example',id,'unused');sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").run(id);sql.prepare("INSERT INTO mu_members VALUES(?,?,'solo')").run(id,id);sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await digest(token),id,Date.now()+60000);cookies[id]=sessionCookie+'='+token}
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser'};
  const request=(user,body)=>new Request('https://test.example/api/goals',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
@@ -53,4 +53,21 @@ try{
  assert.ok(competition.suggestions.every(s=>s.start>='10:00'),'recurring calendar event blocks the slot');
  const excludedPlan=planGoals([{...plans[0],excluded_ranges:'[{"start":"09:00","end":"12:00"}]'}],[],[],[],[{start:'09:00',end:'13:00'}],new Date('2026-12-05T03:00:00Z'));assert.ok(excludedPlan.suggestions.every(s=>s.start>='12:00'),'excluded time range blocks suggestions');
  for(let i=0;i<competition.suggestions.length;i++)for(let j=i+1;j<competition.suggestions.length;j++){const a=competition.suggestions[i],b=competition.suggestions[j];if(a.date===b.date)assert.ok(a.end<=b.start||b.end<=a.start,'competing goals cannot overlap')}
+ // Bidirectional calendar <-> goal session integration & conflict protection
+ const calReq=(user,body)=>new Request('https://test.example/api/calendar',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const calGoal=await post('a',{action:'save',...draft,title:'یکپارچه',mode:'suggested'});assert.equal(calGoal.status,200);
+ const futureDay=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
+ const booked=await post('a',{action:'session',goal_id:calGoal.id,date:futureDay,start:'14:00',end:'15:00',source:'suggested'});assert.equal(booked.status,200);
+ const calData=await (await dataRequest(calReq('a'),env)).json();
+ assert.ok(calData.goal_sessions.some(s=>s.id===booked.id&&s.start==='14:00'),'GET /api/calendar exposes scheduled goal sessions');
+ const overlapPayload={action:'save',event:{title:'تداخل',date:futureDay,start:'14:30',end:'15:30',notes:'',category:'personal',color:'#baa6da',visibility:'details',shared:false,repeat_rule:'none',repeat_until:'',reminder_minutes:15}};
+ const blocked=await dataRequest(calReq('a',overlapPayload),env);assert.equal(blocked.status,409,'calendar save blocks double-booking over a goal session by default');
+ const blockedBody=await blocked.json();assert.equal(blockedBody.goal_conflicts.length,1);
+ const allowed=await dataRequest(calReq('a',{...overlapPayload,allow_goal_conflict:true}),env);assert.equal(allowed.status,200,'explicit allow_goal_conflict saves event');
+ const afterConflict=await get('a');assert.ok(afterConflict.conflicts.some(c=>c.session_id===booked.id&&c.event_title==='تداخل'),'GET /api/goals reports conflict on manual/suggested session');
+ const conflictingSession=afterConflict.sessions.find(s=>s.id===booked.id);
+ const moved=await post('a',{action:'reschedule',goal_id:calGoal.id,session_id:booked.id,revision:conflictingSession.revision,date:futureDay,start:'16:00',end:'17:00'});assert.equal(moved.status,200,'reschedule moves conflicting session to free slot');
+ assert.ok(!(await get('a')).conflicts.some(c=>c.session_id===moved.id),'rescheduled session has no conflict');
+ const autoRelease=await dataRequest(calReq('a',{action:'save',event:{...overlapPayload.event,title:'آزادسازی',start:'16:15',end:'17:15'},allow_goal_conflict:true,reschedule_goal_sessions:true}),env);assert.equal(autoRelease.status,200);
+ assert.equal((await get('a')).sessions.find(s=>s.id===moved.id).status,'cancelled','reschedule_goal_sessions releases conflicting session');
 }finally{sql.close();rmSync(dir,{recursive:true,force:true})}
