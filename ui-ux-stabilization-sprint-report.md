@@ -4,7 +4,7 @@ Date: 2026-12-05. Branch: `feature/multiuser-staging`. Base revision: `59ac84a` 
 
 ## 1. Executive summary
 
-The branch now hides the partner cycle card without authorized consent, restores the existing stored mood sharing flow, removes private Smart Goal session metadata from partner calendar responses, corrects future availability boundaries, and improves the requested Goals, Our Time and My Day controls. Local unit, typecheck, lint and build gates pass. Five of six Chromium browser suites pass with local Chrome. The Cycle Tracker browser suite still fails its exact button-position assertion after ending a period; the form itself was not modified. WebKit and authenticated live Staging verification were unavailable. This branch is not ready to claim a fully verified public beta.
+The branch now hides the partner cycle card without authorized consent, restores the existing stored mood sharing flow, removes private Smart Goal session metadata from partner calendar responses, corrects future availability boundaries, and improves the requested Goals, Our Time and My Day controls. The Cycle Tracker follow-up at `f772486` fixed the unified period action's layout shift after starting or ending a period and corrected the browser test's viewport-coordinate and reload assumptions. The Cycle Tracker Chromium suite and relevant cycle unit suites pass, as do typecheck, lint and build. WebKit and authenticated live Staging verification remain unavailable, so a fully verified public beta cannot yet be claimed.
 
 ## 2. Status by phase
 
@@ -22,9 +22,9 @@ The branch now hides the partner cycle card without authorized consent, restores
 | 10 Mobile UI | Targeted fixes; broader audit incomplete | Checked key pages and modals in Chromium. Compact reminder, mood grid, goal actions and dialog controls updated. Other application pages need a dedicated complete visual pass. |
 | 11 Appearance | Local Chromium pass; platform limit | Twelve themes × Normal/Glass × nine viewport widths passed the appearance suite after fixing its CSS loader. Native iOS 16 Safari/WebKit, autonomous lighting hardware and screen-reader rendering were unavailable. |
 | 12 Reliability/accessibility | Partially verified | Loading/disabled feedback and retry paths improved for affected actions. Native inputs, `aria-pressed`, status messages and touch targets used. Formal screen-reader and keyboard-only audit remains. |
-| 13 Regression tests | Partial gate | Typecheck, lint, unit and build pass. Five Chromium suites pass; Cycle Tracker browser geometry assertion fails. WebKit executable absent. |
+| 13 Regression tests | Chromium Cycle Tracker gate resolved | Typecheck, lint, unit and build pass. All six Chromium suites have passed individually; the Cycle Tracker suite passed again after the follow-up. WebKit executable absent. |
 | 14 Visual verification | After screenshots captured | Six 390 px screenshots below were inspected. Before screenshots were not captured. Other requested theme screenshots and authenticated live Staging visuals remain. |
-| 15 Delivery | Committed and pushed; deployment not attempted | Implementation `5dec0c9`, report `c06a687`/`be9a84a`, and privacy follow-up `49fc8a2` reached `origin/feature/multiuser-staging` by normal push. No deployment or live verification was attempted. |
+| 15 Delivery | Committed; deployment not attempted | Implementation `5dec0c9`, earlier report commits, privacy follow-up `49fc8a2`, and Cycle Tracker follow-up `f772486`. Push status for the follow-up is recorded below. No deployment or live verification was attempted. |
 
 ## 3. Confirmed root causes
 
@@ -64,13 +64,13 @@ After: [Goal creation](docs/ui-ux-stabilization-screenshots/goal-create-390.png)
 
 ## 8. Browser test results
 
-Local Playwright Chromium shell was absent. The existing compatible `C:\Program Files\Google\Chrome\Application\chrome.exe` was used with `CHROMIUM_PATH`. Goals, UI, Liquid Glass, onboarding and registration journey suites passed individually. UI checks cover 320, 375, 390, 430, 768, 1366 and 1920 px; appearance checks cover 320, 375, 390, 393, 402, 430, 768, 1024 and 1440 px across 12 themes and Normal/Glass. The Cycle Tracker browser suite fails the existing strict assertion that the period action has an identical viewport position before and after the period ends. The measured document position changed by about 43 px as period status content changed; start/end behavior itself was not changed. `npm run test:browser` therefore does not pass as a whole.
+Local Playwright Chromium shell was absent. The existing compatible `C:\Program Files\Google\Chrome\Application\chrome.exe` was used with `CHROMIUM_PATH`. Goals, UI, Liquid Glass, onboarding and registration journey suites passed individually during the sprint. The Cycle Tracker suite passed after the follow-up: 32 reminder transitions and 375/390 px Solo/Couple, consent, period action, reload, clock and dialog checks. UI checks cover 320, 375, 390, 430, 768, 1366 and 1920 px; appearance checks cover 320, 375, 390, 393, 402, 430, 768, 1024 and 1440 px across 12 themes and Normal/Glass. The six suites have passed individually; the aggregate `npm run test:browser` command has not been rerun after this focused fix.
 
 `npm run test:browser:webkit` could not launch: the Playwright WebKit executable is absent. No WebKit test is marked as passed. Tests used isolated synthetic data and mocked responses; no real Telegram notification was sent.
 
 ## 9. Remaining bugs
 
-- Cycle Tracker browser geometry assertion fails after ending a period. Review the layout expectation and preserve the recently corrected form behavior.
+- The Cycle Tracker Chromium failure is resolved. No remaining Cycle Tracker start/end regression was found in the tested synthetic flow.
 - The full breadth of mobile modal, keyboard and safe-area interactions has not been visually inspected on native devices.
 - The floating add button can visually sit over content during scrolling; an end-to-end touch obstruction audit remains.
 
@@ -84,19 +84,28 @@ Native iOS 16 Safari/WebKit, real mobile keyboards, formal screen-reader navigat
 - `c06a687f59ea941d8679a8932fcf35e270b09bf0` — initial sprint report.
 - `be9a84a` — observed push status.
 - `49fc8a21624955768e2e301fc916d6ce2118d9f8` — private busy-event response privacy follow-up.
-- A final report-only commit records this follow-up; see Git history for its hash.
+- `21facae` — report status before the Cycle Tracker follow-up.
+- `f772486a210986bf407df1fde8589620677d2edd` — unified Cycle Tracker action position and browser regression test.
+- A final report-only commit records the Cycle Tracker results; see Git history for its hash.
 
 ## 12. Push and deployment status
 
-Normal Git pushes succeeded on 2026-12-05 through `49fc8a2` to `origin/feature/multiuser-staging`. The final report-only status update is pushed separately. No force push was used. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
+Normal Git pushes succeeded on 2026-12-05 through `21facae` to `origin/feature/multiuser-staging`. The Cycle Tracker follow-up is pushed separately. No force push was used. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
 
 ## 13. Recommended next tasks
 
-1. Resolve the Cycle Tracker button-position browser assertion without changing the start/end form flow.
-2. Run the complete browser suite on a machine with WebKit and test native iOS 16 keyboard, reduced-motion and safe-area behavior.
-3. Complete a two-account synthetic Staging smoke test after the normal deployment path is available, including privacy, mood and mutual-time views.
-4. Audit remaining mobile modals and the floating add button for touch obstruction; verify failure/retry and rapid repeated presses in the browser.
+1. Run the complete browser suite on a machine with WebKit and test native iOS 16 keyboard, reduced-motion and safe-area behavior.
+2. Complete a two-account synthetic Staging smoke test after the normal deployment path is available, including privacy, mood and mutual-time views.
+3. Audit remaining mobile modals and the floating add button for touch obstruction; verify failure/retry and rapid repeated presses in the browser.
 
 ## 14. Public beta readiness
 
-The local implementation is materially improved, but public beta readiness is not established. One Chromium suite remains red, WebKit/native mobile checks are missing, and the pushed revision has not been deployed or verified on authenticated Staging. Resolve those gates before a public beta claim.
+The local Chromium Cycle Tracker gate is now green, but public beta readiness is not established. WebKit/native mobile checks are missing, and the pushed revision has not been deployed or verified on authenticated Staging. Resolve those gates before a public beta claim.
+
+## Cycle Tracker Chromium follow-up (2026-12-05)
+
+The original assertion compared viewport `y` coordinates. Clicking the offscreen button scrolls the document, so those coordinates did not describe the button's place in the page. The test now compares document coordinates to the same subpixel tolerance before and after both transitions. It still requires exactly one action and the correct label in each state. The actual UI also shifted: an active-period help line disappeared after ending, while a computed “current period day” line appeared above the action after starting. Both status lines now render below the one primary action. The current-day label requires an open period, so a just-ended period is not described as ongoing.
+
+The reload assertion initially searched for the button while the app had returned to its default My Day tab. The test now navigates to Cycle Tracker after reload and verifies the persisted active label. After a new observation, only one forecast has a supported date; the test explicitly checks that the other forecast says its estimate is unavailable instead of requiring a fabricated date. The existing start/end form and backend persistence were not changed.
+
+Verification: `node --test tests/cycle-ui-browser.test.mjs` passed (32 checks at 375/390 px); `node --test tests/period-cycle.test.mjs tests/cycle-sharing.test.mjs tests/cycle-milestones.test.mjs` passed (3/3 suites); `npm run typecheck`, `npm run lint` and `npm run build` passed. WebKit was not run because neither the configured path nor the Playwright WebKit executable exists locally.
