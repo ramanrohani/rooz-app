@@ -24,12 +24,13 @@ The branch now hides the partner cycle card without authorized consent, restores
 | 12 Reliability/accessibility | Partially verified | Loading/disabled feedback and retry paths improved for affected actions. Native inputs, `aria-pressed`, status messages and touch targets used. Formal screen-reader and keyboard-only audit remains. |
 | 13 Regression tests | Partial gate | Typecheck, lint, unit and build pass. Five Chromium suites pass; Cycle Tracker browser geometry assertion fails. WebKit executable absent. |
 | 14 Visual verification | After screenshots captured | Six 390 px screenshots below were inspected. Before screenshots were not captured. Other requested theme screenshots and authenticated live Staging visuals remain. |
-| 15 Delivery | Committed and pushed; deployment not attempted | Implementation commit `5dec0c9` and initial report commit `c06a687` reached `origin/feature/multiuser-staging` by normal push. No deployment or live verification was attempted. |
+| 15 Delivery | Committed and pushed; deployment not attempted | Implementation `5dec0c9`, report `c06a687`/`be9a84a`, and privacy follow-up `49fc8a2` reached `origin/feature/multiuser-staging` by normal push. No deployment or live verification was attempted. |
 
 ## 3. Confirmed root causes
 
 - `PartnerCycleCard` rendered a placeholder when the authorized summary API returned `null`. Its query already tied consent to a space; an explicit active-space/current-viewer condition was added.
 - The mood record API and state still existed, but no mood-sharing component was rendered on Our Time.
+- Both calendar API paths masked private event titles and notes but still returned color and other event metadata to the partner. Busy responses now retain only identity, time and recurrence fields required to draw the schedule, with neutral presentation values.
 - Natural-language shared-time search received calendar records without scheduled goal sessions. The Today search boundary formatted only hours and minutes, so a slot at the same minute could already be in the past.
 - The focus timer blocked all sessions below a rounded minute and lost active elapsed time when paused.
 - The Goals form required minute arithmetic and its first hours/minutes implementation coupled input values to the stored number, causing Persian-digit edits to reset. Independent field state and code-point digit conversion fixed this.
@@ -37,11 +38,11 @@ The branch now hides the partner cycle card without authorized consent, restores
 
 ## 4. Implemented fixes
 
-The current partnership and consent gate hides the cycle card and leaves no placeholder. Mood selection reuses the five stored labels and existing couple-scoped write action. The shared-time planner includes goal sessions; private goal sessions expose only a neutral busy interval. Availability text no longer presents an empty calendar as confirmed availability. The reminder action has a compact secondary layout. Goal entry uses hours/minutes, session presets and theme-aware card actions. Short focus sessions close cleanly, paused time is excluded, and retries reuse an idempotency key. My Day's existing goal summary moved between events and Shared Space. The Cycle Tracker start/end forms were left as they were at `59ac84a`.
+The current partnership and consent gate hides the cycle card and leaves no placeholder. Mood selection reuses the five stored labels and existing couple-scoped write action. The shared-time planner includes goal sessions; private goal sessions expose only a neutral busy interval. Both calendar API paths now strip private event color, reminders and other non-scheduling metadata from partner busy responses. Availability text no longer presents an empty calendar as confirmed availability. The reminder action has a compact secondary layout. Goal entry uses hours/minutes, session presets and theme-aware card actions. Short focus sessions close cleanly, paused time is excluded, and retries reuse an idempotency key. My Day's existing goal summary moved between events and Shared Space. The Cycle Tracker start/end forms were left as they were at `59ac84a`.
 
 ## 5. Files changed
 
-Application: `app/calendar-app.tsx`, `app/day-timeline.tsx`, `app/feature-panels.tsx`, `app/globals.css`, `app/goals.tsx`, `app/partner-cycle-card.tsx`.
+Application: `app/calendar-app.tsx`, `app/day-timeline.tsx`, `app/feature-panels.tsx`, `app/globals.css`, `app/goals.tsx`, `app/partner-cycle-card.tsx`, `app/api/calendar/route.ts`.
 
 Logic: `lib/calendar.ts`, `lib/cycle-sharing.ts`, `lib/focus-session.ts`, `lib/multiuser-data.ts`.
 
@@ -81,11 +82,13 @@ Native iOS 16 Safari/WebKit, real mobile keyboards, formal screen-reader navigat
 
 - `5dec0c942dbee0ad2b9da5d706863ff53d1676b8` — implementation, regression tests and after screenshots.
 - `c06a687f59ea941d8679a8932fcf35e270b09bf0` — initial sprint report.
-- A follow-up report-only commit records the observed push result; see Git history for its hash.
+- `be9a84a` — observed push status.
+- `49fc8a21624955768e2e301fc916d6ce2118d9f8` — private busy-event response privacy follow-up.
+- A final report-only commit records this follow-up; see Git history for its hash.
 
 ## 12. Push and deployment status
 
-Normal Git push succeeded on 2026-12-05: `59ac84a..c06a687` to `origin/feature/multiuser-staging`. The report-only status update is pushed separately. No force push was used. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
+Normal Git pushes succeeded on 2026-12-05 through `49fc8a2` to `origin/feature/multiuser-staging`. The final report-only status update is pushed separately. No force push was used. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
 
 ## 13. Recommended next tasks
 
