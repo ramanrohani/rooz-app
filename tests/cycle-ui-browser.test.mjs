@@ -27,7 +27,14 @@ try{
    if(url.includes('/api/calendar')&&route.request().method()==='POST'&&route.request().postDataJSON().action==='disconnect'){shared=false;return route.fulfill({json:{ok:true}})}
    if(url.includes('/api/calendar')&&failCalendar)return route.abort();
    if(url.includes('view=partner')){json=consent?summary:null;if(delayNext){delayNext=false;await new Promise(r=>release=r)}}
-   else if(url.includes('/api/cycle'))json=cycle;
+   else if(url.includes('/api/cycle')){
+    if(route.request().method()==='POST'){
+     const body=route.request().postDataJSON();
+     if(body.action==='finish')cycle.logs[0].end_date=body.end_date;
+     if(body.action==='start')cycle.logs.unshift({id:'started-again',start_date:body.start_date,end_date:'',start_only:1,symptoms:[],flow:'',mood:''});
+    }
+    json=cycle;
+   }
    else if(url.includes('telegram'))json={configured:false,connected:false};
    else json={me:'a',cycleEligible:female,couple:shared?'pair':null,members:[{id:'a',slot:1,name:'من',available_start:'09:00',available_end:'22:00'},...(shared?[{id:'b',slot:2,name:'همراه',available_start:'09:00',available_end:'22:00'}]:[])],events:[],tasks:Array.from({length:20},(_,i)=>({...task(i),created_by:'a',assignee:'a',due:''})),personal_tasks:Array.from({length:12},(_,i)=>task(i)),milestones:[],comments:[],moods:[],preferences:[]};
    if(url.includes('/api/calendar')&&delayCalendar){delayCalendar=false;await new Promise(r=>releaseCalendar=r)}
@@ -80,8 +87,24 @@ try{
   }
   if(female){
    await nav.getByRole('button',{name:'چرخه من',exact:true}).click();await page.locator('.cycle-clock svg').waitFor();
+   assert.equal(await page.getByRole('button',{name:/^پریودم (شروع شد|تموم شد)$/}).count(),1,'exactly one primary period action exists');
    assert.equal(await page.getByRole('button',{name:'پریودم تموم شد',exact:true}).count(),1,'persisted open period keeps the end action after predicted duration');
-   assert.equal(await page.getByRole('button',{name:'پریودم شروع شد',exact:true}).count(),0,'start and end actions are mutually exclusive');
+   assert.equal(await page.getByText('ثبت پایان واقعی پریود (اختیاری)',{exact:true}).count(),0,'the separate period-end disclosure is removed');
+   const periodActionBefore=await page.getByRole('button',{name:'پریودم تموم شد',exact:true}).boundingBox();
+   await page.getByRole('button',{name:'پریودم تموم شد',exact:true}).click();
+   assert.equal(await page.getByRole('button',{name:'تأیید پایان پریود',exact:true}).count(),1,'the shared form opens for ending');
+   await page.getByRole('button',{name:'تأیید پایان پریود',exact:true}).click();
+   await page.getByRole('button',{name:'پریودم شروع شد',exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:/^پریودم (شروع شد|تموم شد)$/}).count(),1,'successful end restores the same unified action');
+   const periodActionAfterEnd=await page.getByRole('button',{name:'پریودم شروع شد',exact:true}).boundingBox();
+   assert.ok(Math.abs(periodActionBefore.x-periodActionAfterEnd.x)<1&&Math.abs(periodActionBefore.y-periodActionAfterEnd.y)<1,'period action keeps its location after ending');
+   await page.getByRole('button',{name:'پریودم شروع شد',exact:true}).click();
+   assert.equal(await page.getByRole('button',{name:'تأیید شروع پریود',exact:true}).count(),1,'the shared form opens for starting');
+   await page.getByRole('button',{name:'تأیید شروع پریود',exact:true}).click();
+   await page.getByRole('button',{name:'پریودم تموم شد',exact:true}).waitFor();
+   await page.reload();
+   await page.getByRole('button',{name:'پریودم تموم شد',exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:/^پریودم (شروع شد|تموم شد)$/}).count(),1,'active state persists after reload');
    assert.equal(await page.locator('.cycle-arc').count(),28);assert.equal(await page.locator('.today-marker').count(),1);
    assert.match(await page.locator('.clock-countdown').innerText(),/پریود/);assert.match(await page.locator('.clock-countdown').innerText(),/تخمک/);assert.equal(await page.locator('.forecast-cards time[datetime]').count(),2);assert.match(await page.locator('.cycle-phase').innerText(),/سایر روزها/);
    assert.equal(await page.locator('.cycle-clock').evaluate(el=>getComputedStyle(el).animationIterationCount),'1');
