@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
+import ts from 'typescript';
+import {build} from 'esbuild';
+import {chromium} from 'playwright';
+import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
+
+const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
+let browser,server;
+try{
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','onboarding','appearance']){
+  const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
+  writeFileSync(dir+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+ }
+ const load=name=>import(pathToFileURL(dir+'/'+name+'.mjs').href);
+ const {authRequest,currentUser}=await load('multiuser-auth');
+ const {onboardingRequest,needsOnboarding}=await load('onboarding');
+ const {dataRequest}=await load('multiuser-data');
+ const sql=new DatabaseSync(':memory:');
+ for(const name of ['0001_multiuser.sql','0002_signup_wizard.sql','0004_period_cycles.sql','0007_smart_goals.sql'])sql.exec(readFileSync('staging-migrations/'+name,'utf8'));
+ const DB={prepare(query){let args=[];return {bind(...values){args=values;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){const result=sql.prepare(query).run(...args);return {meta:{changes:Number(result.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const results=[];for(const statement of statements)results.push(await statement.run());sql.exec('COMMIT');return results}catch(error){sql.exec('ROLLBACK');throw error}}};
+ const env={DB,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:'https://therealraman.shop',MAIL_API_KEY:'synthetic-key',MAIL_FROM:'test@example.test'};
+ const mail=new Map();
+ globalThis.fetch=async(url,init)=>{assert.equal(url,'https://api.resend.com/emails');const body=JSON.parse(init.body);mail.set(body.to[0],body.text.match(/\d{6}/)?.[0]);return Response.json({id:'synthetic'})};
+ const bundle=async(name,entry,plugins=[])=>build({absWorkingDir:process.cwd(),stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import App from './${entry}';createRoot(document.getElementById('root')).render(<App/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/'+name+'.js',plugins});
+ await bundle('onboard','app/onboarding/page',[{name:'link-stub',setup(b){b.onResolve({filter:/^next\/link$/},()=>({path:'link',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:"import React from 'react';export default function Link({children,...props}){return React.createElement('a',props,children)}",loader:'js',resolveDir:process.cwd()}))}}]);
+ await bundle('app','app/calendar-app');
+ const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'')+readFileSync('app/onboarding/onboarding.css','utf8');
+ const html=script=>'<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/'+script+'.js"></script></html>';
+ let origin='';
+ server=createServer(async(req,res)=>{
+  try{
+   const url=new URL(req.url,origin),path=url.pathname,cookie=req.headers.cookie||'';
+   let response;
+   if(path==='/multiuser-account.js')response=new Response(accountScript,{headers:{'Content-Type':'text/javascript'}});
+   else if(path==='/onboard.js'||path==='/app.js')response=new Response(readFileSync(dir+path),{headers:{'Content-Type':'text/javascript'}});
+   else if(path.startsWith('/api/auth/'))response=await authRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
+   else if(path==='/api/onboarding')response=await onboardingRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
+   else if(path==='/api/calendar')response=await dataRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
+   else if(path==='/account'){response=accountPage(url.searchParams.get('mode')||'login')}
+   else if(path==='/onboarding'){
+    const user=await currentUser(cookie,env);response=!user?Response.redirect(origin+'/account?mode=login',302):!await needsOnboarding(env,user.id)?Response.redirect(origin+'/',302):new Response(html('onboard'),{headers:{'Content-Type':'text/html'}});
+   }else if(path==='/'){
+    const user=await currentUser(cookie,env);response=!user?new Response('Guest landing',{headers:{'Content-Type':'text/html'}}):await needsOnboarding(env,user.id)?Response.redirect(origin+'/onboarding',302):new Response(html('app'),{headers:{'Content-Type':'text/html'}});
+   }else response=new Response('',{status:404});
+   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+  }catch(error){console.error('Synthetic journey server error',error);res.writeHead(500);res.end(String(error))}
+ });
+ await new Promise(resolve=>server.listen(0,'localhost',resolve));origin='http://localhost:'+server.address().port;
+ browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+ const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),email='journey@example.test';
+ await page.goto(origin+'/account?mode=register');assert.equal(await page.locator('.steps i').count(),3);assert.equal(await page.locator('#period').count(),0);
+ await page.locator('#signup-email').fill(email);await page.locator('#wizard-submit').click();await page.waitForFunction(()=>!document.querySelector('#code').closest('label').hidden||!!document.querySelector('#status').textContent);assert.equal(await page.locator('#code').isVisible(),true,await page.locator('#status').innerText());
+ assert.match(mail.get(email),/^\d{6}$/);await page.locator('#code').fill(mail.get(email));await page.locator('#wizard-submit').click();await page.locator('#signup-name').waitFor({state:'visible'});
+ await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');await page.locator('#wizard-submit').click();
+ await page.waitForURL(origin+'/onboarding');const cookies=await context.cookies(origin);const session=cookies.find(c=>c.name==='__Host-rooz_staging');assert.ok(session);assert.equal(session.httpOnly,true);assert.equal(session.secure,true);assert.equal(session.sameSite,'Lax');
+ await page.getByRole('heading',{name:/به روزاما خوش اومدی/}).waitFor();await page.goto(origin+'/');await page.waitForURL(origin+'/onboarding');
+ await page.getByRole('button',{name:/ادامه/}).click();await page.getByRole('button',{name:/برای خودم و پارتنرم/}).click();await page.getByRole('button',{name:/ادامه/}).click();await page.getByRole('button',{name:'روشن'}).click();await page.getByRole('switch',{name:/Liquid Glass/}).check();await page.getByRole('button',{name:/ادامه/}).click();
+ await page.reload();await page.getByRole('heading',{name:/چه چیزهایی/}).waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await page.getByRole('button',{name:/رد کردن این مرحله/}).click();await page.getByRole('button',{name:/ورود به روزاما/}).click();await page.waitForURL(origin+'/');
+ await page.locator('.loading').waitFor({state:'hidden'});assert.ok((await page.locator('.sidebar-profile').innerText()).includes('کاربر آزمایشی'));assert.equal(await page.locator('.getting-started').count(),1);
+ await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+ const logout=await page.evaluate(async()=>fetch('/api/auth/logout',{method:'POST'}).then(r=>r.status));assert.equal(logout,200);
+ await page.goto(origin+'/');assert.equal(await page.locator('body').innerText(),'Guest landing');
+ await page.goto(origin+'/account?mode=login');await page.locator('#email').fill(email);await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);
+ console.log('PASS: browser registration code verification, secure session, root gate, onboarding resume/completion, dashboard, logout and login');
+ await context.close();
+}finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}
