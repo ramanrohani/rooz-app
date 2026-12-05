@@ -20,7 +20,11 @@ export async function GET(){try{
  const me=await member(),db=env.DB!;
  const members=(await db.prepare('SELECT id,slot,name,available_start,available_end,free_until FROM members ORDER BY slot').all()).results;
  const rows=(await db.prepare('SELECT events.*,event_colors.color FROM events LEFT JOIN event_colors ON event_colors.event_id=events.id ORDER BY date,start').all()).results;
- const events=rows.map(e=>e.owner_id!==me.id&&e.visibility==='busy'?{...e,title:'زمان مشغول',notes:'',category:'personal'}:e);
+ const events=rows.map(e=>e.owner_id!==me.id&&e.visibility==='busy'?{
+  id:e.id,owner_id:e.owner_id,date:e.date,start:e.start,end:e.end,
+  repeat_rule:e.repeat_rule,repeat_until:e.repeat_until,title:'زمان مشغول',notes:'',category:'personal',
+  color:'#ACC8B0',visibility:'busy',shared:0,invitation_status:'none',revision:0
+ }:e);
  const comments=(await db.prepare("SELECT c.* FROM comments c JOIN events e ON e.id=c.event_id WHERE e.owner_id=? OR e.visibility='details' ORDER BY c.created_at").bind(me.id).all()).results;
  const tasks=(await db.prepare('SELECT * FROM tasks ORDER BY done,due,title').all()).results;
  const milestones=(await db.prepare('SELECT * FROM milestones ORDER BY date').all()).results;

@@ -32,8 +32,12 @@ export async function dataRequest(req:Request,env:MultiEnv){
   }catch{}
   const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
-   const value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
-   if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){value.title='زمان مشغول';value.notes='';value.category='personal'}
+   let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
+   if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){
+    value={id:record.id,owner_id:record.owner_id,title:'زمان مشغول',date:value.date,start:value.start,end:value.end,
+     repeat_rule:value.repeat_rule||'none',repeat_until:value.repeat_until||'',visibility:'busy',shared:0,
+     category:'personal',color:'#ACC8B0',notes:'',invitation_status:'none',revision:0};
+   }
    if(Array.isArray(data[record.kind]))data[record.kind].push(value);
   }
   return reply(data);

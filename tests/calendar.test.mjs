@@ -35,6 +35,7 @@ try{
  assert.equal((await post({action:'save',event:{...event,color:'invalid'}})).status,400);
  globalThis.__roozTest.user={userId:'partner-test',email:'partner@example.test'};
  d=await (await api.GET()).json();assert.equal(d.members.length,2);assert.equal(d.events[0].title,'زمان مشغول');assert.equal(d.events[0].notes,'');
+ assert.equal(d.events[0].color,'#ACC8B0');assert.equal(d.events[0].revision,0);assert.equal(d.events[0].reminder_minutes,undefined);
  assert.equal((await post({action:'save',event:{...event,revision:1,title:'overwrite'}})).status,403);
  assert.equal((await post({action:'delete',id:event.id,revision:1})).status,403);
  globalThis.__roozTest.user={userId:'third-test',email:'third@example.test'};assert.equal((await api.GET()).status,403);
