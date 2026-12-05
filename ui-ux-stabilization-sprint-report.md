@@ -24,7 +24,7 @@ The branch now hides the partner cycle card without authorized consent, restores
 | 12 Reliability/accessibility | Partially verified | Loading/disabled feedback and retry paths improved for affected actions. Native inputs, `aria-pressed`, status messages and touch targets used. Formal screen-reader and keyboard-only audit remains. |
 | 13 Regression tests | Partial gate | Typecheck, lint, unit and build pass. Five Chromium suites pass; Cycle Tracker browser geometry assertion fails. WebKit executable absent. |
 | 14 Visual verification | After screenshots captured | Six 390 px screenshots below were inspected. Before screenshots were not captured. Other requested theme screenshots and authenticated live Staging visuals remain. |
-| 15 Delivery | Code committed; deployment not attempted | Commit `5dec0c942dbee0ad2b9da5d706863ff53d1676b8`. Push status is recorded below. No deployment or live verification was attempted. |
+| 15 Delivery | Committed and pushed; deployment not attempted | Implementation commit `5dec0c9` and initial report commit `c06a687` reached `origin/feature/multiuser-staging` by normal push. No deployment or live verification was attempted. |
 
 ## 3. Confirmed root causes
 
@@ -80,11 +80,12 @@ Native iOS 16 Safari/WebKit, real mobile keyboards, formal screen-reader navigat
 ## 11. Commits
 
 - `5dec0c942dbee0ad2b9da5d706863ff53d1676b8` — implementation, regression tests and after screenshots.
-- This report is committed separately; see Git history for its hash.
+- `c06a687f59ea941d8679a8932fcf35e270b09bf0` — initial sprint report.
+- A follow-up report-only commit records the observed push result; see Git history for its hash.
 
 ## 12. Push and deployment status
 
-The code and report are intended only for `feature/multiuser-staging` using a normal push. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
+Normal Git push succeeded on 2026-12-05: `59ac84a..c06a687` to `origin/feature/multiuser-staging`. The report-only status update is pushed separately. No force push was used. Deployment was not requested as a workaround and was not attempted. Staging's currently deployed revision is unverified. Production (`raman.life`) was not touched.
 
 ## 13. Recommended next tasks
 
