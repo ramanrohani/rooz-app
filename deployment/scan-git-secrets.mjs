@@ -8,7 +8,7 @@ const patterns=[
  ['Private key',/-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g],
  ['Telegram bot token',/\b[0-9]{8,12}:[A-Za-z0-9_-]{30,}\b/g],
  ['Provider key',/\b(?:sk_live_|re_)[A-Za-z0-9_-]{25,}\b/g],
- ['Literal secret assignment',/\b(?:CLOUDFLARE_API_TOKEN|MAIL_API_KEY|TELEGRAM_BOT_TOKEN|SESSION_SECRET)\s*[:=]\s*["'][A-Za-z0-9_+\/-]{24,}["']/g]
+ ['Literal secret assignment',/\b(?:CLOUDFLARE_API_TOKEN|MAIL_API_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|SESSION_SECRET)\s*[:=]\s*["'][A-Za-z0-9_+\/-]{24,}["']/g]
 ];
 const checked=new Set();
 for(const entry of entries){

@@ -6,6 +6,7 @@ import {dataRequest} from '../lib/multiuser-data';
 import {cycleRequest} from '../lib/multiuser-cycle';
 import {goalsRequest} from '../lib/multiuser-goals';
 import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
+import {telegramWebhook} from '../lib/telegram-webhook';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
 import handler from "vinext/server/fetch-handler";
@@ -38,6 +39,7 @@ const worker = {
        return accountPage(mode);
       }
       if(path.startsWith('/api/')){
+       if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);

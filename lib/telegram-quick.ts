@@ -41,7 +41,7 @@ export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:s
  const chat=message?.chat||callback?.message?.chat,actor=message?.from||callback?.from;
  if(chat?.type!=='private'||String(chat.id)!==String(actor?.id))return;
  const account=await db.prepare('SELECT t.user_id,u.name FROM mu_telegram t JOIN mu_users u ON u.id=t.user_id WHERE t.chat_id=? AND u.verified=1').bind(String(chat.id)).first<any>();
- if(!account){if(message?.text&&!message.text.startsWith('/'))await send('sendMessage',{chat_id:chat.id,text:'ابتدا از تنظیمات روز، تلگرام را به حسابت وصل کن.'});return}
+ if(!account){if(message?.text&&(!message.text.startsWith('/')||/^\/start(?:@\w+)?(?:\s|$)/.test(message.text)))await send('sendMessage',{chat_id:chat.id,text:'ابتدا از تنظیمات روز، تلگرام را به حسابت وصل کن.'});return}
  if(callback){
   const match=typeof callback.data==='string'?callback.data.match(/^q:([a-f0-9]{32}):(save|edit|cancel|solo|shared)$/):null;
   if(!match)return;

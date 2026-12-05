@@ -15,7 +15,7 @@ async function call(env:MultiEnv,method:string,body:unknown){
  try{
   if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
   // One fetch only: do not retry or follow redirects after an ambiguous send.
-  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(method==='answerCallbackQuery'?1500:10000)});
   const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
  }catch(error){
   code=errorCode(error);
@@ -29,6 +29,54 @@ async function call(env:MultiEnv,method:string,body:unknown){
  }
 }
 const digits=(value:string)=>value.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+export type TelegramIncomingUpdate={
+ update_id:number;
+ message?:{text?:string;date?:number;chat?:{id?:string|number;type?:string};from?:{id?:string|number}};
+ callback_query?:{id?:string;data?:string;message?:{chat?:{id?:string|number;type?:string}};from?:{id?:string|number}};
+};
+// A callback toast is independent of committing the Telegram update. Start it
+// after authenticating the webhook, before D1 processing; failures never gate
+// the authorized action or acknowledge the webhook HTTP request.
+export function startTelegramCallbackAck(env:MultiEnv,update:TelegramIncomingUpdate):Promise<unknown>|null{
+ const callback=update.callback_query;
+ if(callback?.message?.chat?.type!=='private'||String(callback.from?.id)!==String(callback.message.chat.id))return null;
+ return call(env,'answerCallbackQuery',{callback_query_id:callback.id});
+}
+// Shared by polling during rollout and by the webhook after cutover. The
+// webhook HTTP response waits for the complete handler and its durable writes.
+export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomingUpdate,ack:Promise<unknown>|null=null,transport:'webhook'|'poll'='poll'){
+ const db=env.DB,m=update.message,startedAt=Date.now();let telegramApiMs=0;
+ const callback=update.callback_query;
+ const privateCallback=callback?.message?.chat?.type==='private'&&String(callback.from?.id)===String(callback.message.chat.id);
+ const send=async(method:string,body:Record<string,unknown>)=>{
+  const start=Date.now();try{
+   const result=method==='answerCallbackQuery'&&ack?await ack:await call(env,method,body);
+    if(method==='answerCallbackQuery'&&result===false&&body.text&&privateCallback)await call(env,'sendMessage',{chat_id:callback?.message?.chat?.id,text:body.text});
+   return result;
+  }finally{telegramApiMs+=Date.now()-start}
+ };
+ try{
+  const match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
+   if(match&&m?.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
+    try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),Date.now()).run()}catch{ /* A chat can belong to only one account. */ }
+  }
+  if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send);
+ }catch(error){
+  console.error('Telegram update failed',JSON.stringify({updateId:update.update_id,code:errorCode(error)}));
+  const chat=m?.chat||callback?.message?.chat,actor=m?.from||callback?.from;
+  if(chat?.type==='private'&&String(chat.id)===String(actor?.id))try{
+   const {rateLimit}=await import('./multiuser-auth');
+   if(await rateLimit(env,'telegram-update-error:'+update.update_id,1,300000))await call(env,'sendMessage',{chat_id:chat.id,text:'پردازش کامل نشد؛ درخواست برای تلاش دوباره نگه داشته شد. پیش از ثبت دوباره، نتیجه را در تقویم بررسی کن.'});
+  }catch{ /* Preserve the original failure; never log payloads or credentials. */ }
+  throw error;
+ }finally{
+  // The early acknowledgement may still be in flight for an unrecognized
+  // callback. Wait for it before returning so it survives the request.
+  if(ack)await ack;
+   const messageDate=m?.date;
+   console.info('Telegram update timing',JSON.stringify({kind:callback?'callback':'message',startedAt,finishedAt:Date.now(),durationMs:Date.now()-startedAt,telegramApiMs,queueLagMs:typeof messageDate==='number'&&Number.isFinite(messageDate)&&messageDate>0?Math.max(0,startedAt-messageDate*1000):null,transport}));
+ }
+}
 export async function telegramRequestMulti(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
  if(req.method==='GET'&&new URL(req.url).searchParams.has('moods')){
@@ -48,7 +96,9 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
  }
  if(b.action==='disconnect'){await db.prepare('DELETE FROM mu_telegram WHERE user_id=?').bind(user.id).run();return reply({ok:true})}
  if(b.action==='connect'){
-  const hook=await call(env,'getWebhookInfo',{});if(hook.url)return reply({error:'ربات Staging باید مستقل و بدون webhook باشد.'},409);
+  const hook=await call(env,'getWebhookInfo',{});
+  const ownWebhook=env.APP_ORIGIN?env.APP_ORIGIN+'/api/telegram/webhook':'';
+  if(hook.url&&hook.url!==ownWebhook)return reply({error:'این ربات به webhook دیگری وصل است.'},409);
   const bot=await call(env,'getMe',{}),token=randomToken();
   await db.prepare('INSERT INTO mu_telegram(user_id,link_hash,link_expires) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET link_hash=excluded.link_hash,link_expires=excluded.link_expires').bind(user.id,await digest(token),Date.now()+600000).run();
   return reply({url:'https://t.me/'+bot.username+'?start='+token});
@@ -81,6 +131,8 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
 export async function runTelegramMulti(env:MultiEnv){
  if(!env.TELEGRAM_BOT_TOKEN)return;
  const db=env.DB,now=Date.now();
+ const webhookActive=await db.prepare("SELECT count FROM mu_limits WHERE key='telegram-webhook-active'").first<{count:number}>();
+ if(webhookActive?.count!==1){
  const pollOwner=crypto.getRandomValues(new Uint32Array(1))[0],claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-lease',?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires WHERE expires<?").bind(pollOwner,now+180000,now).run();
  if(claim.meta.changes){
  try{
@@ -92,30 +144,11 @@ export async function runTelegramMulti(env:MultiEnv){
    const updates=await call(env,'getUpdates',{offset,timeout:0,limit:50,allowed_updates:['message','callback_query']});
 
    for(const update of updates){
-   const m=update.message,match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
-   if(match&&m.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
-    try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),now).run()}catch{ /* A chat can belong to only one account. */ }
-   }
-    const startedAt=Date.now();let telegramApiMs=0;
-    const send=async(method:string,body:any)=>{const start=Date.now();try{
-     const result=await call(env,method,body);
-     // Rate-limit and validation notices normally use the callback toast. If it
-     // expired, preserve the visible notice in the same authenticated private chat.
-     if(method==='answerCallbackQuery'&&result===false&&body.text){
-      const cb=update.callback_query;
-      if(cb?.message?.chat?.type==='private'&&String(cb.from?.id)===String(cb.message.chat.id))await call(env,'sendMessage',{chat_id:cb.message.chat.id,text:body.text});
-     }
-     return result;
-    }finally{telegramApiMs+=Date.now()-start}};
-    try{if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send)}catch(error){
-     console.error('Telegram update failed',JSON.stringify({updateId:update.update_id,code:errorCode(error)}));
-     const chat=update.message?.chat||update.callback_query?.message?.chat,actor=update.message?.from||update.callback_query?.from;
-     if(chat?.type==='private'&&String(chat.id)===String(actor?.id))try{
-      const {rateLimit}=await import('./multiuser-auth');
-      if(await rateLimit(env,'telegram-update-error:'+update.update_id,1,300000))await call(env,'sendMessage',{chat_id:chat.id,text:'پردازش کامل نشد؛ درخواست برای تلاش دوباره نگه داشته شد. پیش از ثبت دوباره، نتیجه را در تقویم بررسی کن.'});
-     }catch{ /* Preserve the original failure; never log payloads or credentials. */ }
-     throw error; // Keep the offset, report failure, and retry this update in order.
-    }finally{console.info('Telegram update timing',JSON.stringify({kind:update.callback_query?'callback':'message',startedAt,finishedAt:Date.now(),durationMs:Date.now()-startedAt,telegramApiMs,queueLagMs:Number.isFinite(m?.date)&&m.date>0?Math.max(0,startedAt-m.date*1000):null}))}
+    const m=update.message;
+    // After rollback, Telegram may replay an update previously completed by
+    // the webhook. The mode row remains present even when its count is zero.
+    const completedByWebhook=webhookActive&&await db.prepare("SELECT status FROM mu_telegram_updates WHERE update_id=?").bind(update.update_id).first<{status:string}>();
+    if(completedByWebhook?.status!=='done')await processTelegramIncoming(env,update);
    await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-offset',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(update.update_id+1).run();
    offset=update.update_id+1;
    if(Number.isFinite(m?.date)&&m.date>0)lastLag=Math.max(0,Date.now()-m.date*1000);
@@ -131,6 +164,7 @@ export async function runTelegramMulti(env:MultiEnv){
   console.error('Telegram polling failed:',code);
  }
  finally{await db.prepare("UPDATE mu_limits SET expires=0 WHERE key='telegram-lease' AND count=?").bind(pollOwner).run()}
+ }
  }
  try{await runCycleReminders(env,(chat_id,text)=>call(env,'sendMessage',{chat_id,text}))}catch{console.error('Cycle reminder run failed')}
   try{await runGoalReminders(env,(chat_id,text,reply_markup)=>call(env,'sendMessage',{chat_id,text,...(reply_markup?{reply_markup}:{})}))}catch{console.error('Goal reminder run failed')}
