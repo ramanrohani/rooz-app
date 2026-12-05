@@ -49,6 +49,12 @@ try{
  assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'10:00',end:'11:00'},{date:'2099-11-18',start:'10:30',end:'12:00'},{date:'2099-11-18',start:'14:00',end:'15:00'}],'2099-11-18',60),[[720,840],[900,1080]]);
  assert.deepEqual(c.freeSlots(ms.slice(0,1),[],'2099-11-18'),[]);
  assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'09:00',end:'19:00'}],'2099-11-18'),[]);
+ assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'10:00',end:'11:00'},{date:'2099-11-18',start:'11:00',end:'12:00'},{date:'2099-11-18',start:'11:30',end:'13:00'}],'2099-11-18',60),[[780,1080]]);
+ assert.deepEqual(c.freeSlots(ms,[{date:'2099-11-18',start:'10:00',end:'11:00'},{date:'2099-11-18',start:'11:00',end:'12:00'}],'2099-11-18',120),[[720,1080]]);
+ assert.deepEqual(c.freeSlots(ms,[],'2099-11-18',60,new Date('2099-11-18T10:01:00+03:30')),[[630,1080]]);
+ assert.deepEqual(c.freeSlots(ms,[],'2099-11-18',60,new Date('2099-11-18T10:30:01+03:30')),[[660,1080]]);
+ assert.deepEqual(c.freeSlots(ms,[],'2099-11-18',60,new Date('2099-11-18T18:00:00+03:30')),[]);
+ assert.deepEqual(c.freeSlots(ms,[],'2099-11-17',60,new Date('2099-11-18T00:01:00+03:30')),[]);
  assert.deepEqual(c.availability(ms[0]),[540,1200]);
  assert.equal(c.key(c.startMonth(c.parse('2026-11-18'),'persian')),'2026-10-23');
  assert.equal(c.key(c.startMonth(c.parse('2026-11-18'),'gregory')),'2026-11-01');

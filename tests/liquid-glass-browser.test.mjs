@@ -9,7 +9,7 @@ const dir=mkdtempSync(tmpdir()+'/rooz-glass-');
 const shots=process.env.ROOZ_SCREENSHOT_DIR;
 if(shots)mkdirSync(shots,{recursive:true});
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
-const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'');
+const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;

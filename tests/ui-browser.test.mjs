@@ -1,6 +1,6 @@
 // Requires Playwright and Chromium; CHROMIUM_PATH optionally selects a local executable.
 import {createServer} from 'node:http';
-import {readFileSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,writeFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
-const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'');
+const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser,checks=0;
@@ -23,6 +23,7 @@ try{
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
+   if(couple&&width===390){mkdirSync('docs/ui-ux-stabilization-screenshots',{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/my-day-390.png',fullPage:true});}
    const headerMatchesCanvas=await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor);
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){

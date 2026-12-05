@@ -29,7 +29,7 @@ try{
  const bundle=async(name,entry,plugins=[])=>build({absWorkingDir:process.cwd(),stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import App from './${entry}';createRoot(document.getElementById('root')).render(<App/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/'+name+'.js',plugins});
  await bundle('onboard','app/onboarding/page',[{name:'link-stub',setup(b){b.onResolve({filter:/^next\/link$/},()=>({path:'link',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:"import React from 'react';export default function Link({children,...props}){return React.createElement('a',props,children)}",loader:'js',resolveDir:process.cwd()}))}}]);
  await bundle('app','app/calendar-app');
- const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'')+readFileSync('app/onboarding/onboarding.css','utf8');
+ const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'')+readFileSync('app/onboarding/onboarding.css','utf8');
  const html=script=>'<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/'+script+'.js"></script></html>';
  let origin='';
  server=createServer(async(req,res)=>{

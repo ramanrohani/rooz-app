@@ -8,7 +8,7 @@ import {build} from 'esbuild';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-cycle-ui-');
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
-const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'');
+const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser,checks=0;
@@ -72,7 +72,7 @@ try{
    delayNext=true;await page.evaluate(()=>dispatchEvent(new Event('focus')));
    assert.equal(await page.locator('.partner-cycle-card strong').count(),1,'revalidation retains the consented card without flicker');
    for(let attempt=0;!release&&attempt<700;attempt++)await new Promise(r=>setTimeout(r,10));assert.ok(release,'partner revalidation started');consent=false;
-   await page.evaluate(()=>dispatchEvent(new Event('focus')));await page.getByText(/اطلاعات اشتراک‌گذاری‌شده‌ای در دسترس نیست/).waitFor();
+   await page.evaluate(()=>dispatchEvent(new Event('focus')));await page.locator('.partner-cycle-card').waitFor({state:'detached'});
    release();await page.waitForTimeout(100);assert.equal(await page.locator('.partner-cycle-card strong').count(),0);
    if(width===375){
     await page.locator('.header-settings').click();delayCalendar=true;await page.evaluate(()=>dispatchEvent(new Event('focus')));

@@ -9,7 +9,7 @@ const dir=mkdtempSync(tmpdir()+'/rooz-onboard-');
 const shots=process.env.ROOZ_SCREENSHOT_DIR;
 if(shots)mkdirSync(shots,{recursive:true});
 await build({absWorkingDir:process.cwd(),stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/onboarding/page';createRoot(document.getElementById('root')).render(<App/>);",sourcefile:'onboarding-entry.tsx',resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js',plugins:[{name:'next-link',setup(build){build.onResolve({filter:/^next\/link$/},()=>({path:'link',namespace:'stub'}));build.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:"import React from 'react';export default function Link({children,...props}){return React.createElement('a',props,children)}",loader:'js',resolveDir:process.cwd()}))}}]});
-const css=readFileSync('app/globals.css','utf8').replace(/@import[^;]+;/g,'')+readFileSync('app/onboarding/onboarding.css','utf8');
+const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'')+readFileSync('app/onboarding/onboarding.css','utf8');
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;

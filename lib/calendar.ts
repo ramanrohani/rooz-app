@@ -20,12 +20,12 @@ export function availability(member:Member){
  const start=Math.max(0,minutes(member.available_start||'06:00')),end=Math.min(24*60,minutes(member.available_end||'24:00'));
  return end>start?[start,end]:null;
 }
-export function freeSlots(members:Member[],events:Event[],date:string,duration=30){
+export function freeSlots(members:Member[],events:Event[],date:string,duration=30,now=new Date()){
  if(members.length!==2)return [];
  const ranges=members.map(availability);if(ranges.some(range=>!range))return [];
  let a=Math.max(...ranges.map(range=>range![0])),b=Math.min(...ranges.map(range=>range![1]));
  if(b<=a)return [];
- const current=key(today());if(date<current)return [];if(date===current){let time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());a=Math.max(a,Math.ceil(minutes(time)/30)*30)}
+ const current=tehranDateKey(now);if(date<current)return [];if(date===current){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now).map(({type,value})=>[type,value]));const minute=Number(fields.hour)*60+Number(fields.minute)+(Number(fields.second)>0||now.getMilliseconds()>0?1:0);a=Math.max(a,Math.ceil(minute/30)*30)}
  const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined').map(e=>[minutes(e.start),minutes(e.end)]).sort((x,y)=>x[0]-y[0]);
  let free:number[][]=[],p=a;for(const [s,e] of busy){if(e<=p||s>=b)continue;if(s>p&&s-p>=duration)free.push([p,Math.min(s,b)]);p=Math.max(p,e);if(p>=b)break}if(b-p>=duration)free.push([p,b]);return free;
 }

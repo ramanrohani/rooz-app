@@ -22,12 +22,14 @@ export async function partnerSummary(env:MultiEnv,viewer:string):Promise<Partner
  COALESCE(settings.cycle_length,28) AS cycle_length,
  COALESCE(settings.period_length,5) AS period_length
  FROM mu_records r JOIN mu_members m ON m.user_id=r.owner_id AND m.kind='couple'
+ JOIN mu_spaces active_space ON active_space.id=m.space_id AND active_space.active=1
  JOIN mu_private_preferences p ON p.user_id=m.user_id AND p.gender='female'
  LEFT JOIN mu_cycle_settings settings ON settings.user_id=m.user_id
  LEFT JOIN mu_period_cycles c ON c.user_id=m.user_id
  WHERE r.kind='cycle_consent' AND r.body=json_quote(m.space_id) AND m.space_id=(${pairQuery})
+ AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.user_id=? AND viewer.space_id=m.space_id AND viewer.kind='couple')
  AND r.owner_id<>? AND COALESCE(settings.enabled,1)=1
- ORDER BY c.start_date DESC LIMIT 8`).bind(viewer,viewer).all<CycleLog&{show_dots:number;cycle_length:number;period_length:number}>();
+ ORDER BY c.start_date DESC LIMIT 8`).bind(viewer,viewer,viewer).all<CycleLog&{show_dots:number;cycle_length:number;period_length:number}>();
  const [first]=result.results;
  if(!first)return null;
  const settings={enabled:true,show_dots:!!first.show_dots,cycle_length:first.cycle_length,period_length:first.period_length};
