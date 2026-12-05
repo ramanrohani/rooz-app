@@ -2,6 +2,30 @@
 
 Date: 2026-12-05. Scope: `feature/multiuser-staging` and `https://therealraman.shop` only. Production (`raman.life`) was not changed. This work follows the existing [public website and OAuth readiness report](public-website-oauth-readiness-report.md); public landing and legal routes remain in place.
 
+## Recovered requirement audit
+
+This audit uses the previous commits and reports, the current branch and clean tracked tree, local tests, GitHub Actions, and the live Staging pages. The unrelated untracked workspace files were left untouched.
+
+| Original requirement | Status | Evidence or remaining gap |
+| --- | --- | --- |
+| P0 registration, email verification, password, session and secure cookie | Completed and verified locally | Synthetic full browser journey, in-memory D1-style tests and secure cookie assertions. Live email delivery remains unverified. |
+| Guest landing, authenticated root, pending onboarding and existing-user routing | Completed and verified locally | Browser root transitions and account tests; guest Staging routes observed live. |
+| Remove Cycle Tracker activation from authentication | Completed and verified | Browser test and live Staging three-step registration page. Existing preference rows remain intact. |
+| Welcome and five-step premium onboarding | Completed and verified | Five-step Chrome screenshots and navigation tests. |
+| Solo/Couple selection without automatic partnership | Completed and verified | API and browser tests; no partner record or sharing consent created. |
+| Twelve theme previews and independent Liquid Glass | Completed and verified | Chrome tests, live preview, persistence checks, screenshot inspection. |
+| Optional feature choices, reminders and Cycle Tracker opt-in | Completed and verified | Account-scoped API tests and Settings controls; core calendar stays enabled; no automatic Telegram connection or cycle sharing. |
+| Resume, skip, completion, revision conflicts, failed saves and account isolation | Completed and verified locally | Unit and browser tests cover each path; only successful completion enters the dashboard. |
+| Personalized first dashboard and Settings revisit action | Completed and verified locally | Browser dashboard journey and existing app browser suite. |
+| Mobile, desktop, Persian, English, keyboard and reduced motion | Partially implemented | Layouts and language navigation verified in Chrome at six widths; native iOS 16 Safari/WebKit could not be run on this machine. Keyboard controls use native buttons and focus styles, but no dedicated screen reader audit was completed. |
+| Final typecheck, lint, unit, build and browser regression gates | Completed and verified | Local suite passed; GitHub Verify Rooz `verify` job passed all gates on `9e9af9c`. |
+| CI security analysis | Blocked | CodeQL upload failed because Code Scanning is disabled; SonarCloud authorization is invalid. |
+| Cloudflare staging deployment through CI | Blocked | Wrangler has no `CLOUDFLARE_API_TOKEN` in GitHub Actions. Live Staging shows updated registration content, but deployment provenance is unknown. |
+| Live registration-to-dashboard and Safari verification | Blocked | Requires an isolated mailbox with its one-time code and a Safari/WebKit executable. |
+| Production isolation and public/legal page preservation | Completed and verified within available scope | Only the Staging branch was pushed; live public/legal pages still open in both languages. |
+
+No requested implementation phase remains unstarted. Google OAuth, Calendar integration and unrelated feature fixes were intentionally outside this task.
+
 ## P0 registration root cause
 
 The staged `signup-complete` endpoint consumed the verified email ticket and created a user, Solo space and private preference row, but did not create a session or send an authentication cookie. The registration wizard then sent the user to login. This made a newly registered account appear unable to enter the app. The guest landing route correctly served unauthenticated requests, so a missing cookie also led back to the public page. Separately, app data refresh used `AbortSignal.timeout` and `AbortSignal.any`, which are not consistently available in iOS 16 Safari and could stall the authenticated app after login.
@@ -42,13 +66,14 @@ These screenshots come from local browser tests with synthetic account data, aft
 - `npm run test:browser`: passed all 5 Chrome browser suites, including existing application layouts, goals and appearance tests.
 - Focused synthetic registration test: verified email code, account and session creation, secure cookie, login, pending/completed routing state, resume, revision conflict, appearance persistence, Cycle Tracker opt-in and default partner privacy.
 - Browser onboarding test: passed in local Chrome across all six target widths, Persian/English navigation, 12 themes, Liquid Glass preview, resume and failed completion save. WebKit was attempted, but the local Playwright WebKit directory has no executable. iOS 16 Safari was not available for direct live testing; the unsupported `AbortSignal` methods were removed from the affected app fetch paths.
+- `registration-journey-browser.test.mjs`: passed with an in-memory database and synthetic account email. It exercised the real registration wizard, email code, cookie, pending-root redirect, onboarding reload/skip/completion, dashboard rendering, logout and login to the completed account.
 
 ## Known limitations and deployment
 
 Live Staging registration through a real email inbox could not be completed without an isolated deliverable mailbox and verification code. After the push, live Staging served the Persian and English landing, privacy, terms, support and data-deletion pages. Its registration page showed the new three-step flow without the Cycle Tracker question, and a guest request to `/onboarding` redirected to login. These observations show updated routing content on Staging but do not establish how it was deployed or verify an authenticated end-to-end signup. No real Telegram notification was sent.
 
 - Implementation and screenshots commit: `a75c164` on `feature/multiuser-staging`.
-- Push: `a75c164` and `48fbf74` reached `origin/feature/multiuser-staging`.
-- CI on `48fbf74`: the Deploy workflow passed its verification step but Wrangler deployment failed because `CLOUDFLARE_API_TOKEN` is missing from its noninteractive environment. Verify Rooz passed typecheck, lint, unit tests, build and browser tests; its workflow was still finalizing at this report update. SonarCloud failed because its scanner was not authorized for the configured organization/project.
+- Regression-test commit: `fed663d` adds the complete synthetic browser journey. Report commits: `48fbf74` and `9e9af9c`. These follow implementation commit `a75c164` on `feature/multiuser-staging`.
+- CI on `9e9af9c`: the Deploy workflow passed verification but Wrangler deployment failed because `CLOUDFLARE_API_TOKEN` is missing. The Verify Rooz `verify` job passed typecheck, lint, unit tests, build and browser tests; the overall workflow failed because the separate CodeQL job could not upload results while Code Scanning is disabled for this repository. SonarCloud failed with `Not authorized or organization not found`.
 - Staging deployment: the GitHub Actions deployment did not complete. The live site showed the updated registration UI and guest onboarding redirect, but deployment provenance and the authenticated flow remain unconfirmed. The owner must restore the Cloudflare deployment credential and SonarCloud authorization, then rerun normal CI/deployment.
 - Production: untouched.
