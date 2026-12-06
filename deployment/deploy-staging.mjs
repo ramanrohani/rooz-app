@@ -27,11 +27,16 @@ for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   const body=await response.json();
-  if(response.ok&&body.environment==='staging'&&body.revision===sha&&body.accountDeletion&&body.googleCalendar){
-   console.log(`Staging confirmed revision ${sha}`);
-   process.exit(0);
+  if(response.ok&&body.environment==='staging'&&body.revision===sha&&
+   body.accountDeletion===true&&body.cycleJournal===true&&body.googleCalendar===true){
+   const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+   await landing.body?.cancel();
+   if(landing.ok){
+    console.log(`Staging landing page and health confirmed revision ${sha}`);
+    process.exit(0);
+   }
   }
  }catch{ /* Retry during propagation. */ }
  await new Promise(resolve=>setTimeout(resolve,5000));
 }
-throw Error('Upload finished, but the Staging health endpoint did not confirm the exact revision and schema.');
+throw Error('Upload finished, but Staging did not confirm the landing page, exact revision and schema.');
