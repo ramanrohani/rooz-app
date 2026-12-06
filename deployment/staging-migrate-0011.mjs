@@ -3,7 +3,7 @@ import {copyFileSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {database,config,wrangler,readinessQuery,assertMigrationReadiness,checkRemoteReadiness} from './staging-d1.mjs';
+import {database,config,wrangler,readRemoteReadiness,assertMigrationReadiness,assertMigrationPending,checkRemoteReadiness} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const migration='0011_account_deletion.sql';
@@ -16,16 +16,13 @@ const settings=JSON.parse(readFileSync(join(root,config),'utf8'));
 const target=settings.d1_databases[0];
 const identity=JSON.parse(wrangler(['d1','info',database,'--config',config,'--json']));
 if(identity.uuid!==target.database_id||identity.name!==database)throw Error('Cloudflare did not confirm the pinned Staging D1 identity.');
-const result=JSON.parse(wrangler(['d1','execute',database,'--remote','--config',config,'--command',readinessQuery,'--json']));
-const row=result[0]?.success===true?result[0].results?.[0]:null;
+const row=readRemoteReadiness();
 if(row?.deletion_migration===1){
  assertMigrationReadiness(row);
  console.log('Staging 0011 is already applied and verified.');
  process.exit(0);
 }
-if(row?.google_migration!==1||row?.google_tables!==4||row?.deletion_columns!==0||row?.deletion_index!==0){
- throw Error('Expected applied 0010 and a clean 0011 pending state. Resolve schema drift before writing.');
-}
+assertMigrationPending(row);
 const dir=mkdtempSync(join(tmpdir(),'rooz-staging-0011-'));
 try{
  const isolatedConfig=join(dir,'wrangler.json');

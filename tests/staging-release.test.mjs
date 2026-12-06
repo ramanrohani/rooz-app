@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {build} from 'esbuild';
-import {assertMigrationReadiness,readinessQuery} from '../deployment/staging-d1.mjs';
+import {assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
 import {database} from './helpers/d1.mjs';
 
@@ -30,10 +30,17 @@ test('release readiness accepts additive 0011 with 0009 deferred and rejects an 
  try{
   oldSchema(sql);
   sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run('synthetic','old@example.test','Test','synthetic');
-  assert.throws(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
+  sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').run('existing-session','synthetic',1800000000000);
+  const pending=sql.prepare(readinessQuery).get();
+  assert.throws(()=>assertMigrationPending({...pending,deletion_table:1}));
+  assert.throws(()=>assertMigrationReadiness(pending));
+  assert.doesNotThrow(()=>assertMigrationPending(pending));
+  assert.throws(()=>assertMigrationPending(null));
   applyDeletion(sql);
+  assert.throws(()=>assertMigrationPending(sql.prepare(readinessQuery).get()));
   assert.doesNotThrow(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
   assert.equal(sql.prepare('SELECT email FROM mu_users').get().email,'old@example.test');
+  assert.deepEqual({...sql.prepare('SELECT hash,user_id,expires FROM mu_sessions').get()},{hash:'existing-session',user_id:'synthetic',expires:1800000000000});
   assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,0);
   sql.exec('DROP INDEX mu_account_deletions_due');
   assert.throws(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));

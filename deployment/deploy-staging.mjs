@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {checkRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -15,14 +15,24 @@ for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_D1_READ_TOKEN','CLOUDFLARE
  if(!process.env[name])throw Error(`Missing staging environment credential or variable: ${name}`);
 }
 execFileSync(process.execPath,['deployment/check-staging.mjs'],{cwd:root,stdio:'inherit'});
-checkRemoteReadiness({...process.env,CLOUDFLARE_API_TOKEN:process.env.CLOUDFLARE_D1_READ_TOKEN});
-const bindings=JSON.parse(wrangler(['secret','list','--config',config]));
+const {CLOUDFLARE_D1_READ_TOKEN:d1Token,...workerEnv}=process.env;
+const bindings=JSON.parse(wrangler(['secret','list','--config',config],{env:workerEnv}));
 for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_TOKEN_ENCRYPTION_KEY']){
  if(!bindings.some(binding=>binding.name===name&&binding.type==='secret_text')){
   throw Error(`Missing required secret binding on rooz-staging: ${name}`);
  }
 }
-wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`],{publish:true});
+console.log('Cloudflare Worker credential can read the expected rooz-staging secret names.');
+const row=readRemoteReadiness({...workerEnv,CLOUDFLARE_API_TOKEN:d1Token});
+if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
+ if(row?.deletion_migration===1)assertMigrationReadiness(row);
+ else assertMigrationPending(row);
+ console.log('Cloudflare D1 credential passed the staging-only schema check.');
+ console.log(row.deletion_migration===1?'Staging migration 0011 is ready.':'Staging migration 0011 is pending.');
+ process.exit(0);
+}
+assertMigrationReadiness(row);
+wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`],{env:workerEnv,publish:true});
 for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});

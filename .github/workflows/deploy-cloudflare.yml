@@ -2,6 +2,11 @@ name: Deploy Cloudflare Worker
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to rooz-staging after passing the release gates
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,7 +62,7 @@ jobs:
   deploy:
     needs: [verify, codeql]
     if: github.ref == 'refs/heads/feature/multiuser-staging'
-    name: Deploy verified build to rooz-staging
+    name: Check credentials or publish to rooz-staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: staging
@@ -75,10 +80,11 @@ jobs:
           name: rooz-dist-${{ github.sha }}
           path: ${{ runner.temp }}
       - run: tar -xf "$RUNNER_TEMP/rooz-dist.tar"
-      - name: Check remote readiness, deploy and verify SHA
+      - name: Check remote credentials and schema, then publish if selected
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ROOZ_PUBLISH_STAGING: ${{ inputs.publish }}
         run: node deployment/deploy-staging.mjs
 

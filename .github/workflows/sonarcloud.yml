@@ -49,3 +49,4 @@ jobs:
           args: >-
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'ramanrohani' }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'ramanrohani_rooz-app' }}
+            -Dsonar.qualitygate.wait=true

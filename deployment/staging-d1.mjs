@@ -8,9 +8,10 @@ export const database='rooz-staging';
 export const readinessQuery=`SELECT
  EXISTS(SELECT 1 FROM d1_migrations WHERE name='0010_google_calendar.sql') AS google_migration,
  EXISTS(SELECT 1 FROM d1_migrations WHERE name='0011_account_deletion.sql') AS deletion_migration,
+ EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mu_account_deletions') AS deletion_table,
  (SELECT count(*) FROM pragma_table_info('mu_account_deletions') WHERE name IN
  ('user_id','receipt_hash','deleted_at','state','access_token_enc','refresh_token_enc','channels','attempts','next_attempt','lease_until')) AS deletion_columns,
- EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='mu_account_deletions_due') AS deletion_index,
+ EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='mu_account_deletions' AND name='mu_account_deletions_due') AS deletion_index,
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
  ('mu_gcal_connections','mu_gcal_calendars','mu_gcal_event_mappings','mu_gcal_outbox')) AS google_tables`;
 
@@ -21,15 +22,26 @@ export function wrangler(args,{env=process.env,publish=false}={}){
 }
 
 export function assertMigrationReadiness(row){
- if(row?.google_migration!==1||row?.deletion_migration!==1||row?.deletion_columns!==10||
+ if(row?.google_migration!==1||row?.deletion_migration!==1||row?.deletion_table!==1||row?.deletion_columns!==10||
   row?.deletion_index!==1||row?.google_tables!==4){
   throw Error('Staging schema is not ready. Verify 0010 and apply only migration 0011 using the staging runbook.');
  }
 }
 
-export function checkRemoteReadiness(env=process.env){
+export function readRemoteReadiness(env=process.env){
  const result=JSON.parse(wrangler(['d1','execute',database,'--remote','--config',config,'--command',readinessQuery,'--json'],{env}));
- assertMigrationReadiness(result[0]?.success===true?result[0]?.results?.[0]:null);
+ return result[0]?.success===true?result[0]?.results?.[0]:null;
+}
+
+export function assertMigrationPending(row){
+ if(row?.google_migration!==1||row?.google_tables!==4||row?.deletion_migration!==0||
+  row?.deletion_table!==0||row?.deletion_columns!==0||row?.deletion_index!==0){
+  throw Error('Expected applied 0010 and a clean 0011 pending state. Resolve schema drift before writing.');
+ }
+}
+
+export function checkRemoteReadiness(env=process.env){
+ assertMigrationReadiness(readRemoteReadiness(env));
  console.log('Staging D1 ledger, account deletion schema, index and Google tables verified.');
 }
 
