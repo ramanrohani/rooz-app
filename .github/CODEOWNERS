@@ -1,0 +1,5 @@
+# Default ownership. Update as team grows.
+* @ramanrohani
+.github/workflows/* @ramanrohani
+deployment/* @ramanrohani
+docs/* @ramanrohani

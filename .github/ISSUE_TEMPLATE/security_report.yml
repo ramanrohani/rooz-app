@@ -1,0 +1,24 @@
+name: Security report (private preferred)
+description: Report a security/privacy issue. For sensitive reports, use private GitHub security advisory.
+title: "security: <short summary>"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not post secrets, tokens, or exploit details for unpatched vulnerabilities in public issues. Prefer a private advisory."
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence (redacted)
+    validations:
+      required: true
+  - type: textarea
+    id: mitigation
+    attributes:
+      label: Suggested mitigation / rollback

@@ -1,82 +1,27 @@
 name: Verify Rooz
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   pull_request:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**']
+    branches:
+      - main
+      - master
+      - feature/multiuser-staging
+      - 'fix/**'
+      - 'codex/**'
+      - 'ci/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      CI: 'true'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.0
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck --if-present
-      - run: npm run lint
-      - run: npm test --if-present
-      - run: npm run build
-      - name: Run browser tests when configured
-        shell: bash
-        env:
-          ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
-          ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
-        run: |
-          if npm run 2>/dev/null | grep -q 'test:browser'; then
-            npx playwright install --with-deps chromium webkit
-            npm run test:browser
-            npm run test:browser:webkit
-          else
-            echo 'Browser test scripts are not present in this revision; skipping.'
-          fi
-      - name: Save Liquid Glass screenshots and motion recording
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: liquid-glass-visuals
-          path: |
-            ${{ runner.temp }}/glass-motion-shots/
-            ${{ runner.temp }}/glass-motion-video/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  codequality:
-    name: Code quality and security analysis
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      security-events: write
-      actions: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: javascript-typescript
-          build-mode: none
-
-      - name: Analyze with CodeQL
-        uses: github/codeql-action/analyze@v3
-        with:
-          category: /language:javascript-typescript
+    name: verify
+    uses: ./.github/workflows/verify-reusable.yml
+    with:
+      run-browser-tests: true
