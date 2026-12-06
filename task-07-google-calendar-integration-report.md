@@ -50,26 +50,30 @@ The test harness uses synthetic accounts, synthetic calendars, SQLite, and a moc
 
 ## 13. Owner actions
 
-Set the four Worker bindings and apply migration `0010` to `rooz-staging`. Confirm that Google lists the exact callback and the intended Google test account. Use a disposable calendar to approve consent, verify import/export and conflict handling, and verify both disconnect options.
+Restore the deploy workflow’s Staging token, set the four Worker bindings, and apply migration `0010` to `rooz-staging`. Confirm that Google lists the exact callback and the intended Google test account. Use a disposable calendar to approve consent, verify import/export and conflict handling, and verify both disconnect options.
 
 ## 14. Source revision
 
-Recovery base was `26e6c1d`. Implementation, regression tests, and screenshots are in `e52caa4`. This report is a separate documentation commit.
+Recovery base was `26e6c1d`. Implementation, regression tests, and screenshots are in `e52caa4`. GitHub accepted `67bdcd8` on `origin/feature/multiuser-staging`, carrying the implementation and the first version of this report.
 
 ## 15. Deployment
 
-The Staging branch push triggers the existing Cloudflare workflow. Before delivery, Staging `/health` returned HTTP 200 with `environment=staging` and no Google Calendar readiness field. That baseline does not identify the Worker commit or verify the migration.
+GitHub passed verification before deployment for `67bdcd8`. Wrangler then reported that `CLOUDFLARE_API_TOKEN` was unavailable to the workflow, and its post-deploy smoke test was skipped. The workflow did not establish deployment of this revision. [Deploy Cloudflare Worker run](https://github.com/ramanrohani/rooz-app/actions/runs/47646694605).
+
+The separate SonarCloud run failed with “Not authorized or organization not found.” [SonarCloud run](https://github.com/ramanrohani/rooz-app/actions/runs/47646694716).
+
+GitHub’s `verify` job passed on `67bdcd8`. Its log records seven of seven browser suites in Chromium and seven of seven in WebKit, including the Google Calendar suite in both engines. The separate CodeQL job failed at upload because code scanning is disabled for the repository. [Verify Rooz run](https://github.com/ramanrohani/rooz-app/actions/runs/47646694756).
 
 ## 16. Live verification
 
-Live provider consent, callback, synchronization, watch notifications, and revocation require the Staging migration, Worker bindings, and a synthetic Google test calendar. The local suites exercise these interfaces with fixtures. Production was untouched.
+After the push, live `/health` returned HTTP 200 with `environment: "staging"` and `googleCalendar: false`. The guest request to `/api/google-calendar/status` returned the expected HTTP 401. These checks confirm that the route is present and its database readiness check fails. The endpoint does not identify the deployed commit. Live provider consent, authenticated callback, synchronization, watch notifications, and revocation require the Staging migration, Worker bindings, and a synthetic Google test calendar. Production was untouched.
 
 ## 17. Limits
 
-Advanced recurrence rules may require edits in Google. Imports use an initial rolling window and a bounded page scan. The local suites do not establish cross-isolate behavior on remote D1, provider rate limits, or WebKit layout.
+Advanced recurrence rules may require edits in Google. Imports use an initial rolling window and a bounded page scan. The recovery tests cover concurrent refresh in one process and invalid grant, but do not exercise the cross-isolate lease on remote D1 or sustained HTTP 429 responses. Browser layout was verified locally in Chromium. [Verify Rooz workflow](https://github.com/ramanrohani/rooz-app/actions/runs/47646694756).
 
 ## 18. Security follow-up
 
 Review the least-privilege scopes and test the published privacy and data-deletion terms during Google’s OAuth review. Before wider testing, check key backup and rotation procedures, watch renewal on Staging, and concurrent writes against a disposable calendar.
 
-**خلاصهٔ فارسی:** پیاده‌سازی موجود بازیابی و آزمون‌های Google Calendar اضافه شد. اصلاحات از حذف رویداد پس از دریافت فهرست ناقص، ثبت تکراری ارسال و بازنویسی بدون بررسی نسخه جلوگیری می‌کنند. تأیید زندهٔ OAuth و همگام‌سازی به مهاجرت، تنظیمات Worker و رضایت حساب آزمایشی گوگل وابسته است.
+**خلاصهٔ فارسی:** پیاده‌سازی موجود بازیابی شد و به شاخهٔ Staging رسید. اصلاحات از حذف رویداد پس از دریافت فهرست ناقص، ثبت تکراری ارسال و بازنویسی بدون بررسی نسخه جلوگیری می‌کنند. هر ۲۸ تست `npm test` و هر هفت مجموعهٔ Chrome موفق شدند. Deploy خودکار در مرحلهٔ Wrangler متوقف شد. مسیر Google Calendar در Staging پاسخ می‌دهد، اما بررسی آمادگی دیتابیس مقدار `false` برمی‌گرداند. تأیید زندهٔ OAuth و همگام‌سازی به مهاجرت `0010`، تنظیمات Worker و رضایت حساب آزمایشی گوگل وابسته است.
