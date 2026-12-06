@@ -1,6 +1,7 @@
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
+import {monitorStagingJob,recordStagingFailure} from '../lib/staging-monitoring';
 import {authRequest,currentUser,reply,RequestTooLarge,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
 import {cycleRequest} from '../lib/multiuser-cycle';
@@ -19,10 +20,12 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 const worker = {
   async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
    const multi = env as unknown as GoogleCalendarEnv;
-   ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
-    ctx.waitUntil(runGoogleCalendarCron(multi).catch(()=>console.error("Google Calendar scheduled sync failed")));
-    ctx.waitUntil(runAccountDeletionCleanup(multi).catch(()=>console.warn('Account cleanup will retry')));
+    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
+    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
+    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
+   }else{
+    ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    }
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -54,13 +57,17 @@ const worker = {
        if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
-       if(path.startsWith('/api/auth/'))return await authRequest(request,multi,ctx);
+       if(path.startsWith('/api/auth/')){
+        const response=await authRequest(request,multi,ctx);
+        if(path==='/api/auth/login'&&response.status===401)recordStagingFailure('auth_login_rejected');
+        return response;
+       }
        if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
         if(request.method==='POST'&&res.ok){
-         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>{}));
+         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>recordStagingFailure('google_outbox_failed')));
         }
         return res;
        }
@@ -68,7 +75,7 @@ const worker = {
        if(path==='/api/goals'){
         const res=await goalsRequest(request,multi);
         if(request.method==='POST'&&res.ok){
-         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>{}));
+         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>recordStagingFailure('google_outbox_failed')));
         }
         return res;
        }
@@ -81,7 +88,12 @@ const worker = {
        if(!user)return publicPage(request,multi,path);
        if(await needsOnboarding(multi,user.id))return Response.redirect(new URL('/onboarding',request.url).href,302);
       }
-     }catch(error){return error instanceof RangeError?reply({error:error.message},error instanceof RequestTooLarge?413:400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
+     }catch(error){
+      if(error instanceof RequestTooLarge)return reply({error:'درخواست بزرگ است.'},413);
+      if(error instanceof RangeError)return reply({error:'درخواست نامعتبر است.'},400);
+      recordStagingFailure('application_exception');
+      return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
+     }
     }
     if(new URL(request.url).pathname==='/api/telegram')return telegramRequest(request,env as unknown as TelegramEnv);
     let binding = ctx.props?.CONNECTORS;
@@ -103,7 +115,11 @@ const worker = {
         },
       };
     }
-    const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx)).catch((error:unknown)=>{
+     if(multi.APP_ENV!=='staging')throw error;
+     recordStagingFailure('application_exception');
+     return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
+    });
     const pathname=new URL(request.url).pathname;
     if(pathname==='/'||pathname==='/login'||pathname==='/onboarding'||pathname.startsWith('/api/')){
       const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store, max-age=0');headers.set('CDN-Cache-Control','no-store');headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.set('Vary','Cookie');

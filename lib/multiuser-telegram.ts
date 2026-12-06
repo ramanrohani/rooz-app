@@ -7,6 +7,7 @@ import {telegramQuickUpdate} from './telegram-quick';
 import {telegramAssistantUpdate,sendDailyDigest} from './telegram-assistant';
 import {runCycleReminders} from './cycle-reminders';
 import {runGoalReminders} from './goal-reminders';
+import {recordStagingFailure} from './staging-monitoring';
 
 const transportVersion='callback-recovery-v1';
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
@@ -62,7 +63,7 @@ export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomi
   }
   if(!await telegramAssistantUpdate(env,update,send))await telegramQuickUpdate(env,update,send);
  }catch(error){
-  console.error('Telegram update failed',JSON.stringify({updateId:update.update_id,code:errorCode(error)}));
+  console.error('Telegram update failed',errorCode(error));
   const chat=m?.chat||callback?.message?.chat,actor=m?.from||callback?.from;
   if(chat?.type==='private'&&String(chat.id)===String(actor?.id))try{
    const {rateLimit}=await import('./multiuser-auth');
@@ -226,7 +227,7 @@ export async function runTelegramReminders(env:MultiEnv){
      JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=mu_telegram_drafts.user_id
      WHERE r.id=json_extract(mu_telegram_drafts.body,'$.source_record_id')))`).bind(row.id).run();if(!claim.meta.changes)continue;
    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:JSON.parse(row.body).text});await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND editing=4').bind(row.id).run()}
-   catch{console.error('Telegram snooze outcome unknown; dispatch claim retained')}
+   catch{recordStagingFailure('provider_reminder_failed')}
   }
   const tehran=new Date(now+12600000).toISOString();
   if(tehran.slice(11,16)>='08:00'&&tehran.slice(11,16)<'08:05'){

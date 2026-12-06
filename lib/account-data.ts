@@ -1,5 +1,6 @@
 import {currentUser,digest,passwordValid,randomToken,rateLimit,readBody,reply,sessionCookie,type MultiEnv} from './multiuser-auth';
 import {cleanupDeletedGoogleAccount} from './google-calendar';
+import {recordStagingFailure} from './staging-monitoring';
 
 const confirmation='حذف حساب';
 const cookieCleared=sessionCookie+'=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
@@ -121,6 +122,7 @@ export async function runAccountDeletionCleanup(env:MultiEnv){
   ) RETURNING user_id,access_token_enc,refresh_token_enc,channels,attempts,deleted_at`).bind(lease,now,now).first<CleanupJob>();
   if(!job)break;
   const done=await cleanupDeletedGoogleAccount(env,job).catch(()=>false);
+  if(!done)recordStagingFailure('account_cleanup_retry');
   const finished=done||job.attempts>=3||job.deleted_at<=Date.now()-3600000;
   if(finished)await db.prepare("UPDATE mu_account_deletions SET state=?,access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE user_id=? AND lease_until=?").bind(done?'complete':'manual_revoke',job.user_id,lease).run();
   else await db.prepare('UPDATE mu_account_deletions SET lease_until=0,next_attempt=? WHERE user_id=? AND lease_until=?').bind(Date.now()+job.attempts*60000,job.user_id,lease).run();

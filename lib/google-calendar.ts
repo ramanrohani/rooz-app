@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import {recordStagingFailure} from './staging-monitoring';
 import {
  appOrigin,
  currentUser,
@@ -139,7 +140,7 @@ function safeSettingsRedirect(env: GoogleCalendarEnv, statusParam: string): Resp
 
 function computeBackoffMs(attempts: number): number {
  const base = Math.min(30 * 60_000, 15_000 * Math.pow(2, Math.max(0, attempts - 1)));
- const jitter = (crypto.getRandomValues(new Uint32Array(1))[0] % 5000);
+ const jitter = Math.floor(Math.random() * 5000);
  return base + jitter;
 }
 
@@ -163,7 +164,7 @@ async function fetchWithControlledRetry(
    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
     attempt++;
     const retryHeader = Number(res.headers.get('Retry-After') || '0');
-    const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + (crypto.getRandomValues(new Uint32Array(1))[0] % 150);
+     const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 150);
     await sleep(delay);
     continue;
    }
@@ -171,7 +172,7 @@ async function fetchWithControlledRetry(
   } catch (err) {
    if (attempt < maxRetries) {
     attempt++;
-    await sleep(200 * attempt + (crypto.getRandomValues(new Uint32Array(1))[0] % 120));
+     await sleep(200 * attempt + Math.floor(Math.random() * 120));
     continue;
    }
    throw new GoogleApiError(503, 'NETWORK_ERROR', 'ارتباط با سرویس تقویم گوگل برقرار نشد؛ اتصال شبکه را بررسی کن.', true);
@@ -1557,6 +1558,7 @@ export async function flushConnectionOutbox(
   }
  }
 
+ if(failed)recordStagingFailure('google_outbox_failed');
  return { processed, conflicts, failed };
 }
 
@@ -2184,7 +2186,7 @@ export async function googleCalendarWebhook(
  if(!claimed.meta.changes)return reply({ok:true,duplicate:true});
 
  const syncTask = runConnectionSync(env, channel.connection_id).catch(() => {
-  /* Failure is recorded on mu_gcal_connections and retried by bounded Cron. */
+  recordStagingFailure('google_sync_failed');
  });
  if (ctx?.waitUntil) {
   ctx.waitUntil(syncTask);
@@ -2227,7 +2229,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await flushConnectionOutbox(env, row.connection_id, 10);
    } catch {
-    /* Isolated per connection */
+    recordStagingFailure('google_outbox_failed');
    }
   }
 
@@ -2242,7 +2244,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await reconcileWatchChannels(env, row.connection_id, row.user_id);
    } catch {
-    /* Isolated per connection */
+    recordStagingFailure('google_watch_failed');
    }
   }
 
@@ -2267,7 +2269,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await runConnectionSync(env, row.id);
    } catch {
-    /* Recorded on connection row */
+    recordStagingFailure('google_sync_failed');
    }
   }
  } finally {

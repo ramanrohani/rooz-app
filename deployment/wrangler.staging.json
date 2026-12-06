@@ -7,8 +7,14 @@
   ],
   "workers_dev": true,
   "keep_vars": false,
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {"enabled": true, "invocation_logs": false},
+    "traces": {"enabled": false}
+  },
   "secrets": {
-    "required": ["MAIL_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"]
+    "required": ["MAIL_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_TOKEN_ENCRYPTION_KEY"]
   },
   "assets": {
     "directory": "../dist/client"
@@ -17,7 +23,8 @@
     "AUTH_MODE": "multiuser",
     "APP_ENV": "staging",
     "APP_ORIGIN": "https://therealraman.shop",
-    "MAIL_FROM": "Rooz <no-reply@therealraman.shop>"
+    "MAIL_FROM": "Rooz <no-reply@therealraman.shop>",
+    "GOOGLE_REDIRECT_URI": "https://therealraman.shop/api/google-calendar/callback"
   },
   "d1_databases": [
     {
