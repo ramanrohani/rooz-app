@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {importTestBundle} from './helpers/coverage.mjs';
+import {assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
+import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
+import {database} from './helpers/d1.mjs';
+
+const migrations='staging-migrations';
+const deletionMigration='0011_account_deletion.sql';
+const oldSchema=(sql)=>{
+ sql.exec('CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
+ const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
+ for(const file of files){
+  sql.exec(readFileSync(join(migrations,file),'utf8'));
+  sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(file);
+ }
+};
+const applyDeletion=(sql)=>{
+ sql.exec(readFileSync(join(migrations,deletionMigration),'utf8'));
+ sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(deletionMigration);
+};
+
+test('release readiness accepts additive 0011 with 0009 deferred and rejects an incomplete schema',()=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  oldSchema(sql);
+  sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run('synthetic','old@example.test','Test','synthetic');
+  sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').run('existing-session','synthetic',1800000000000);
+  const pending=sql.prepare(readinessQuery).get();
+  assert.throws(()=>assertMigrationPending({...pending,deletion_table:1}));
+  assert.throws(()=>assertMigrationReadiness(pending));
+  assert.doesNotThrow(()=>assertMigrationPending(pending));
+  assert.throws(()=>assertMigrationPending(null));
+  applyDeletion(sql);
+  assert.throws(()=>assertMigrationPending(sql.prepare(readinessQuery).get()));
+  assert.doesNotThrow(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
+  assert.equal(sql.prepare('SELECT email FROM mu_users').get().email,'old@example.test');
+  assert.deepEqual({...sql.prepare('SELECT hash,user_id,expires FROM mu_sessions').get()},{hash:'existing-session',user_id:'synthetic',expires:1800000000000});
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,0);
+  sql.exec('DROP INDEX mu_account_deletions_due');
+  assert.throws(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
+ }finally{sql.close()}
+});
+
+test('recovery CLI scrubs a file-backed isolated backup from an independent ledger',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'rooz-recovery-'));
+ const backup=join(dir,'staging-copy.sqlite'),ledger=join(dir,'ledger.json');
+ const deleted='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ try{
+  const sql=new DatabaseSync(backup);
+  try{
+   oldSchema(sql);
+   for(const [id,email] of [[deleted,'deleted@example.test'],['partner','partner@example.test']]){
+    sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,email,'Synthetic','synthetic');
+    sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,1)').run(id,id);
+   }
+   applyDeletion(sql);
+  }finally{sql.close()}
+  writeFileSync(ledger,JSON.stringify([{user_id:deleted,receipt_hash:'d'.repeat(64),deleted_at:1800000000000}]));
+  const scrub=spawnSync(process.execPath,['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',backup,ledger],{encoding:'utf8'});
+  assert.equal(scrub.status,0,scrub.stderr);
+  const result=new DatabaseSync(backup,{readOnly:true});
+  try{
+   assert.deepEqual(result.prepare('SELECT id FROM mu_users').all().map(x=>x.id),['partner']);
+   assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),['partner']);
+   assert.equal(result.prepare('SELECT state FROM mu_account_deletions').get().state,'manual_revoke');
+   assert.equal(result.prepare('PRAGMA foreign_key_check').all().length,0);
+  }finally{result.close()}
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+
+test('health is private, verifies readiness and validates deployment revision',async()=>{
+ const {stagingHealth,monitorStagingJob}=await importTestBundle("export * from './lib/staging-health'; export * from './lib/staging-monitoring';");
+ const {db,sql}=database();
+ try{
+  const env={DB:db,APP_ORIGIN:'https://therealraman.shop',GOOGLE_REDIRECT_URI:'https://therealraman.shop/api/google-calendar/callback',
+   GOOGLE_CLIENT_ID:'synthetic',GOOGLE_CLIENT_SECRET:'synthetic',GOOGLE_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64url'),
+   ROOZ_RELEASE_SHA:'b'.repeat(40)};
+  const ok=await stagingHealth(env);
+  assert.equal(ok.status,200);
+  assert.equal(ok.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true});
+  const unconfigured=await stagingHealth({...env,GOOGLE_CLIENT_SECRET:undefined,ROOZ_RELEASE_SHA:'private input'});
+  assert.equal(unconfigured.status,503);
+  assert.equal((await unconfigured.json()).revision,null);
+  sql.exec('DROP TABLE mu_account_deletions');
+  const pending=await stagingHealth(env);
+  assert.equal(pending.status,503);
+  const body=await pending.json();
+  assert.equal(body.accountDeletion,false);
+  assert.equal(JSON.stringify(body).includes('mu_account_deletions'),false);
+  const saved=console.error,events=[];
+  console.error=(event)=>events.push(event);
+  try{await monitorStagingJob('google_calendar',async()=>{throw Error('private input')})}finally{console.error=saved}
+  assert.deepEqual(events,[{component:'rooz-staging',event:'scheduled_failed',job:'google_calendar'}]);
+ }finally{sql.close()}
+});
+
+test('staging Worker routes account requests and keeps exceptions and scheduled jobs isolated',async t=>{
+ const {default:worker}=await importTestBundle("export {default} from './worker/index';",{
+  define:{'import.meta.env.DEV':'false'},
+  plugins:[{name:'staging-framework-fixture',setup(build){
+   build.onResolve({filter:/^vinext\/server\/fetch-handler$/},()=>({path:'framework',namespace:'staging-test'}));
+   build.onLoad({filter:/^framework$/,namespace:'staging-test'},()=>({contents:`export default {async fetch(request){
+    if(new URL(request.url).searchParams.has('fixture_error'))throw Error('synthetic framework private detail');
+    return new Response('Synthetic framework response');
+   }};`}));
+  }}],
+ });
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const origin='https://therealraman.shop';
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin};
+ const pending=[];
+ const context={waitUntil(work){pending.push(work)}};
+ const events=[];
+ t.mock.method(console,'warn',event=>events.push(event));
+ t.mock.method(console,'info',event=>events.push(event));
+ const request=(path,options={},settings=env)=>worker.fetch(new Request(origin+path,options),settings,context);
+ const data=(payload)=>({method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ assert.equal((await request('/health')).status,503);
+ assert.match(await (await request('/')).text(),/Roozama/);
+ assert.equal((await request('/data-deletion')).status,200);
+ const receipt=await request('/account/deletion');
+ assert.equal(receipt.status,200);
+ assert.equal(receipt.headers.get('referrer-policy'),'no-referrer');
+ const script=await request('/account/deletion.js');
+ assert.match(script.headers.get('content-type'),/javascript/);
+ assert.equal((await request('/api/account/export',data({password:'synthetic'}))).status,401);
+ assert.equal((await request('/api/account/export',data({password:'x'.repeat(3000)}))).status,413);
+ const malformedDB={prepare(){throw new RangeError('synthetic range detail')}};
+ const bad=await request('/api/account/deletion-status',data({receipt:'a'.repeat(64)}),{...env,DB:malformedDB});
+ assert.equal(bad.status,400);
+ const failedDB={prepare(){throw Error('synthetic database private detail')}};
+ const failed=await request('/api/account/deletion-status',data({receipt:'a'.repeat(64)}),{...env,DB:failedDB});
+ assert.equal(failed.status,500);
+ assert.doesNotMatch(await failed.text(),/private detail/);
+ const framework=await request('/other?fixture_error=1');
+ assert.equal(framework.status,500);
+ assert.doesNotMatch(await framework.text(),/private detail/);
+ await worker.scheduled({},env,context);
+ await Promise.all(pending);
+ assert.ok(events.some(event=>event?.event==='application_exception'));
+ assert.deepEqual(events.filter(event=>event?.event==='scheduled_complete').map(event=>event.job).sort((a,b)=>a.localeCompare(b)),
+  ['account_deletion','google_calendar','telegram']);
+});
+
+test('local deployment is rejected before Wrangler can run',()=>{
+ const result=spawnSync(process.execPath,['deployment/deploy-staging.mjs'],{
+  encoding:'utf8',env:{...process.env,GITHUB_ACTIONS:'false'},
+ });
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/Use the verified GitHub Actions deployment workflow/);
+});
+
+test('CodeQL release gate fails closed and ignores neither existing nor suppressed High findings',()=>{
+ const report=(severity,results=[{ruleId:'js/example',baselineState:'unchanged',suppressions:[{kind:'external'}]}])=>({
+  runs:[{tool:{driver:{name:'CodeQL',rules:[{id:'js/example',properties:{'security-severity':severity}}]}},
+   results,invocations:[{executionSuccessful:true}]}],
+ });
+ assert.doesNotThrow(()=>assertCodeqlRelease([report('6.9')]));
+ assert.throws(()=>assertCodeqlRelease([report('7.0')]),/High or Critical/);
+ assert.throws(()=>assertCodeqlRelease([report('9.5')]),/High or Critical/);
+ const uploaded=report('7.0');
+ delete uploaded.runs[0].invocations;
+ assert.throws(()=>assertCodeqlRelease([uploaded]),/High or Critical/);
+ assert.throws(()=>assertCodeqlRelease([report('invalid',[{ruleId:'js/unknown'}])]),/without rule metadata/);
+ assert.throws(()=>assertCodeqlRelease([]),/No complete CodeQL/);
+ const incomplete=report('5.0',[]);
+ incomplete.runs[0].invocations[0].executionSuccessful=false;
+ assert.throws(()=>assertCodeqlRelease([incomplete]),/No complete CodeQL/);
+});

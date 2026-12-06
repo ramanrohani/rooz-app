@@ -4,11 +4,12 @@ import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
+import {coverageSource} from './helpers/coverage.mjs';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
-  writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+  writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
  const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));sql.exec(readFileSync('staging-migrations/0003_telegram_drafts.sql','utf8'));sql.exec(readFileSync('staging-migrations/0004_period_cycles.sql','utf8'));sql.exec(readFileSync('staging-migrations/0007_smart_goals.sql','utf8'));
  const db={
@@ -30,14 +31,16 @@ try{
  const mail=new Map(),updates=[];let messages=[],mailCount=0;
  globalThis.fetch=async(url,init)=>{
   const body=JSON.parse(init.body);
-  if(url.includes('resend.com')){
+  const destination=new URL(url);
+  const isMail=destination.origin==='https://api.resend.com';
+  if(isMail){
    assert.equal(url,'https://api.resend.com/emails');assert.equal(init.method,'POST');
    assert.equal(init.headers.Authorization,'Bearer '+env.MAIL_API_KEY);assert.equal(body.from,env.MAIL_FROM);
    if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
   if(url.endsWith('/getUpdates')){assert.deepEqual(body.allowed_updates,['message','callback_query']);return Response.json({ok:true,result:updates.splice(0,body.limit)})}
-  return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:{}});
+  return Response.json(isMail?{id:'mail'}:{ok:true,result:{}});
  };
  const request=(path,body,cookie='',method='POST')=>new Request('https://staging.test'+path,{method,headers:{Origin:'https://staging.test','Content-Type':'application/json',Cookie:cookie,...(body?{}:{})},...(body?{body:JSON.stringify(body)}:{})});
  async function auth(action,body,cookie=''){return authRequest(request('/api/auth/'+action,body,cookie),env)}
@@ -455,6 +458,25 @@ try{
  assert.ok(failures.some(line=>line.includes('409')));
  assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-last-poll-error'").get().count,409);
  assert.equal(sql.prepare("SELECT expires FROM mu_limits WHERE key='telegram-lease'").get().expires,0);
+ assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").get().count,1120);
+ const priorWarn=console.warn,diagnostics=[];
+ console.warn=(label,fields)=>{if(label==='Staging Telegram polling failure')diagnostics.push(fields)};
+ try{
+  globalThis.fetch=async(url,init)=>{
+   if(!url.endsWith('/getUpdates'))return previousFetch(url,init);
+   throw new DOMException('Synthetic private diagnostic must remain out of logs','TimeoutError');
+  };
+  await runTelegramMulti(env);
+  globalThis.fetch=async(url,init)=>url.endsWith('/getUpdates')?new Response('Synthetic non-JSON response',{status:502}):previousFetch(url,init);
+  await runTelegramMulti(env);
+  globalThis.fetch=async(url,init)=>url.endsWith('/getUpdates')?Response.json({ok:false},{status:409}):previousFetch(url,init);
+  await runTelegramMulti(env);
+ }finally{globalThis.fetch=previousFetch;console.warn=priorWarn}
+ assert.deepEqual(diagnostics,[
+  {stage:'fetch',httpStatus:null,timedOut:true},
+  {stage:'decode',httpStatus:502,timedOut:false},
+  {stage:'telegram_response',httpStatus:409,timedOut:false},
+ ]);
  assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").get().count,1120);
  updates.push({update_id:1120,message:{chat:{id:333,type:'private'},from:{id:333},text:'سلام',date:Math.floor(Date.now()/1000)-3}});
  await runTelegramMulti(env);

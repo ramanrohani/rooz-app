@@ -5,7 +5,7 @@ import {coupleFor} from './multiuser-data';
 import {rateLimit,type MultiEnv} from './multiuser-auth';
 
 type Send=(method:string,body:any)=>Promise<any>;
-type Pending={action_type:'event_edit'|'event_delete'|'event_proposal'|'task_edit'|'task_delete'|'snooze';record_id:string;revision:number;replacement?:any;waiting?:boolean;text?:string;minutes?:number};
+type Pending={action_type:'event_edit'|'event_delete'|'event_proposal'|'task_edit'|'task_delete'|'snooze';record_id:string;revision:number;replacement?:any;waiting?:boolean;text?:string;minutes?:number;source_record_id?:string};
 type CreateFlow={action_type:'create_event';step:'date'|'date_text'|'time'|'time_text'|'title'|'reminder';date?:string;start?:string;title?:string};
 const say=(send:Send,chat:string,text:string,buttons?:any[][])=>send('sendMessage',{chat_id:chat,text,...(buttons?{reply_markup:{inline_keyboard:buttons}}:{})});
 const dateOf=(s:string)=>quickParse('ساعت ۱۲ ظهر برنامه '+s);
@@ -173,7 +173,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
    const due=Date.now()+(p.minutes||10)*60000,token=crypto.randomUUID().replaceAll('-','');
    const result=await db.batch([
     db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=2 AND expires>? RETURNING id').bind(id,user,chatId,Date.now()),
-    db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) SELECT ?,?,?,?,?,3 WHERE changes()=1').bind(token,user,chatId,JSON.stringify({action_type:'snooze_due',text:String(p.text||'').slice(0,1500),due}),due+86400000)
+    db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) SELECT ?,?,?,?,?,3 WHERE changes()=1').bind(token,user,chatId,JSON.stringify({action_type:'snooze_due',text:String(p.text||'').slice(0,1500),due,source_record_id:p.source_record_id||p.record_id}),due+86400000)
    ]);
    await say(send,chatId,result[1].meta.changes?`${p.minutes||10} دقیقه دیگر دوباره یادآوری می‌کنم.`:'این درخواست قبلاً انجام شده است.');return true;
   }

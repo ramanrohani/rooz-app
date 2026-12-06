@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import {recordStagingFailure} from './staging-monitoring';
 import {
  appOrigin,
  currentUser,
@@ -139,7 +140,7 @@ function safeSettingsRedirect(env: GoogleCalendarEnv, statusParam: string): Resp
 
 function computeBackoffMs(attempts: number): number {
  const base = Math.min(30 * 60_000, 15_000 * Math.pow(2, Math.max(0, attempts - 1)));
- const jitter = (crypto.getRandomValues(new Uint32Array(1))[0] % 5000);
+ const jitter = Math.floor(Math.random() * 5000);
  return base + jitter;
 }
 
@@ -163,7 +164,7 @@ async function fetchWithControlledRetry(
    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
     attempt++;
     const retryHeader = Number(res.headers.get('Retry-After') || '0');
-    const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + (crypto.getRandomValues(new Uint32Array(1))[0] % 150);
+     const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 150);
     await sleep(delay);
     continue;
    }
@@ -171,7 +172,7 @@ async function fetchWithControlledRetry(
   } catch (err) {
    if (attempt < maxRetries) {
     attempt++;
-    await sleep(200 * attempt + (crypto.getRandomValues(new Uint32Array(1))[0] % 120));
+     await sleep(200 * attempt + Math.floor(Math.random() * 120));
     continue;
    }
    throw new GoogleApiError(503, 'NETWORK_ERROR', 'ارتباط با سرویس تقویم گوگل برقرار نشد؛ اتصال شبکه را بررسی کن.', true);
@@ -197,6 +198,47 @@ async function revokeGoogleTokenBestEffort(token: string): Promise<boolean> {
  } catch {
   return false;
  }
+}
+
+export async function cleanupDeletedGoogleAccount(env:GoogleCalendarEnv,job:{
+ user_id:string; access_token_enc:string; refresh_token_enc:string; channels:string; attempts:number;
+}){
+ const read=async(cipher:string,purpose:'access_token'|'refresh_token')=>
+  cipher?decryptSecret(cipher,env.GOOGLE_TOKEN_ENCRYPTION_KEY,job.user_id,purpose).catch(()=>''):'';
+ const refresh=await read(job.refresh_token_enc,'refresh_token');
+ let access=await read(job.access_token_enc,'access_token');
+ const channels=JSON.parse(job.channels) as {id:string;resourceId:string}[];
+ // A watch may outlive the access token. Refresh only for stopping watches.
+ if(channels.length&&refresh&&env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET){
+  try{
+   const response=await fetchWithControlledRetry(GOOGLE_TOKEN_ENDPOINT,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({
+     grant_type:'refresh_token',refresh_token:refresh,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,
+    }).toString(),
+   },0);
+   if(response.ok){
+    const data=await response.json() as {access_token?:string};
+    access=data.access_token||access;
+   }
+  }catch{ /* Try the last stored access token. */ }
+ }
+ let stopped=!channels.length||!!access;
+ for(let i=0;access&&i<channels.length;i+=5){
+  const outcomes=await Promise.all(channels.slice(i,i+5).map(async channel=>{
+   try{
+    const response=await fetchWithControlledRetry(GOOGLE_CALENDAR_API+'/channels/stop',{
+     method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify(channel),
+    },0);
+    return response.ok||[404,410].includes(response.status);
+   }catch{return false}
+  }));
+  stopped=stopped&&outcomes.every(Boolean);
+ }
+ const token=refresh||access;
+ // Keep credentials for a bounded retry if some watches could not be stopped.
+ if(!stopped&&job.attempts<3)return false;
+ const revoked=token?await revokeGoogleTokenBestEffort(token):!job.refresh_token_enc&&!job.access_token_enc;
+ return stopped&&revoked;
 }
 
 async function getValidAccessToken(
@@ -1516,6 +1558,7 @@ export async function flushConnectionOutbox(
   }
  }
 
+ if(failed)recordStagingFailure('google_outbox_failed');
  return { processed, conflicts, failed };
 }
 
@@ -2143,7 +2186,7 @@ export async function googleCalendarWebhook(
  if(!claimed.meta.changes)return reply({ok:true,duplicate:true});
 
  const syncTask = runConnectionSync(env, channel.connection_id).catch(() => {
-  /* Failure is recorded on mu_gcal_connections and retried by bounded Cron. */
+  recordStagingFailure('google_sync_failed');
  });
  if (ctx?.waitUntil) {
   ctx.waitUntil(syncTask);
@@ -2186,7 +2229,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await flushConnectionOutbox(env, row.connection_id, 10);
    } catch {
-    /* Isolated per connection */
+    recordStagingFailure('google_outbox_failed');
    }
   }
 
@@ -2201,7 +2244,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await reconcileWatchChannels(env, row.connection_id, row.user_id);
    } catch {
-    /* Isolated per connection */
+    recordStagingFailure('google_watch_failed');
    }
   }
 
@@ -2226,7 +2269,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
    try {
     await runConnectionSync(env, row.id);
    } catch {
-    /* Recorded on connection row */
+    recordStagingFailure('google_sync_failed');
    }
   }
  } finally {

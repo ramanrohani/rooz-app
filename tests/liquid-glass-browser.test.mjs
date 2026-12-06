@@ -58,6 +58,7 @@ try{
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='on');
   await page.getByRole('button',{name:'ذخیره ظاهر در حساب'}).click();
+  await page.getByText('تنظیمات ذخیره شد.',{exact:true}).waitFor();
   assert.equal(preference.theme,'light');assert.equal(preference.glassEnabled,true);assert.equal(preference.glassIntensity,80);assert.equal(preference.glassBlur,70);assert.equal(preference.reflectionIntensity,65);assert.equal(preference.motionIntensity,75);
   await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('html').getAttribute('data-appearance'),'glass');
   await page.locator('.header-settings').click();
@@ -65,6 +66,7 @@ try{
   await page.getByRole('switch',{name:'حرکت خودکار نور'}).uncheck();
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');
   await page.getByRole('button',{name:'بازنشانی تنظیمات ظاهر'}).click();
+  await page.getByText('تنظیمات ظاهر بازنشانی شد.',{exact:true}).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-appearance'),'normal');
   assert.equal(await page.locator('html').getAttribute('data-theme'),'green');
   assert.deepEqual(errors,[]);

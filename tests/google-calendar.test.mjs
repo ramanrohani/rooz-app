@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {build} from 'esbuild';
+import {importTestBundle} from './helpers/coverage.mjs';
 import {database} from './helpers/d1.mjs';
 
-const {outputFiles} = await build({
- stdin:{contents:`export * from './lib/google-calendar';
+const api=await importTestBundle(`export * from './lib/google-calendar';
  export * from './lib/google-calendar-crypto'; export * from './lib/google-calendar-events';
- export * from './lib/multiuser-auth'; export * from './lib/multiuser-data';`,resolveDir:process.cwd()},
- bundle:true,platform:'node',format:'esm',write:false,
-});
-const api = await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+ export * from './lib/multiuser-auth'; export * from './lib/multiuser-data';`);
 const key = api.toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 const origin = 'https://staging.test';
 const path = '/api/google-calendar/';

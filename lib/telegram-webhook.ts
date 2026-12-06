@@ -47,15 +47,15 @@ export async function telegramWebhook(req:Request,env:MultiEnv):Promise<Response
    await processTelegramIncoming(env,incoming,ack,'webhook');
    const done=await db.prepare("UPDATE mu_telegram_updates SET status='done',lease_until=0,completed_at=? WHERE update_id=? AND owner=? AND status='processing'").bind(Date.now(),id,owner).run();
    if(!done.meta.changes)throw Error('UPDATE_CLAIM_LOST');
-   console.info('Telegram webhook timing',JSON.stringify({updateId:id,durationMs:Date.now()-startedAt,status:200}));
+   console.info('Telegram webhook timing',JSON.stringify({durationMs:Date.now()-startedAt,status:200}));
    return reply({ok:true});
   }catch(error){
-   try{await db.prepare("UPDATE mu_telegram_updates SET status='retry',lease_until=0 WHERE update_id=? AND owner=? AND status='processing'").bind(id,owner).run()}catch{console.error('Telegram webhook claim recovery failed',id)}
-   console.error('Telegram webhook processing failed',JSON.stringify({updateId:id,durationMs:Date.now()-startedAt,code:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?error.message:'PROCESSING_ERROR'}));
+   try{await db.prepare("UPDATE mu_telegram_updates SET status='retry',lease_until=0 WHERE update_id=? AND owner=? AND status='processing'").bind(id,owner).run()}catch{console.error('Telegram webhook claim recovery failed')}
+   console.error('Telegram webhook processing failed',JSON.stringify({durationMs:Date.now()-startedAt,code:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?error.message:'PROCESSING_ERROR'}));
    return reply({error:'Retry later'},503);
   }
  }catch{
-  console.error('Telegram webhook D1 unavailable',id);
+  console.error('Telegram webhook D1 unavailable');
   return reply({error:'Retry later'},503);
  }
 }

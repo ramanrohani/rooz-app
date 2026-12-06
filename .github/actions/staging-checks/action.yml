@@ -1,0 +1,26 @@
+name: Staging release checks
+description: Verify the checked-out revision without deployment credentials
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22.22.0
+        cache: npm
+    - shell: bash
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - shell: bash
+      run: |
+        npm run typecheck
+        npm run lint
+        npm test
+        node deployment/scan-git-secrets.mjs
+        npm audit --audit-level=high
+        npm run build
+        node deployment/smoke-built-worker.mjs
+        npx --no-install wrangler deploy --dry-run --config deployment/wrangler.staging.json --outdir "$RUNNER_TEMP/rooz-dry-run"
+    - shell: bash
+      run: |
+        npx --no-install playwright install --with-deps chromium webkit
+        npm run test:browser
+        npm run test:browser:webkit

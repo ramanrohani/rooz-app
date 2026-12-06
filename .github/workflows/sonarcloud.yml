@@ -2,7 +2,7 @@ name: SonarCloud
 
 on:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**']
+    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**', '!codex/issue-27-staging-release']
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -16,8 +16,9 @@ concurrency:
 
 jobs:
   scan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: SonarCloud analysis
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -38,7 +39,8 @@ jobs:
         run: |
           npm run typecheck --if-present
           npm run lint
-          npm test --if-present
+          npx --no-install playwright install --with-deps chromium
+          npm run test:coverage
 
       - name: SonarCloud scan
         uses: SonarSource/sonarqube-scan-action@v6
@@ -46,5 +48,6 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >-
-            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || github.repository_owner }}
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || github.repository }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'ramanrohani' }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'ramanrohani_rooz-app' }}
+            -Dsonar.qualitygate.wait=true

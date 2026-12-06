@@ -11,8 +11,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
 
 jobs:
   verify:
@@ -31,6 +29,7 @@ jobs:
       - run: npm run lint
       - run: npm test --if-present
       - run: npm run build
+      - run: npm audit --audit-level=high
       - name: Run browser tests when configured
         shell: bash
         env:
@@ -71,12 +70,12 @@ jobs:
           fetch-depth: 0
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
           build-mode: none
 
       - name: Analyze with CodeQL
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: /language:javascript-typescript
