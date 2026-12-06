@@ -11,6 +11,7 @@ export function appOrigin(env:MultiEnv){
 }
 export const randomToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
 export const digest=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
+const randomInt=(maxExclusive:number)=>{const limit=Math.floor(0x100000000/maxExclusive)*maxExclusive;const buf=new Uint32Array(1);do{crypto.getRandomValues(buf);}while(buf[0]>=limit);return buf[0]%maxExclusive;};
 export const reply=(body:unknown,status=200,headers:Record<string,string>={})=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',...headers}});
 export function passwordHash(password:string,salt=randomToken()):Promise<string>{
  return new Promise((resolve,reject)=>nodeScrypt(password,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024},(error,key)=>error?reject(error):resolve('scrypt:'+salt+':'+key.toString('hex'))));
@@ -93,7 +94,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   if(existing&&existing.resend_after>now)return reply({error:'برای ارسال مجدد کد یک دقیقه صبر کن.'},429);
   const known=await env.DB.prepare('SELECT id FROM mu_users WHERE email=?').bind(email).first();
   const generic=()=>reply({ok:true,message:'اگر ایمیل قابل ثبت‌نام باشد، کد ارسال می‌شود.'});
-  const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
+  const code=String(randomInt(1_000_000)).padStart(6,'0');
   const hash=await digest(mailKey+':'+email+':'+code);
   await env.DB.prepare('INSERT INTO mu_signup_codes(email,code_hash,expires,attempts,resend_after,verified_hash,verified_until) VALUES(?,?,?,?,?,NULL,NULL) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires,attempts=0,resend_after=excluded.resend_after,verified_hash=NULL,verified_until=NULL').bind(email,hash,now+600000,0,now+60000).run();
   if(!known)await deliver(email,appOrigin(env),code);

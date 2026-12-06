@@ -137,9 +137,16 @@ function safeSettingsRedirect(env: GoogleCalendarEnv, statusParam: string): Resp
  });
 }
 
+function randomInt(maxExclusive: number): number {
+ const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+ const buf = new Uint32Array(1);
+ do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+ return buf[0] % maxExclusive;
+}
+
 function computeBackoffMs(attempts: number): number {
  const base = Math.min(30 * 60_000, 15_000 * Math.pow(2, Math.max(0, attempts - 1)));
- const jitter = (crypto.getRandomValues(new Uint32Array(1))[0] % 5000);
+ const jitter = randomInt(5000);
  return base + jitter;
 }
 
@@ -163,7 +170,7 @@ async function fetchWithControlledRetry(
    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
     attempt++;
     const retryHeader = Number(res.headers.get('Retry-After') || '0');
-    const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + (crypto.getRandomValues(new Uint32Array(1))[0] % 150);
+    const delay = retryHeader > 0 && retryHeader <= 5 ? retryHeader * 1000 : 250 * Math.pow(2, attempt - 1) + randomInt(150);
     await sleep(delay);
     continue;
    }
@@ -171,7 +178,7 @@ async function fetchWithControlledRetry(
   } catch (err) {
    if (attempt < maxRetries) {
     attempt++;
-    await sleep(200 * attempt + (crypto.getRandomValues(new Uint32Array(1))[0] % 120));
+    await sleep(200 * attempt + randomInt(120));
     continue;
    }
    throw new GoogleApiError(503, 'NETWORK_ERROR', 'ارتباط با سرویس تقویم گوگل برقرار نشد؛ اتصال شبکه را بررسی کن.', true);

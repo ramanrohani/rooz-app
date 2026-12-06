@@ -30,14 +30,14 @@ try{
  const mail=new Map(),updates=[];let messages=[],mailCount=0;
  globalThis.fetch=async(url,init)=>{
   const body=JSON.parse(init.body);
-  if(url.includes('resend.com')){
+  if(new URL(url).hostname==='api.resend.com'){
    assert.equal(url,'https://api.resend.com/emails');assert.equal(init.method,'POST');
    assert.equal(init.headers.Authorization,'Bearer '+env.MAIL_API_KEY);assert.equal(body.from,env.MAIL_FROM);
    if(body.text.startsWith('کد تأیید'))mail.set(body.to[0],body.text.match(/\d{6}/)[0]);else{assert.equal(new URL(body.text.split('\n')[1]).origin,env.APP_ORIGIN);mail.set(body.to[0],body.text.split('\n')[1])};mailCount++;
   }
   if(url.endsWith('/sendMessage'))messages.push(body);
   if(url.endsWith('/getUpdates')){assert.deepEqual(body.allowed_updates,['message','callback_query']);return Response.json({ok:true,result:updates.splice(0,body.limit)})}
-  return Response.json(url.includes('resend.com')?{id:'mail'}:{ok:true,result:{}});
+  return Response.json(new URL(url).hostname==='api.resend.com'?{id:'mail'}:{ok:true,result:{}});
  };
  const request=(path,body,cookie='',method='POST')=>new Request('https://staging.test'+path,{method,headers:{Origin:'https://staging.test','Content-Type':'application/json',Cookie:cookie,...(body?{}:{})},...(body?{body:JSON.stringify(body)}:{})});
  async function auth(action,body,cookie=''){return authRequest(request('/api/auth/'+action,body,cookie),env)}

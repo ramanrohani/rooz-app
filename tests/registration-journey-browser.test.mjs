@@ -48,7 +48,7 @@ try{
     const user=await currentUser(cookie,env);response=!user?new Response('Guest landing',{headers:{'Content-Type':'text/html'}}):await needsOnboarding(env,user.id)?Response.redirect(origin+'/onboarding',302):new Response(html('app'),{headers:{'Content-Type':'text/html'}});
    }else response=new Response('',{status:404});
    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
-  }catch(error){console.error('Synthetic journey server error',error);res.writeHead(500);res.end(String(error))}
+  }catch(error){console.error('Synthetic journey server error');res.writeHead(500);res.end('Internal test server error')}
  });
  await new Promise(resolve=>server.listen(0,'localhost',resolve));origin='http://localhost:'+server.address().port;
  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
