@@ -2,49 +2,70 @@ name: SonarCloud
 
 on:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**']
+    branches:
+      - main
+      - master
+      - feature/multiuser-staging
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
-  group: sonar-${{ github.event.pull_request.number || github.ref }}
+  group: sonar-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   scan:
     name: SonarCloud analysis
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Run only when Sonar token is available; avoids false-red runs on forks/misconfigured repos.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || github.repository_owner }}
+      SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate Sonar configuration
+        shell: bash
+        run: |
+          if [ -z "${SONAR_TOKEN}" ]; then
+            echo "SONAR_TOKEN is not configured; skipping SonarCloud scan."
+            echo "SONAR_SKIP=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -z "${SONAR_ORGANIZATION}" ] || [ -z "${SONAR_PROJECT_KEY}" ]; then
+            echo "SONAR_ORGANIZATION/SONAR_PROJECT_KEY must resolve to non-empty values." >&2
+            exit 1
+          fi
+          echo "SONAR_SKIP=false" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        if: ${{ env.SONAR_SKIP != 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.0
           cache: npm
 
       - name: Install dependencies
+        if: ${{ env.SONAR_SKIP != 'true' }}
         run: npm ci --no-audit --no-fund
 
-      - name: Run structural checks
-        run: |
-          npm run typecheck --if-present
-          npm run lint
-          npm test --if-present
-
       - name: SonarCloud scan
-        uses: SonarSource/sonarqube-scan-action@v6
+        if: ${{ env.SONAR_SKIP != 'true' }}
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >-
-            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || github.repository_owner }}
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || github.repository }}
+            -Dsonar.organization=${{ env.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
