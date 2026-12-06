@@ -1,0 +1,75 @@
+# Roozama Task 07 — Google Calendar
+
+## 1. Architecture
+
+Recovered the implementation from the working tree on `feature/multiuser-staging` at `26e6c1d`. The handoff described a local commit, but Git showed the integration as pending changes. The Staging Worker serves the Google endpoints and runs a separate sync job. Settings uses the existing app and theme system.
+
+## 2. OAuth
+
+Authorization code flow uses PKCE S256. A hashed, expiring, single-use state binds the request to a Roozama account and session. The callback uses the exact Staging URI, verifies scopes, and preserves an existing refresh token on reconnect when Google omits a replacement. The app issues its existing sign-in cookie independently of Google OAuth.
+
+## 3. Environment
+
+Staging Worker bindings are `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and `GOOGLE_TOKEN_ENCRYPTION_KEY`. The callback is `https://therealraman.shop/api/google-calendar/callback`. Store values through the Worker secret mechanism so deploys preserve them.
+
+## 4. Encryption
+
+AES-256-GCM uses a random IV and authenticated context bound to user and token purpose. The same mechanism protects the PKCE verifier. Tests cover tampering, cross-user and cross-purpose decryption, and malformed keys.
+
+## 5. Database migration
+
+`0010_google_calendar.sql` adds six Staging tables for OAuth state, tokens, calendars, event mappings, the outbox, and watch channels. The migration loads in the SQLite fixture. The remote migration requires a separate Staging operation.
+
+## 6. Synchronization
+
+Users choose import only, export only, or two way. Imported events use incremental tokens, and HTTP 410 starts a replacement scan. A scan must reach the final token before it can reconcile deletions. Outbox discovery skips records already queued, and a failed remote lookup stops the create. Ambiguous create failures retry through the outbox, starting with a lookup. Temporary sync errors can retry with a still-valid access token.
+
+## 7. Conflicts
+
+Remote ETags guard writes. HTTP 412 keeps both versions, and conflict resolution uses the captured remote ETag for the next update or delete. A later remote edit keeps the conflict open. Google copies of goal sessions cannot overwrite Roozama progress or become ordinary local events during resolution.
+
+## 8. Smart Goals
+
+Opaque imported events contribute to scheduling conflicts. Transparent events do not block scheduling. Scheduled goal sessions export after opt-in, and the export omits private notes. Roozama remains authoritative for the goal session and its history.
+
+## 9. Couple privacy
+
+Imported events start with busy-only visibility. The partner response masks titles and notes, omits Google metadata from busy records, and skips transparent events. Cycle Tracker records are excluded from eligible calendar exports. Couple invitation and Telegram delivery infrastructure retain their existing handlers.
+
+## 10. Settings screenshots
+
+The [screenshot directory](docs/google-calendar-screenshots/) contains all 24 theme and appearance combinations at 390 px, a desktop example, and the disconnect dialog. Representative images use synthetic data. [Black Normal](docs/google-calendar-screenshots/390-black-normal.png), [Light Glass](docs/google-calendar-screenshots/390-light-glass.png), [desktop](docs/google-calendar-screenshots/1366-light-glass.png), [disconnect](docs/google-calendar-screenshots/390-disconnect.png).
+
+## 11. Automated results
+
+`npm run typecheck`, `npm run lint`, `npm test` (28 passed), and `npm run build` passed locally. Lint reported zero new errors. The focused Google and Solo tests passed again after adding recurrence exception and disconnect assertions. The full Chromium run passed all seven suites. The Google Calendar suite covered 320, 375, 390, 430, and 1366 px across 12 themes and both appearance modes. The Playwright WebKit executable was absent locally. `git diff --cached --check` passed, and the secret scan found zero findings over 1,016 inspected objects from the Git index and history.
+
+## 12. Google OAuth verification readiness
+
+The test harness uses synthetic accounts, synthetic calendars, SQLite, and a mocked Google API. The live consent flow requires a Google OAuth test user and completed Staging configuration. Public OAuth verification and real provider behavior remain pending.
+
+## 13. Owner actions
+
+Set the four Worker bindings and apply migration `0010` to `rooz-staging`. Confirm that Google lists the exact callback and the intended Google test account. Use a disposable calendar to approve consent, verify import/export and conflict handling, and verify both disconnect options.
+
+## 14. Source revision
+
+Recovery base was `26e6c1d`. Implementation, regression tests, and screenshots are in `e52caa4`. This report is a separate documentation commit.
+
+## 15. Deployment
+
+The Staging branch push triggers the existing Cloudflare workflow. Before delivery, Staging `/health` returned HTTP 200 with `environment=staging` and no Google Calendar readiness field. That baseline does not identify the Worker commit or verify the migration.
+
+## 16. Live verification
+
+Live provider consent, callback, synchronization, watch notifications, and revocation require the Staging migration, Worker bindings, and a synthetic Google test calendar. The local suites exercise these interfaces with fixtures. Production was untouched.
+
+## 17. Limits
+
+Advanced recurrence rules may require edits in Google. Imports use an initial rolling window and a bounded page scan. The local suites do not establish cross-isolate behavior on remote D1, provider rate limits, or WebKit layout.
+
+## 18. Security follow-up
+
+Review the least-privilege scopes and test the published privacy and data-deletion terms during Google’s OAuth review. Before wider testing, check key backup and rotation procedures, watch renewal on Staging, and concurrent writes against a disposable calendar.
+
+**خلاصهٔ فارسی:** پیاده‌سازی موجود بازیابی و آزمون‌های Google Calendar اضافه شد. اصلاحات از حذف رویداد پس از دریافت فهرست ناقص، ثبت تکراری ارسال و بازنویسی بدون بررسی نسخه جلوگیری می‌کنند. تأیید زندهٔ OAuth و همگام‌سازی به مهاجرت، تنظیمات Worker و رضایت حساب آزمایشی گوگل وابسته است.
