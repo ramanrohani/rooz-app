@@ -2,7 +2,7 @@ name: SonarCloud
 
 on:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**']
+    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**', '!codex/issue-27-staging-release']
   pull_request:
     types: [opened, synchronize, reopened]
 

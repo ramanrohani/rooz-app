@@ -8,7 +8,7 @@ const files=readdirSync('tests').filter(name=>{
  const browser=name.includes('-browser.');
  if(mode==='coverage')return !browser||name==='account-data-browser.test.mjs'||name==='ui-browser.test.mjs';
  return browser===(mode!=='unit');
-}).sort();
+}).sort((a,b)=>a.localeCompare(b,'en'));
 const result=spawnSync(process.execPath,['--test','--test-concurrency=1',...files.map(name=>'tests/'+name)],{
  stdio:'inherit',env:{...process.env,...(mode==='webkit'?{BROWSER:'webkit'}:mode==='coverage'?{BROWSER:'chromium'}:{})},
 });
