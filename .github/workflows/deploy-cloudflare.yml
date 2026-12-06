@@ -50,6 +50,7 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           upload: never
+          upload-database: false
           output: codeql-results
       - run: node deployment/check-codeql-release.mjs codeql-results
 
