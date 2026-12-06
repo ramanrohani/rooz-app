@@ -88,7 +88,7 @@ export default function AccountDataSettings(){
    <label>رمز عبور فعلی<input type="password" dir="ltr" autoComplete="current-password" value={password} maxLength={128} required disabled={busy} onChange={e=>setPassword(e.target.value)}/></label>
    {action==='delete'&&<label>عبارت «حذف حساب» را وارد کن<input value={confirmation} autoComplete="off" maxLength={32} required disabled={busy} onChange={e=>setConfirmation(e.target.value)}/></label>}
    <div className="choice-row">
-    <button className={action==='delete'?'danger-button':'primary'} disabled={busy||!password||action==='delete'&&confirmation!=='حذف حساب'}>{busy?'در حال بررسی…':action==='delete'?'تأیید حذف دائمی حساب':'دریافت فایل JSON'}</button>
+    <button type="submit" className={action==='delete'?'danger-button':'primary'} disabled={busy||!password||action==='delete'&&confirmation!=='حذف حساب'}>{busy?'در حال بررسی…':action==='delete'?'تأیید حذف دائمی حساب':'دریافت فایل JSON'}</button>
     <button type="button" className="outline-button" disabled={busy} onClick={()=>select(null)}>انصراف</button>
    </div>
   </form>}

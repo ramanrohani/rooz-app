@@ -57,7 +57,7 @@ jobs:
           upload: never
           upload-database: false
           output: codeql-results
-      - run: node deployment/check-codeql-release.mjs codeql-results
+      - run: node deployment/check-codeql-release.mjs
 
   deploy:
     needs: [verify, codeql]
@@ -74,7 +74,7 @@ jobs:
         with:
           node-version: 22.22.0
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
           name: rooz-dist-${{ github.sha }}

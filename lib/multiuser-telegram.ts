@@ -13,13 +13,24 @@ const transportVersion='callback-recovery-v1';
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
 async function call(env:MultiEnv,method:string,body:unknown){
  const startedAt=Date.now();let code=0;
+ let stage='request_setup',httpStatus:number|null=null;
  try{
   if(!env.TELEGRAM_BOT_TOKEN)throw Error('تلگرام تنظیم نشده است.');
   // One fetch only: do not retry or follow redirects after an ambiguous send.
-  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(method==='answerCallbackQuery'?1500:10000)});
-  const result:any=await response.json();if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);return result.result;
+  const signal=AbortSignal.timeout(method==='answerCallbackQuery'?1500:10000);
+  stage='fetch';
+  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+  httpStatus=response.status;
+  stage='decode';
+  const result:any=await response.json();
+  stage='telegram_response';
+  if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);
+  return result.result;
  }catch(error){
   code=errorCode(error);
+  if(env.APP_ENV==='staging'&&method==='getUpdates'){
+   console.warn('Staging Telegram polling failure',{stage,httpStatus,timedOut:error instanceof Error&&error.name==='TimeoutError'});
+  }
   // Acknowledgement only dismisses Telegram's spinner. In minute-based polling
   // its query may already have expired; it must never gate the authorized action.
   // The handler still validates ownership/expiry and sends a visible result.

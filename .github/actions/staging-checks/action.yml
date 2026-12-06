@@ -8,7 +8,7 @@ runs:
         node-version: 22.22.0
         cache: npm
     - shell: bash
-      run: npm ci --no-audit --no-fund
+      run: npm ci --ignore-scripts --no-audit --no-fund
     - shell: bash
       run: |
         npm run typecheck

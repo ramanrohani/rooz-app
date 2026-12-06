@@ -5,7 +5,7 @@ import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {build} from 'esbuild';
+import {importTestBundle} from './helpers/coverage.mjs';
 import {assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
 import {database} from './helpers/d1.mjs';
@@ -75,11 +75,7 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
 });
 
 test('health is private, verifies readiness and validates deployment revision',async()=>{
- const {outputFiles}=await build({
-  stdin:{contents:"export * from './lib/staging-health'; export * from './lib/staging-monitoring';",resolveDir:process.cwd()},
-  bundle:true,platform:'node',format:'esm',write:false,
- });
- const {stagingHealth,monitorStagingJob}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+ const {stagingHealth,monitorStagingJob}=await importTestBundle("export * from './lib/staging-health'; export * from './lib/staging-monitoring';");
  const {db,sql}=database();
  try{
   const env={DB:db,APP_ORIGIN:'https://therealraman.shop',GOOGLE_REDIRECT_URI:'https://therealraman.shop/api/google-calendar/callback',
@@ -103,6 +99,55 @@ test('health is private, verifies readiness and validates deployment revision',a
   try{await monitorStagingJob('google_calendar',async()=>{throw Error('private input')})}finally{console.error=saved}
   assert.deepEqual(events,[{component:'rooz-staging',event:'scheduled_failed',job:'google_calendar'}]);
  }finally{sql.close()}
+});
+
+test('staging Worker routes account requests and keeps exceptions and scheduled jobs isolated',async t=>{
+ const {default:worker}=await importTestBundle("export {default} from './worker/index';",{
+  define:{'import.meta.env.DEV':'false'},
+  plugins:[{name:'staging-framework-fixture',setup(build){
+   build.onResolve({filter:/^vinext\/server\/fetch-handler$/},()=>({path:'framework',namespace:'staging-test'}));
+   build.onLoad({filter:/^framework$/,namespace:'staging-test'},()=>({contents:`export default {async fetch(request){
+    if(new URL(request.url).searchParams.has('fixture_error'))throw Error('synthetic framework private detail');
+    return new Response('Synthetic framework response');
+   }};`}));
+  }}],
+ });
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const origin='https://therealraman.shop';
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin};
+ const pending=[];
+ const context={waitUntil(work){pending.push(work)}};
+ const events=[];
+ t.mock.method(console,'warn',event=>events.push(event));
+ t.mock.method(console,'info',event=>events.push(event));
+ const request=(path,options={},settings=env)=>worker.fetch(new Request(origin+path,options),settings,context);
+ const data=(payload)=>({method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ assert.equal((await request('/health')).status,503);
+ assert.match(await (await request('/')).text(),/Roozama/);
+ assert.equal((await request('/data-deletion')).status,200);
+ const receipt=await request('/account/deletion');
+ assert.equal(receipt.status,200);
+ assert.equal(receipt.headers.get('referrer-policy'),'no-referrer');
+ const script=await request('/account/deletion.js');
+ assert.match(script.headers.get('content-type'),/javascript/);
+ assert.equal((await request('/api/account/export',data({password:'synthetic'}))).status,401);
+ assert.equal((await request('/api/account/export',data({password:'x'.repeat(3000)}))).status,413);
+ const malformedDB={prepare(){throw new RangeError('synthetic range detail')}};
+ const bad=await request('/api/account/deletion-status',data({receipt:'a'.repeat(64)}),{...env,DB:malformedDB});
+ assert.equal(bad.status,400);
+ const failedDB={prepare(){throw Error('synthetic database private detail')}};
+ const failed=await request('/api/account/deletion-status',data({receipt:'a'.repeat(64)}),{...env,DB:failedDB});
+ assert.equal(failed.status,500);
+ assert.doesNotMatch(await failed.text(),/private detail/);
+ const framework=await request('/other?fixture_error=1');
+ assert.equal(framework.status,500);
+ assert.doesNotMatch(await framework.text(),/private detail/);
+ await worker.scheduled({},env,context);
+ await Promise.all(pending);
+ assert.ok(events.some(event=>event?.event==='application_exception'));
+ assert.deepEqual(events.filter(event=>event?.event==='scheduled_complete').map(event=>event.job).sort((a,b)=>a.localeCompare(b)),
+  ['account_deletion','google_calendar','telegram']);
 });
 
 test('local deployment is rejected before Wrangler can run',()=>{

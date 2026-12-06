@@ -39,7 +39,8 @@ jobs:
         run: |
           npm run typecheck --if-present
           npm run lint
-          npm test --if-present
+          npx --no-install playwright install --with-deps chromium
+          npm run test:coverage
 
       - name: SonarCloud scan
         uses: SonarSource/sonarqube-scan-action@v6

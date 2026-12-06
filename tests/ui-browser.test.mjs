@@ -4,12 +4,15 @@ import {readFileSync,mkdtempSync,rmSync,writeFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
+import {captureBrowserCoverage,coverageBundlePath} from './helpers/coverage.mjs';
 import {createRequire} from 'node:module';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
-await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
+const coveredBundle=coverageBundlePath('calendar-browser.js');
+const bundle=coveredBundle||dir+'/app.js';
+await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:bundle,sourcemap:coveredBundle?'inline':false});
 const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
-const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
+const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(bundle))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser,checks=0;
 try{
@@ -20,7 +23,9 @@ try{
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    const data=()=>({me:'a',cycleEligible:couple,couple:active?'shared':null,members:[{id:'a',slot:1,name:'آزمایش شخصی',available_start:'09:00',available_end:'22:00'},...(active?[{id:'b',slot:2,name:'همراه آزمایشی',available_start:'09:00',available_end:'22:00'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],syncedAt:new Date().toISOString()});
    await page.route('**/api/**',route=>route.fulfill({json:route.request().url().includes('/api/cycle')?route.request().url().includes('view=partner')?null:{gender:'female',days:[],sharing:false,settings:{enabled:couple,show_dots:true,cycle_length:28,period_length:5},logs:couple?[{id:'synthetic',start_date:new Date().toISOString().slice(0,10),end_date:new Date().toISOString().slice(0,10),flow:'',mood:'',symptoms:[]}]:[]}:route.request().url().includes('telegram')?{configured:false,connected:false}:data()}));
-   await page.goto('http://127.0.0.1:'+server.address().port);
+   const origin='http://127.0.0.1:'+server.address().port;
+   const collectCoverage=await captureBrowserCoverage(page,origin+'/app.js',coveredBundle);
+   await page.goto(origin);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
    if(couple&&width===390){mkdirSync('docs/ui-ux-stabilization-screenshots',{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/my-day-390.png',fullPage:true});}
@@ -81,7 +86,7 @@ try{
    if(width>=768)await page.getByRole('button',{name:'همگام‌سازی',exact:true}).click();
    else await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await nav.getByRole('button',{name:active?'زمان ما':'زمان من',exact:!active}).waitFor({state:'attached'});
-   assert.deepEqual(errors,[]);await page.close();
+   assert.deepEqual(errors,[]);await collectCoverage();await page.close();
   }
  }
  console.log('PASS: '+checks+' rendered Solo/Couple page-width combinations, event dialogs, theme selection and live membership transitions');

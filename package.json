@@ -16,7 +16,8 @@
     "lint:strict": "eslint .",
     "test": "node scripts/test.mjs",
     "test:browser": "node scripts/test.mjs browser",
-    "test:browser:webkit": "node scripts/test.mjs webkit"
+    "test:browser:webkit": "node scripts/test.mjs webkit",
+    "test:coverage": "node tests/helpers/run-coverage.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
@@ -53,6 +54,7 @@
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.41",
+    "c8": "12.0.0",
     "drizzle-kit": "0.31.10",
     "esbuild": "0.28.0",
     "eslint": "9.39.4",
@@ -73,6 +75,12 @@
     "cross-spawn": "7.1.1",
     "source-map-js": "1.2.2",
     "fast-uri": "3.1.9",
-    "baseline-browser-mapping": "2.11.0"
+    "baseline-browser-mapping": "2.11.0",
+    "c8": {
+      "test-exclude": {
+        "glob": "15.0.2",
+        "minimatch": "11.0.10"
+      }
+    }
   }
 }

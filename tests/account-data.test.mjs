@@ -1,19 +1,10 @@
 import assert from 'node:assert/strict';
-import {after,test} from 'node:test';
-import {mkdtempSync,rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {pathToFileURL} from 'node:url';
-import {build} from 'esbuild';
+import {test} from 'node:test';
+import {importTestBundle} from './helpers/coverage.mjs';
 import {database} from './helpers/d1.mjs';
 
-const bundle=mkdtempSync(tmpdir()+'/rooz-account-data-');
-after(()=>rmSync(bundle,{recursive:true,force:true}));
-await build({
- stdin:{contents:`export * from './lib/account-data';export * from './lib/multiuser-auth';
- export * from './lib/multiuser-data';export * from './lib/google-calendar-crypto';export * from './lib/multiuser-cycle';`,resolveDir:process.cwd()},
- bundle:true,platform:'node',format:'esm',outfile:bundle+'/account.mjs',
-});
-const api=await import(pathToFileURL(bundle+'/account.mjs'));
+const api=await importTestBundle(`export * from './lib/account-data';export * from './lib/multiuser-auth';
+ export * from './lib/multiuser-data';export * from './lib/google-calendar-crypto';export * from './lib/multiuser-cycle';`);
 const origin='https://staging.test';
 const password='synthetic account password';
 const passwordHash=await api.passwordHash(password);

@@ -8,7 +8,7 @@ const workflow='ramanrohani/rooz-app/.github/workflows/deploy-cloudflare.yml@ref
 const sha=process.env.GITHUB_SHA;
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
  process.env.GITHUB_WORKFLOW_REF!==workflow||!/^[a-f0-9]{40}$/.test(sha||'')||
- execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha){
+ execFileSync('/usr/bin/git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha){
  throw Error('Use the verified GitHub Actions deployment workflow on feature/multiuser-staging.');
 }
 for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_D1_READ_TOKEN','CLOUDFLARE_ACCOUNT_ID']){

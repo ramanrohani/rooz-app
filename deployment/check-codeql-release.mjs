@@ -1,6 +1,6 @@
-import {readdirSync,readFileSync} from 'node:fs';
+import {lstatSync,readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 export function assertCodeqlRelease(reports){
  const runs=reports.flatMap(report=>report.runs||[]);
@@ -25,12 +25,16 @@ export function assertCodeqlRelease(reports){
    if(score>=7)failures.add(ruleId);
   }
  }
- if(failures.size)throw Error(`CodeQL reports High or Critical findings: ${[...failures].sort().join(', ')}`);
+ if(failures.size)throw Error(`CodeQL reports High or Critical findings: ${[...failures].sort((a,b)=>a.localeCompare(b,'en')).join(', ')}`);
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- const directory=process.argv[2];
- const reports=readdirSync(directory).filter(file=>file.endsWith('.sarif')).map(file=>JSON.parse(readFileSync(join(directory,file),'utf8')));
+ if(process.argv.length!==2)throw Error('CodeQL accepts reports only from the checked-out codeql-results directory.');
+ const directory=fileURLToPath(new URL('../codeql-results',import.meta.url));
+ if(!lstatSync(directory).isDirectory())throw Error('CodeQL results must be in a real directory.');
+ const files=readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.name.endsWith('.sarif'));
+ if(files.some(entry=>!entry.isFile()))throw Error('CodeQL results must be regular files.');
+ const reports=files.map(entry=>JSON.parse(readFileSync(join(directory,entry.name),'utf8')));
  assertCodeqlRelease(reports);
  console.log('Complete CodeQL results contain no High or Critical findings.');
 }
