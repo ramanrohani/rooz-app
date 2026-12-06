@@ -28,6 +28,7 @@ try{
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){
     const filter=page.locator('.day-availability>.person-filters').first();
+     await filter.waitFor({state:'visible'});
     const filterBox=await filter.boundingBox(),mainBox=await page.locator('main').boundingBox(),timelineBox=await page.locator('.day-timeline').boundingBox();
     assert.ok(filterBox&&mainBox&&Math.abs((filterBox.x+filterBox.width/2)-(mainBox.x+mainBox.width/2))<=1,`centered day filter ${width}`);
     assert.ok(timelineBox&&timelineBox.y-filterBox.y-filterBox.height>=12&&timelineBox.y-filterBox.y-filterBox.height<=16,`filter gap ${width}`);
@@ -49,11 +50,12 @@ try{
     checks++;
    }
    if(couple){
-   await nav.getByRole('button',{name:'چرخه من',exact:true}).click();
-   await page.locator('.cycle-page').waitFor();
-   if(couple)assert.equal(await page.locator('.cycle-clock svg .cycle-arc').count(),28);
-   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`cycle overflow ${width}`);
-   await page.locator('.header-settings').click();
+    await nav.getByRole('button',{name:'چرخه من',exact:true}).click();
+    await page.locator('.cycle-page').waitFor();
+    await page.locator('.cycle-clock svg .cycle-arc').last().waitFor({state:'attached'});
+    assert.equal(await page.locator('.cycle-clock svg .cycle-arc').count(),28);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`cycle overflow ${width}`);
+    await page.locator('.header-settings').click();
    }
    await page.getByRole('button',{name:'بنفش',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
