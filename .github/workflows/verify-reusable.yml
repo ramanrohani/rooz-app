@@ -1,0 +1,73 @@
+name: Verify (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      run-browser-tests:
+        description: Run Playwright browser tests
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck --if-present
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test --if-present
+
+      - name: Build
+        run: npm run build
+
+      - name: Run browser tests when configured
+        if: ${{ inputs.run-browser-tests }}
+        shell: bash
+        env:
+          ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
+          ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
+        run: |
+          if npm run 2>/dev/null | grep -q 'test:browser'; then
+            npx playwright install --with-deps chromium webkit
+            npm run test:browser
+            npm run test:browser:webkit
+          else
+            echo 'Browser test scripts are not present in this revision; skipping.'
+          fi
+
+      - name: Save Liquid Glass screenshots and motion recording
+        if: ${{ always() && inputs.run-browser-tests }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: liquid-glass-visuals
+          path: |
+            ${{ runner.temp }}/glass-motion-shots/
+            ${{ runner.temp }}/glass-motion-video/
+          if-no-files-found: ignore
+          retention-days: 7
