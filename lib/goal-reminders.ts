@@ -10,6 +10,7 @@ export async function runGoalReminders(env:MultiEnv,send:(chat:string,text:strin
  const deliver=async(userId:string,id:string,chat:string,message:string,buttons?:Buttons)=>{
   if(!(await env.DB.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)return false;
   if(!await rateLimit(env,'goal-notice:'+userId,3,86400000))return false;
+  if(!await env.DB.prepare('SELECT 1 FROM mu_telegram WHERE user_id=? AND chat_id=?').bind(userId,chat).first())return false;
   try{await send(chat,message,buttons);return true}catch{return false}
  };
  await env.DB.prepare("UPDATE mu_goal_sessions SET status='missed',revision=revision+1 WHERE status='scheduled' AND (date<? OR (date=? AND end<?)) AND goal_id IN (SELECT id FROM mu_goals WHERE reminders=1 AND status='active')").bind(day,day,clock).run();

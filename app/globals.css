@@ -912,3 +912,13 @@ dialog[data-motion=closed]{pointer-events:none}
  .gcal-actions>button{flex-basis:100%;min-width:0}
  .gcal-account-value{max-width:58%}
 }
+.account-data-settings{display:grid;gap:12px;min-width:0}
+.account-data-settings summary{cursor:pointer;padding-block:10px}
+.account-data-settings a{text-decoration:underline;text-underline-offset:.2em}
+.account-data-settings form,.account-danger{display:grid;gap:10px}
+.account-danger{padding:14px;border:1px solid var(--line);border-radius:12px}
+.account-data-settings button{min-height:44px;white-space:normal}
+.account-data-settings input{min-height:44px;font-size:16px}
+.account-data-settings ul.helper{display:block;line-height:1.8;padding-inline-start:1.25rem}
+.account-data-settings li+li{margin-block-start:.45rem}
+.account-receipt{overflow-wrap:anywhere}

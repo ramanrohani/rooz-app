@@ -206,7 +206,12 @@ export async function runTelegramReminders(env:MultiEnv){
      const id=target.user_id+':'+item.id;
      if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
      const snoozeId=crypto.randomUUID().replaceAll('-',''),message='روز | یادآوری\n'+item.text;
-     await db.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) VALUES(?,?,?,?,?,2)').bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message}),now+86400000).run();
+     const draft=await db.prepare(`INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing)
+      SELECT ?,?,?,?,?,2 WHERE EXISTS(SELECT 1 FROM mu_telegram WHERE user_id=? AND chat_id=?)
+      AND EXISTS(SELECT 1 FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id AND s.active=1
+       JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=? WHERE r.id=?)`)
+      .bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message,source_record_id:row.id}),now+86400000,target.user_id,String(target.chat_id),target.user_id,row.id).run();
+     if(!draft.meta.changes)continue;
      try{await call(env,'sendMessage',{chat_id:target.chat_id,text:message,reply_markup:{inline_keyboard:[[{text:'⏰ ۱۰ دقیقه بعد',callback_data:`a:${snoozeId}:confirm`},...(row.kind==='personal_tasks'?[{text:'✅ انجام شد',callback_data:`t:${row.id}:toggle`}]:[])] ]}})}catch(error){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=?').bind(snoozeId).run();throw error}
     }
    }
@@ -214,7 +219,12 @@ export async function runTelegramReminders(env:MultiEnv){
   }
   const due=(await db.prepare("SELECT id,chat_id,body FROM mu_telegram_drafts WHERE editing=3 AND json_extract(body,'$.due')<=? AND expires>? LIMIT 100").bind(now,now).all<any>()).results;
   for(const row of due){
-   const claim=await db.prepare('UPDATE mu_telegram_drafts SET editing=4 WHERE id=? AND editing=3').bind(row.id).run();if(!claim.meta.changes)continue;
+   const claim=await db.prepare(`UPDATE mu_telegram_drafts SET editing=4 WHERE id=? AND editing=3
+    AND EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=mu_telegram_drafts.user_id AND t.chat_id=mu_telegram_drafts.chat_id)
+    AND (json_extract(body,'$.source_record_id') IS NULL OR EXISTS(
+     SELECT 1 FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id AND s.active=1
+     JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=mu_telegram_drafts.user_id
+     WHERE r.id=json_extract(mu_telegram_drafts.body,'$.source_record_id')))`).bind(row.id).run();if(!claim.meta.changes)continue;
    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:JSON.parse(row.body).text});await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND editing=4').bind(row.id).run()}
    catch{console.error('Telegram snooze outcome unknown; dispatch claim retained')}
   }

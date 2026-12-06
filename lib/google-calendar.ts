@@ -199,6 +199,47 @@ async function revokeGoogleTokenBestEffort(token: string): Promise<boolean> {
  }
 }
 
+export async function cleanupDeletedGoogleAccount(env:GoogleCalendarEnv,job:{
+ user_id:string; access_token_enc:string; refresh_token_enc:string; channels:string; attempts:number;
+}){
+ const read=async(cipher:string,purpose:'access_token'|'refresh_token')=>
+  cipher?decryptSecret(cipher,env.GOOGLE_TOKEN_ENCRYPTION_KEY,job.user_id,purpose).catch(()=>''):'';
+ const refresh=await read(job.refresh_token_enc,'refresh_token');
+ let access=await read(job.access_token_enc,'access_token');
+ const channels=JSON.parse(job.channels) as {id:string;resourceId:string}[];
+ // A watch may outlive the access token. Refresh only for stopping watches.
+ if(channels.length&&refresh&&env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET){
+  try{
+   const response=await fetchWithControlledRetry(GOOGLE_TOKEN_ENDPOINT,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({
+     grant_type:'refresh_token',refresh_token:refresh,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,
+    }).toString(),
+   },0);
+   if(response.ok){
+    const data=await response.json() as {access_token?:string};
+    access=data.access_token||access;
+   }
+  }catch{ /* Try the last stored access token. */ }
+ }
+ let stopped=!channels.length||!!access;
+ for(let i=0;access&&i<channels.length;i+=5){
+  const outcomes=await Promise.all(channels.slice(i,i+5).map(async channel=>{
+   try{
+    const response=await fetchWithControlledRetry(GOOGLE_CALENDAR_API+'/channels/stop',{
+     method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify(channel),
+    },0);
+    return response.ok||[404,410].includes(response.status);
+   }catch{return false}
+  }));
+  stopped=stopped&&outcomes.every(Boolean);
+ }
+ const token=refresh||access;
+ // Keep credentials for a bounded retry if some watches could not be stopped.
+ if(!stopped&&job.attempts<3)return false;
+ const revoked=token?await revokeGoogleTokenBestEffort(token):!job.refresh_token_enc&&!job.access_token_enc;
+ return stopped&&revoked;
+}
+
 async function getValidAccessToken(
  env: GoogleCalendarEnv,
  connectionId: string,

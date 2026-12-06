@@ -9,6 +9,8 @@ import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {telegramWebhook} from '../lib/telegram-webhook';
 import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
+import {accountDataRequest,runAccountDeletionCleanup} from '../lib/account-data';
+import {deletionStatusPage,deletionStatusScript} from '../lib/account-deletion-page';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
@@ -20,6 +22,7 @@ const worker = {
    ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
     ctx.waitUntil(runGoogleCalendarCron(multi).catch(()=>console.error("Google Calendar scheduled sync failed")));
+    ctx.waitUntil(runAccountDeletionCleanup(multi).catch(()=>console.warn('Account cleanup will retry')));
    }
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -33,6 +36,8 @@ const worker = {
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
+      if(path==='/account/deletion'&&request.method==='GET')return deletionStatusPage();
+      if(path==='/account/deletion.js'&&request.method==='GET')return deletionStatusScript();
       if(path==='/auth/continue')return Response.redirect(new URL('/account?mode=login',request.url).href,302);
       if(path==='/onboarding'){
        const user=await currentUser(request.headers.get('cookie')||'',multi);
@@ -50,6 +55,7 @@ const worker = {
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi,ctx);
+       if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
