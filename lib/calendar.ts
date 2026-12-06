@@ -1,5 +1,5 @@
 export type Member={id:string;slot:number;name:string;available_start:string;available_end:string;free_until?:string};
-export type Event={color?:string;id:string;owner_id:string;title:string;date:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;reminder_minutes?:number;invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string;is_goal_session?:boolean;goal_id?:string;session_source?:string};
+export type Event={color?:string;id:string;owner_id:string;title:string;date:string;end_date?:string;all_day?:boolean;ends_at_midnight?:boolean;end_time_final?:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;rrule_raw?:string[];recurrence_readonly?:boolean;recurrence_unsupported?:boolean;excluded_occurrence_dates?:string[];is_recurrence_exception?:boolean;recurring_event_id?:string;reminder_minutes?:number;invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string;is_goal_session?:boolean;goal_id?:string;session_source?:string;transparency?:string;external_source?:string;calendar_name?:string;read_only_remote?:boolean;google_sync?:boolean;has_conflict?:boolean};
 export const fa=(n:number|string)=>new Intl.NumberFormat('fa-IR',{useGrouping:false}).format(Number(n));
 export const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const parse=(s:string)=>new Date(s+'T12:00:00');
@@ -26,6 +26,6 @@ export function freeSlots(members:Member[],events:Event[],date:string,duration=3
  let a=Math.max(...ranges.map(range=>range![0])),b=Math.min(...ranges.map(range=>range![1]));
  if(b<=a)return [];
  const current=tehranDateKey(now);if(date<current)return [];if(date===current){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now).map(({type,value})=>[type,value]));const minute=Number(fields.hour)*60+Number(fields.minute)+(Number(fields.second)>0||now.getMilliseconds()>0?1:0);a=Math.max(a,Math.ceil(minute/30)*30)}
- const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined').map(e=>[minutes(e.start),minutes(e.end)]).sort((x,y)=>x[0]-y[0]);
+ const busy=events.filter(e=>e.date===date&&e.invitation_status!=='declined'&&e.transparency!=='transparent').map(e=>[minutes(e.start),minutes(e.end)]).sort((x,y)=>x[0]-y[0]);
  let free:number[][]=[],p=a;for(const [s,e] of busy){if(e<=p||s>=b)continue;if(s>p&&s-p>=duration)free.push([p,Math.min(s,b)]);p=Math.max(p,e);if(p>=b)break}if(b-p>=duration)free.push([p,b]);return free;
 }

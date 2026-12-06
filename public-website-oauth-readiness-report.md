@@ -65,3 +65,14 @@ The public wording therefore does not promise full deletion, a response time, or
 ## Commit and deployment status
 
 Commits `d9d9f73` and `0052f3b` were pushed to `feature/multiuser-staging`. On `0052f3b`, the deployment workflow passed typecheck, lint, all 21 unit tests and build, then stopped at the Cloudflare deployment step: `CLOUDFLARE_API_TOKEN` is absent from the noninteractive GitHub Actions environment. The newer pages are therefore **not confirmed deployed** or externally accessible. Local Wrangler is also unauthenticated. The separate SonarCloud workflow reported `Not authorized or organization not found`; the owner must repair its credentials or organization configuration. Verify Rooz browser tests were still running when this status was recorded. No manual deployment or Production change was made.
+
+
+## Task 07 update (2026-12-06): Google Calendar integration & disclosure readiness
+
+- [x] Implemented server-side OAuth 2.0 Authorization Code + PKCE (`S256`) + single-use session-bound state using configured scopes `https://www.googleapis.com/auth/calendar.events` and `https://www.googleapis.com/auth/calendar.calendarlist.readonly`.
+- [x] Implemented authenticated `AES-256-GCM` server-side token encryption with unique 96-bit nonces and user-bound AAD via `GOOGLE_TOKEN_ENCRYPTION_KEY`.
+- [x] Implemented Import Only (default), Export Only, and Two-Way synchronization modes, explicit calendar selection, incremental `syncToken` sync, durable outbox, ETag conflict preservation, Couple Mode busy-only partner privacy, Cycle Tracker export exclusion, and disconnect with OAuth revocation + choice to delete or retain imported Google events.
+- [x] Updated `/privacy`, `/terms`, `/support`, and `/data-deletion` (Persian and English) to accurately document requested scopes, purpose, Limited Use / Google API Services User Data Policy adherence, token encryption, partner privacy, retention, revocation, and imported-event deletion, while clearly preserving owner-approval markers and OAuth Testing mode status (guest landing `/` continues not to advertise Google Calendar publicly).
+- [ ] Configure `GOOGLE_TOKEN_ENCRYPTION_KEY` as a Cloudflare Secret on `rooz-staging` and apply `staging-migrations/0010_google_calendar.sql` on Staging D1.
+- [ ] Resolve the non-interactive Cloudflare deployment secret (`CLOUDFLARE_API_TOKEN`) or deploy via authenticated local Wrangler, then verify external HTTP 200 responses and live OAuth test-user flow on `https://therealraman.shop`.
+- [ ] Owner legal review and approval of provider identity, support contact channel, full account deletion workflow, and final domain (`roozama.ir`) before submitting Google OAuth brand/scope verification (Google verification has **not** been requested or approved yet).

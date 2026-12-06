@@ -232,7 +232,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  if(s==='یادآوری‌ها'||s==='تنظیمات'||s==='/settings'){const pref=await db.prepare('SELECT count FROM mu_limits WHERE key=?').bind('telegram-digest:'+user).first<any>();await say(send,chatId,`خلاصهٔ برنامهٔ صبح: ${pref?.count?'روشن':'خاموش'}`,[[{text:'🔔 روشن',callback_data:'m:digest_on'},{text:'🔕 خاموش',callback_data:'m:digest_off'}]]);return true}
  if(/این هفته.*سرم خلوته/.test(s)){
   const start=today(),from=key(start),to=key(add(start,6));const rows=(await db.prepare("SELECT r.id,r.body FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE r.owner_id=? AND m.user_id=? AND r.kind='events' AND s.active=1 ORDER BY r.updated DESC LIMIT 200").bind(user,user).all<any>()).results;
-  const events=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),from,to).filter((e:any)=>e.invitation_status!=='declined');
+  const events=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),from,to).filter((e:any)=>e.invitation_status!=='declined'&&e.transparency!=='transparent');
   const days=Array.from({length:7},(_,i)=>key(add(start,i))),scores=days.map(day=>({day,busy:events.filter((e:any)=>e.date===day).reduce((sum:number,e:any)=>sum+Math.max(0,Math.min(1440,Number(e.end.slice(0,2))*60+Number(e.end.slice(3)))-Math.max(360,Number(e.start.slice(0,2))*60+Number(e.start.slice(3)))),0)}));
   const min=Math.min(...scores.map(x=>x.busy));await say(send,chatId,`خلوت‌ترین روزهای این هفته: ${scores.filter(x=>x.busy===min).map(x=>x.day).join('، ')}. فقط برنامه‌های حساب خودت بررسی شدند.`);return true;
  }
@@ -241,7 +241,7 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const candidate=dateOf(s);if(candidate.error||candidate.warnings?.some(w=>w.includes('تاریخ مشخص نشده'))){await say(send,chatId,'روز موردنظر را بگو؛ مثلاً «جمعه وقت آزاد داریم؟».');return true}
   const day=candidate.draft!.date,members=(await db.prepare('SELECT user_id FROM mu_members WHERE space_id=? AND kind=\'couple\' LIMIT 2').bind(couple.space_id).all<any>()).results;if(members.length!==2){await say(send,chatId,'اتصال دونفره فعال نیست.');return true}
   const rows=(await db.prepare("SELECT r.body,r.id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id WHERE r.kind='events' AND s.active=1 AND ((s.kind='solo' AND r.owner_id IN (?,?)) OR (s.kind='couple' AND r.space_id=?)) ORDER BY r.updated DESC LIMIT 250").bind(members[0].user_id,members[1].user_id,couple.space_id).all<any>()).results;
-  const busy=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined');
+  const busy=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined'&&e.transparency!=='transparent');
   const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
  }
  if(/^(کارهای من|کارهای امروز|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)||/کارهای عقب افتاده/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s),/عقب افتاده/.test(s),/امروز/.test(s));return true}

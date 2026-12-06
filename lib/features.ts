@@ -4,21 +4,77 @@ export type Comment={id:string;event_id:string;owner_id:string;body:string;creat
 export type Milestone={id:string;title:string;date:string;calendar:string;annual:number;owner_id:string};
 export type PersonalTask={id:string;title:string;remind_at:string;reminder_count:number;interval_minutes:number;done:number;revision:number};
 export type ExtraData={personal_tasks:PersonalTask[];tasks:Task[];comments:Comment[];milestones:Milestone[]};
+const rruleDays=['SU','MO','TU','WE','TH','FR','SA'] as const;
+function parseRruleUntil(raw:string){
+ const m=raw.trim().match(/^(\d{4})(\d{2})(\d{2})/);
+ return m?`${m[1]}-${m[2]}-${m[3]}`:'';
+}
+function expandCustomRrule(e:Event,from:string,to:string,excluded:Set<string>):string[]{
+ const line=(e.rrule_raw||[]).find(l=>/^RRULE:/i.test(l));
+ if(!line)return e.date>=from&&e.date<=to&&!excluded.has(e.date)?[e.date]:[];
+ const kv=Object.fromEntries(line.replace(/^RRULE:/i,'').split(';').map(p=>{const eq=p.indexOf('=');return eq>-1?[p.slice(0,eq).toUpperCase(),p.slice(eq+1).toUpperCase()]:[p.toUpperCase(),'']}));
+ const freq=kv.FREQ||'',interval=Math.max(1,Number(kv.INTERVAL||'1')),maxCount=kv.COUNT?Math.max(1,Number(kv.COUNT)):Infinity;
+ const until=kv.UNTIL?parseRruleUntil(kv.UNTIL):(e.repeat_until||'');
+ const last=until&&until<to?until:to;
+ if(last<e.date||last<from)return [];
+ const byDay=(kv.BYDAY?kv.BYDAY.split(',').filter(Boolean):[]).map(t=>{const m=t.match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);return m?{ord:m[1]?Number(m[1]):0,dow:rruleDays.indexOf(m[2] as typeof rruleDays[number])}:null}).filter(Boolean) as {ord:number;dow:number}[];
+ const byMonthDay=kv.BYMONTHDAY?kv.BYMONTHDAY.split(',').map(Number).filter(Number.isFinite):[];
+ const byMonth=kv.BYMONTH?kv.BYMONTH.split(',').map(Number).filter(Number.isFinite):[];
+ const start=parse(e.date),startDom=start.getDate(),startMon=start.getMonth()+1,startYear=start.getFullYear(),startDow=start.getDay();
+ const maxSpan=Math.min(1462,Math.max(0,Math.round((+parse(last)-+start)/86400000)));
+ const out:string[]=[];let count=0;
+ const startWeekBase=+start-startDow*86400000;
+ for(let i=0;i<=maxSpan&&count<maxCount;i++){
+  const d=add(start,i),k=key(d),mon=d.getMonth()+1,dom=d.getDate(),dow=d.getDay();
+  if(byMonth.length&&!byMonth.includes(mon))continue;
+  let ok=false;
+  if(freq==='DAILY')ok=i%interval===0&&(!byDay.length||byDay.some(b=>b.dow===dow));
+  else if(freq==='WEEKLY'){const wDiff=Math.round(((+d-dow*86400000)-startWeekBase)/(7*86400000));if(wDiff>=0&&wDiff%interval===0)ok=byDay.length?byDay.some(b=>b.dow===dow):dow===startDow}
+  else if(freq==='MONTHLY'){const mDiff=(d.getFullYear()-startYear)*12+(mon-startMon);if(mDiff>=0&&mDiff%interval===0){if(byMonthDay.length)ok=byMonthDay.includes(dom);else if(byDay.length)ok=byDay.some(b=>{if(b.dow!==dow)return false;if(!b.ord)return true;if(b.ord>0)return Math.ceil(dom/7)===b.ord;const dim=new Date(d.getFullYear(),mon,0).getDate();return Math.ceil((dim-dom+1)/7)===Math.abs(b.ord)});else ok=dom===startDom}}
+  else if(freq==='YEARLY'){const yDiff=d.getFullYear()-startYear;if(yDiff>=0&&yDiff%interval===0)ok=(byMonth.length?byMonth.includes(mon):mon===startMon)&&(byMonthDay.length?byMonthDay.includes(dom):dom===startDom)}
+  if(!ok)continue;
+  count++;
+  if(k>=from&&k<=last&&!excluded.has(k))out.push(k);
+ }
+ return out;
+}
 export function expandEvents(rows:Event[],from:string,to:string){
  const result:Event[]=[];
  for(const e of rows){
-  if(!e.repeat_rule||e.repeat_rule==='none'){if(e.date>=from&&e.date<=to)result.push(e);continue}
+  const excluded=new Set(e.excluded_occurrence_dates||[]);
+  if(!e.repeat_rule||e.repeat_rule==='none'){
+   if(e.end_date&&e.end_date>e.date){
+    if(e.end_date<from||e.date>to)continue;
+    const first=parse(e.date>from?e.date:from),stop=e.end_date<to?e.end_date:to;
+    for(let i=0;i<=366;i++){
+     const d=add(first,i),k=key(d);if(k>stop)break;
+     if(excluded.has(k))continue;
+     if(e.all_day){result.push({...e,date:k,start:'00:00',end:'23:59',source_date:e.date});continue}
+     const s=k===e.date?e.start:'00:00',endT=k===e.end_date?(e.end_time_final||e.end):'23:59';
+     if(endT>s)result.push({...e,date:k,start:s,end:endT,source_date:e.date});
+    }
+    continue;
+   }
+   if(e.date>=from&&e.date<=to&&!excluded.has(e.date))result.push(e);
+   continue;
+  }
+  if(e.repeat_rule==='custom_rrule'){
+   for(const k of expandCustomRrule(e,from,to,excluded))result.push({...e,date:k,source_date:e.date});
+   continue;
+  }
   const start=parse(e.date),last=e.repeat_until&&e.repeat_until<to?e.repeat_until:to;
   if(last<from)continue;
-  for(let i=0;i<=366;i++){let d=add(start,i),k=key(d);if(k>last)break;if(k<from)continue;
+  const maxDays=e.repeat_until?366:Math.min(1462,Math.max(0,Math.round((+parse(last)-+start)/86400000)));
+  const minOffset=Math.max(0,Math.floor((+parse(from)-+start)/86400000)-1);
+  for(let i=minOffset;i<=maxDays;i++){let d=add(start,i),k=key(d);if(k>last)break;if(k<from||excluded.has(k))continue;
    if(e.repeat_rule==='daily'||e.repeat_rule==='daily_except_friday'&&d.getDay()!==5||e.repeat_rule==='weekly'&&i%7===0||e.repeat_rule==='monthly'&&d.getDate()===start.getDate())result.push({...e,date:k,source_date:e.date});
   }
  }
  return result.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
 }
 export function conflictsFor(draft:Partial<Event>,events:Event[],me:string){
- if(!draft.date||!draft.start||!draft.end)return [];
- return events.filter(e=>e.id!==draft.id&&e.invitation_status!=='declined'&&e.date===draft.date&&e.start<draft.end!&&e.end>draft.start!&&(draft.shared||e.owner_id===me||e.shared&&['none','accepted'].includes(e.invitation_status||'none')));
+ if(!draft.date||!draft.start||!draft.end||draft.transparency==='transparent')return [];
+ return events.filter(e=>e.id!==draft.id&&e.invitation_status!=='declined'&&e.transparency!=='transparent'&&e.date===draft.date&&e.start<draft.end!&&e.end>draft.start!&&(draft.shared||e.owner_id===me||e.shared&&['none','accepted'].includes(e.invitation_status||'none')));
 }
 export function nextMilestone(m:Milestone,base=today()){
  if(!m.annual)return m.date>=key(base)?{date:m.date,days:Math.round((+parse(m.date)-+base)/86400000)}:null;

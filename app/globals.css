@@ -862,3 +862,53 @@ dialog[data-motion=closed]{pointer-events:none}
 .partner-reminder{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:10px}.partner-reminder .outline-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;width:auto;max-width:100%;padding:8px 12px;text-align:center}.mood-card .mood-received{margin-top:12px;padding:12px;border-radius:12px;background:var(--elevated);line-height:1.8}.mood-card .mood-grid button{min-width:0;min-height:72px}.mood-card .mood-grid button small{font-size:12px}.mood-send{margin-top:12px;min-height:44px}.goal-dialog{padding-bottom:max(20px,env(safe-area-inset-bottom));scroll-padding-bottom:70px}.goal-dialog input,.goal-dialog select{min-height:44px}@media(max-width:650px){.mood-grid{grid-template-columns:1fr 1fr}.goal-dialog-backdrop{align-items:start;padding:8px}.goal-dialog{max-height:calc(100dvh - 16px)}}
 
 .goal-actions .goal-focus{order:-1;flex-basis:100%;min-height:48px;font-size:14px;color:var(--elevated);border-color:var(--accent)}.goal-suggestions .goal-accept{min-height:44px;color:var(--elevated);border-color:var(--accent);padding-inline:18px}.goal-suggestions .goal-reject{min-height:44px}.goal-actions .goal-manual{min-width:0}.goal-actions .compact-btn{min-height:44px}.goal-suggestions>div span{min-width:0;overflow-wrap:anywhere}.goal-suggestions bdi{white-space:nowrap}.goal-dialog form>.primary{position:sticky;bottom:0;min-height:48px;z-index:1}
+
+
+/* Google Calendar Integration Settings Card — supports all 12 themes + Normal & Liquid Glass + RTL mobile. */
+.gcal-settings{min-width:0;overflow:hidden}
+.gcal-brand-icon{flex-shrink:0}
+.gcal-badge.is-connected{color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line))}
+.gcal-badge.is-reauth_required,.gcal-badge.is-error{color:#f0b8a4;border:1px solid #8a5343}
+.gcal-notice{padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--elevated);color:var(--muted);font-size:11px;line-height:1.85;margin:12px 0}
+.gcal-account-value{font-size:11px;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcal-error-box{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;margin:14px 0;border-radius:12px;border:1px solid #8a5343;background:color-mix(in srgb,#8a5343 18%,var(--elevated));color:var(--ink);font-size:11px;line-height:1.85}
+.gcal-error-box svg{flex-shrink:0;margin-top:3px;color:#f0b8a4}
+.gcal-error-box strong{display:block;font-size:12px;margin-bottom:3px}
+.gcal-error-box p{font-size:11px;line-height:1.85;overflow-wrap:anywhere}
+.gcal-conflicts{margin:14px 0;padding:13px;border-radius:13px;border:1px solid #8a643d;background:color-mix(in srgb,#8a643d 16%,var(--elevated));display:grid;gap:10px}
+.gcal-conflicts>strong{font-size:12px;color:var(--accent)}
+.gcal-conflict-item{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:grid;gap:8px;min-width:0}
+.gcal-conflict-versions{display:grid;gap:4px;font-size:11px;line-height:1.8;overflow-wrap:anywhere}
+.gcal-conflict-actions{display:flex;flex-wrap:wrap;gap:8px}
+.gcal-conflict-actions .compact-btn{flex:1 1 140px;min-height:42px}
+.gcal-calendars-section{margin:14px 0}
+.gcal-subhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;color:var(--accent)}
+.gcal-subhead .text-button{min-height:36px;padding:4px 8px}
+.gcal-calendar-list{display:grid;gap:8px;max-height:240px;overflow-y:auto;padding:2px}
+.gcal-calendar-option{display:flex!important;align-items:center;gap:10px;margin:0!important;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:var(--elevated);color:var(--ink)!important;cursor:pointer;min-width:0;min-height:46px}
+.gcal-calendar-option input[type=checkbox]{width:18px!important;height:18px!important;margin:0!important;flex-shrink:0}
+.gcal-cal-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.gcal-cal-info{display:grid;gap:2px;min-width:0;flex:1}
+.gcal-cal-info strong{font-size:12px;font-weight:500;overflow-wrap:anywhere;line-height:1.5}
+.gcal-cal-info small{font-size:10px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.gcal-switch{margin:12px 0!important;color:var(--ink)!important;font-size:12px!important;min-height:44px}
+.gcal-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+.gcal-actions>button{flex:1 1 calc(50% - 6px);min-height:44px;min-width:128px;margin-top:0!important}
+.gcal-feedback{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--elevated);border:1px solid var(--line);color:var(--accent);font-size:11px;line-height:1.85;overflow-wrap:anywhere}
+.gcal-feedback.is-error{border-color:#8a5343;color:#f0b8a4}
+.gcal-disconnect-choices{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:10px;margin:12px 0;min-width:0}
+.gcal-disconnect-choices legend{padding:0 6px;font-size:11px;color:var(--accent)}
+.modal-inline-check{display:flex!important;align-items:center;gap:8px;margin:10px 0!important;color:var(--ink)!important;font-size:11px!important;min-height:38px}
+.modal-inline-check input{width:18px!important;height:18px!important;margin:0!important;min-height:auto!important;flex-shrink:0}
+:root[data-appearance=glass] :is(.gcal-calendar-option,.gcal-conflict-item,.gcal-notice,.gcal-feedback,.gcal-disconnect-choices){
+ background:var(--glass-well);
+ border-color:var(--glass-cell-edge);
+ color:var(--ink);
+}
+:root[data-theme=light] .gcal-error-box,:root[data-theme=light] .gcal-feedback.is-error{
+ background:#fff2ec;color:#662618;border-color:#dbb3a4;
+}
+@media(max-width:480px){
+ .gcal-actions>button{flex-basis:100%;min-width:0}
+ .gcal-account-value{max-width:58%}
+}

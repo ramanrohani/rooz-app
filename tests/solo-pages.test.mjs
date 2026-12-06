@@ -18,7 +18,7 @@ try{
  try{
   for(const cycleEligible of [false,true])for(const couple of [false,true])for(const page of ['today','calendar','partner','board','settings']){
    let index=0;const data={me:'a',cycleEligible,couple:couple?'pair':null,members:[member,...(couple?[{...member,id:'b',slot:2,name:'همراه'}]:[])],events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[]};
-   React.useState=initial=>{const n=index++;return originalState(n===15?data:n===18?false:n===21?page:initial)};
+   React.useState=initial=>{const n=index++;return originalState(n===16?data:n===19?false:n===22?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
    assert.equal((bottom.match(/<button /g)||[]).length,cycleEligible?6:5);
@@ -34,6 +34,7 @@ try{
    if(!couple)assert.ok(!html.includes('یادآوری برنامهٔ بعدی به پارتنر'));
    assert.ok(html.includes(couple?'زمان ما':'زمان من'));
    if(page==='board')assert.equal(main.includes('کارهای مشترک'),couple);
+   assert.equal(main.includes('id="gcal-settings-title"'),page==='settings');
    if(page==='settings'){assert.ok(main.includes('ارتباط دونفره'));assert.equal(main.includes('حریم خصوصی دونفره'),couple)}
   }
  }finally{React.useState=originalState}

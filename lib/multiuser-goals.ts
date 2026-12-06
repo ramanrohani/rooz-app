@@ -13,6 +13,19 @@ const oneOf=(v:unknown,options:string[])=>typeof v==='string'&&options.includes(
 const errors={invalid:'اطلاعات هدف نامعتبر است.',missing:'هدف پیدا نشد یا دسترسی نداری.',conflict:'اطلاعات تغییر کرده است؛ صفحه را تازه کن.'};
 function validGoal(b:any){return name(b.title,100)&&name(b.icon,12)&&/^#[0-9a-f]{6}$/i.test(b.color)&&name(b.unit,24)&&int(b.target,1,1000000)&&date(b.start_date)&&date(b.deadline)&&b.deadline>=b.start_date&&oneOf(b.period,['daily','weekly','monthly','yearly','custom'])&&int(b.session_minutes,15,480)&&oneOf(b.priority,['low','medium','high'])&&oneOf(b.mode,['manual','suggested','automatic'])&&Array.isArray(b.weekdays)&&b.weekdays.length>0&&b.weekdays.length<=7&&b.weekdays.every((n:unknown)=>int(n,0,6))&&time(b.preferred_start)&&time(b.preferred_end)&&b.preferred_start<b.preferred_end&&Array.isArray(b.excluded_dates)&&b.excluded_dates.length<=366&&b.excluded_dates.every(date)&&(b.excluded_ranges===undefined||Array.isArray(b.excluded_ranges)&&b.excluded_ranges.length<=12&&b.excluded_ranges.every((r:any)=>time(r?.start)&&time(r?.end)&&r.start<r.end))&&int(b.daily_limit,15,720)&&int(b.break_minutes,0,120)&&typeof b.reminders==='boolean'&&typeof b.shared==='boolean'}
 const accessible=`(g.owner_id=? AND g.space_id=?) OR (g.space_id=? AND EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=? AND m.space_id=g.space_id AND m.kind='couple'))`;
+async function queueGoalSessionGoogleSync(db:D1Database,userId:string,sessionId:string,op:'upsert'|'delete',rev=1){
+ try{
+  const conn=await db.prepare('SELECT * FROM mu_gcal_connections WHERE user_id=?').bind(userId).first<any>();
+  if(!conn||conn.status==='disconnected'||!conn.sync_enabled||conn.sync_mode==='import_only')return;
+  if(op==='upsert'&&!conn.export_goal_sessions)return;
+  const map=await db.prepare("SELECT * FROM mu_gcal_event_mappings WHERE connection_id=? AND rooz_record_kind='goal_session' AND rooz_event_id=?").bind(conn.id,sessionId).first<any>();
+  if(op==='delete'&&(!map||map.deletion_state!=='active'))return;
+  const targetCal=map?.google_calendar_id||conn.export_calendar_id;if(!targetCal)return;
+  const now=Date.now();
+  await db.prepare("UPDATE mu_gcal_outbox SET status='cancelled',updated_at=? WHERE connection_id=? AND rooz_record_kind='goal_session' AND rooz_event_id=? AND status='pending'").bind(now,conn.id,sessionId).run();
+  await db.prepare("INSERT INTO mu_gcal_outbox(id,user_id,connection_id,rooz_record_kind,rooz_event_id,operation,target_calendar_id,payload,idempotency_key,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,'goal_session',?,?,?,'{}',?,'pending',0,?,?,?)").bind(crypto.randomUUID(),userId,conn.id,sessionId,op,targetCal,`${op}:goal_session:${sessionId}:rev:${rev}:${now}`,now,now,now).run();
+ }catch{}
+}
 export async function goalsRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
  const db=env.DB,couple=await coupleFor(env,user.id),solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
@@ -36,11 +49,11 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const occurrences=expandEvents(events,from,to);
   const conflicts:{session_id:string;goal_id:string;date:string;start:string;end:string;event_title:string;event_start:string;event_end:string}[]=[];
   for(const session of sessions){if(session.status!=='scheduled')continue;const g=summaries.find(g=>g.id===session.goal_id);if(!g)continue;
-   const hit=occurrences.find(e=>e.date===session.date&&e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<session.end&&e.end>session.start);
+   const hit=occurrences.find(e=>e.date===session.date&&e.invitation_status!=='declined'&&e.transparency!=='transparent'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<session.end&&e.end>session.start);
    if(!hit)continue;
    if(session.source==='automatic'){
     const result=await db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND status='scheduled' AND source='automatic'").bind(session.id).run();
-    if(result.meta.changes){session.status='cancelled';g.scheduled-=g.unit==='minute'?minutes(session.end)-minutes(session.start):1}
+    if(result.meta.changes){session.status='cancelled';g.scheduled-=g.unit==='minute'?minutes(session.end)-minutes(session.start):1;await queueGoalSessionGoogleSync(db,g.owner_id,session.id,'delete',Number((session as any).revision||1)+1)}
    }else{
     const own=hit.owner_id===user.id||hit.visibility!=='busy';
     conflicts.push({session_id:session.id,goal_id:g.id,date:session.date,start:session.start,end:session.end,event_title:own?hit.title:'زمان مشغول',event_start:hit.start,event_end:hit.end});
@@ -57,7 +70,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const proposed=[...first.suggestions,...second.suggestions];
   for(const item of proposed){const g=summaries.find(x=>x.id===item.goal_id);if(g?.mode!=='automatic')continue;
    const id=crypto.randomUUID();const result=await db.prepare("INSERT OR IGNORE INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled','automatic',?,? WHERE NOT EXISTS(SELECT 1 FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?)) AND s.start<? AND s.end>?)").bind(id,g.id,item.date,item.start,item.end,g.owner_id,Date.now(),item.date,g.owner_id,g.space_id,g.space_id===scope?scope:'',item.end,item.start).run();
-   if(result.meta.changes){sessions.push({id,goal_id:g.id,date:item.date,start:item.start,end:item.end,status:'scheduled'});g.scheduled+=g.unit==='minute'?item.minutes:1}
+   if(result.meta.changes){sessions.push({id,goal_id:g.id,date:item.date,start:item.start,end:item.end,status:'scheduled'});g.scheduled+=g.unit==='minute'?item.minutes:1;await queueGoalSessionGoogleSync(db,g.owner_id,id,'upsert',1)}
   }
   return reply({goals:summaries,sessions,progress,suggestions:proposed.filter(s=>summaries.find(g=>g.id===s.goal_id)?.mode!=='automatic'),impossible:[...first.impossible,...second.impossible],conflicts});
  }
@@ -96,8 +109,10 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const existing=(await db.prepare(`SELECT s.* FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))`).bind(b.date,user.id,scope,g.space_id===scope?scope:'').all<any>()).results;
   if(existing.some(s=>s.start<b.end&&s.end>b.start))return reply({error:'این زمان با جلسهٔ دیگری تداخل دارد.'},409);
   const records=(await db.prepare("SELECT body,owner_id FROM mu_records WHERE kind='events' AND (owner_id=? OR space_id=? OR owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))").bind(user.id,scope,scope).all<any>()).results;
-  if(expandEvents(records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id})),b.date,b.date).some(e=>e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<b.end&&e.end>b.start))return reply({error:'این زمان با تقویم تداخل دارد.'},409);
-  const id=crypto.randomUUID();try{const result=await db.prepare("INSERT OR IGNORE INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled',?,?,? WHERE NOT EXISTS(SELECT 1 FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?)) AND s.start<? AND s.end>?)").bind(id,g.id,b.date,b.start,b.end,oneOf(b.source,['manual','suggested','automatic'])?b.source:'manual',user.id,now,b.date,user.id,scope,g.space_id===scope?scope:'',b.end,b.start).run();if(!result.meta.changes)return reply({error:'این زمان قبلاً پر شده است.'},409)}catch{return reply({error:'این جلسه قبلاً ثبت شده است.'},409)}return reply({ok:true,id});
+  if(expandEvents(records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id})),b.date,b.date).some(e=>e.invitation_status!=='declined'&&e.transparency!=='transparent'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<b.end&&e.end>b.start))return reply({error:'این زمان با تقویم تداخل دارد.'},409);
+  const id=crypto.randomUUID();try{const result=await db.prepare("INSERT OR IGNORE INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled',?,?,? WHERE NOT EXISTS(SELECT 1 FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?)) AND s.start<? AND s.end>?)").bind(id,g.id,b.date,b.start,b.end,oneOf(b.source,['manual','suggested','automatic'])?b.source:'manual',user.id,now,b.date,user.id,scope,g.space_id===scope?scope:'',b.end,b.start).run();if(!result.meta.changes)return reply({error:'این زمان قبلاً پر شده است.'},409)}catch{return reply({error:'این جلسه قبلاً ثبت شده است.'},409)}
+  await queueGoalSessionGoogleSync(db,g.owner_id,id,'upsert',1);
+  return reply({ok:true,id});
  }
  if(b.action==='session_status'){
   const session=await db.prepare('SELECT * FROM mu_goal_sessions WHERE id=? AND goal_id=?').bind(b.session_id,g.id).first<any>();if(!session)return reply({error:'جلسه پیدا نشد.'},404);
@@ -105,6 +120,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const update=db.prepare('UPDATE mu_goal_sessions SET status=?,revision=revision+1 WHERE id=? AND goal_id=? AND revision=? AND status=?').bind(b.status,session.id,g.id,b.revision,'scheduled');
   const r=b.status==='completed'&&g.unit==='minute'?(await db.batch([update,db.prepare("INSERT OR IGNORE INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,source,session_id,created_at) SELECT ?,?,?,?,?,'session',?,? WHERE EXISTS(SELECT 1 FROM mu_goal_sessions WHERE id=? AND goal_id=? AND status='completed')").bind(crypto.randomUUID(),g.id,user.id,minutes(session.end)-minutes(session.start),now,session.id,now,session.id,g.id)]))[0]:await update.run();
   if(!r.meta.changes)return reply({error:errors.conflict},409);
+  if(b.status==='cancelled')await queueGoalSessionGoogleSync(db,g.owner_id,session.id,'delete',b.revision+1);
   return reply({ok:true});
  }
  if(b.action==='reschedule'){
@@ -113,13 +129,15 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const existing=(await db.prepare(`SELECT s.* FROM mu_goal_sessions s JOIN mu_goals x ON x.id=s.goal_id WHERE s.id<>? AND s.date=? AND s.status='scheduled' AND (x.owner_id=? OR x.space_id=? OR x.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))`).bind(session.id,b.date,user.id,scope,g.space_id===scope?scope:'').all<any>()).results;
   if(existing.some(s=>s.start<b.end&&s.end>b.start))return reply({error:'این زمان با جلسهٔ دیگری تداخل دارد.'},409);
   const records=(await db.prepare("SELECT body,owner_id FROM mu_records WHERE kind='events' AND (owner_id=? OR space_id=? OR owner_id IN (SELECT user_id FROM mu_members WHERE space_id=?))").bind(user.id,scope,scope).all<any>()).results;
-  if(expandEvents(records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id})),b.date,b.date).some(e=>e.invitation_status!=='declined'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<b.end&&e.end>b.start))return reply({error:'این زمان با تقویم تداخل دارد.'},409);
+  if(expandEvents(records.map(r=>({...JSON.parse(r.body),owner_id:r.owner_id})),b.date,b.date).some(e=>e.invitation_status!=='declined'&&e.transparency!=='transparent'&&(g.space_id===scope||e.owner_id===user.id||e.shared)&&e.start<b.end&&e.end>b.start))return reply({error:'این زمان با تقویم تداخل دارد.'},409);
   const newId=crypto.randomUUID();
   const batch=await db.batch([
    db.prepare("UPDATE mu_goal_sessions SET status='cancelled',revision=revision+1 WHERE id=? AND goal_id=? AND revision=? AND status='scheduled'").bind(session.id,g.id,b.revision),
    db.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) SELECT ?,?,?,?,?, 'scheduled','suggested',?,? WHERE EXISTS(SELECT 1 FROM mu_goal_sessions WHERE id=? AND revision=? AND status='cancelled')").bind(newId,g.id,b.date,b.start,b.end,user.id,now,session.id,Number(b.revision)+1)
   ]);
   if(!batch[0].meta.changes)return reply({error:errors.conflict},409);
+  await queueGoalSessionGoogleSync(db,g.owner_id,session.id,'delete',Number(b.revision)+1);
+  await queueGoalSessionGoogleSync(db,g.owner_id,newId,'upsert',1);
   return reply({ok:true,id:newId});
  }
  return reply({error:'عملیات پشتیبانی نشده.'},400);

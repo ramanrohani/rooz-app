@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
 import {establishedFeatures} from './onboarding';
@@ -6,6 +7,29 @@ import {establishedFeatures} from './onboarding';
 const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 const validTime=(v:unknown)=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const text=(v:unknown,max:number)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+async function queueGoogleEventSync(db:D1Database,userId:string,eventId:string,op:'upsert'|'delete',eventBody:any,rev:number){
+ try{
+  const conn=await db.prepare('SELECT * FROM mu_gcal_connections WHERE user_id=?').bind(userId).first<any>();
+  if(!conn||conn.status==='disconnected')return;
+  const now=Date.now();
+  const map=await db.prepare("SELECT * FROM mu_gcal_event_mappings WHERE connection_id=? AND rooz_record_kind='events' AND rooz_event_id=?").bind(conn.id,eventId).first<any>();
+  if(conn.sync_mode==='import_only'||!conn.sync_enabled){
+   if(op==='delete'&&map&&map.source_provider==='google')await db.prepare("UPDATE mu_gcal_event_mappings SET sync_state='deleted',deletion_state='deleted_local',updated_at=? WHERE id=?").bind(now,map.id).run();
+   return;
+  }
+  if(op==='upsert'){
+   if(map?.source_provider==='google'){if(conn.sync_mode!=='two_way'||eventBody?.read_only_remote)return}
+   else if(conn.sync_mode==='export_only'?eventBody?.google_sync!==true:eventBody?.google_sync===false)return;
+  }else{
+   if(!map||map.deletion_state!=='active'||conn.sync_mode==='export_only'&&map.source_provider!=='roozama')return;
+   if(eventBody?.read_only_remote){await db.prepare("UPDATE mu_gcal_event_mappings SET sync_state='deleted',deletion_state='deleted_local',updated_at=? WHERE id=?").bind(now,map.id).run();return}
+  }
+  const targetCal=map?.google_calendar_id||conn.export_calendar_id;
+  if(!targetCal)return;
+  await db.prepare("UPDATE mu_gcal_outbox SET status='cancelled',updated_at=? WHERE connection_id=? AND rooz_record_kind='events' AND rooz_event_id=? AND status='pending'").bind(now,conn.id,eventId).run();
+  await db.prepare("INSERT INTO mu_gcal_outbox(id,user_id,connection_id,rooz_record_kind,rooz_event_id,operation,target_calendar_id,payload,idempotency_key,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,'events',?,?,?,?,?,'pending',0,?,?,?)").bind(crypto.randomUUID(),userId,conn.id,eventId,op,targetCal,JSON.stringify(eventBody||{}),`${op}:events:${eventId}:rev:${rev}:${now}`,now,now,now).run();
+ }catch{}
+}
 export async function coupleFor(env:MultiEnv,id:string){
  return env.DB.prepare("SELECT m.space_id FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.kind='couple' AND s.active=1").bind(id).first<{space_id:string}>();
 }
@@ -20,7 +44,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const safeMembers=members.map((m:any)=>({id:m.id,name:m.name,slot:m.id===user.id?1:2,available_start:m.available_start,available_end:m.available_end,free_until:m.free_until}));
   const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
-  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
+  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(r.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
   const cycleProfile=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
   const legacyCycle=cycleProfile?.gender==='female'&&!cycleProfile.period_tracker?await db.prepare('SELECT enabled FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<{enabled:number}>():null;
   const guide=await db.prepare("SELECT body FROM mu_records WHERE id=? AND owner_id=? AND kind='onboarding'").bind('onboarding:'+user.id,user.id).first<{body:string}>();
@@ -33,10 +57,15 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
-   if(record.kind==='events'&&record.owner_id!==user.id&&value.visibility==='busy'){
-    value={id:record.id,owner_id:record.owner_id,title:'زمان مشغول',date:value.date,start:value.start,end:value.end,
-     repeat_rule:value.repeat_rule||'none',repeat_until:value.repeat_until||'',visibility:'busy',shared:0,
-     category:'personal',color:'#ACC8B0',notes:'',invitation_status:'none',revision:0};
+   if(record.kind==='events'&&record.owner_id!==user.id){
+    if(value.transparency==='transparent')continue;
+    if(value.visibility==='busy'){
+     value={id:record.id,owner_id:record.owner_id,title:'زمان مشغول',date:value.date,...(value.end_date?{end_date:value.end_date}:{}),...(value.all_day?{all_day:true}:{}),...(value.end_time_final?{end_time_final:value.end_time_final}:{}),start:value.start,end:value.end,
+      repeat_rule:value.repeat_rule||'none',repeat_until:value.repeat_until||'',...(value.rrule_raw?{rrule_raw:value.rrule_raw}:{}),...(value.excluded_occurrence_dates?{excluded_occurrence_dates:value.excluded_occurrence_dates}:{}),visibility:'busy',shared:0,
+      category:'personal',color:'#ACC8B0',notes:'',invitation_status:'none',revision:0};
+    }else if(value.external_source==='google'){
+     delete value.external_source;delete value.calendar_name;delete value.google_start_iso;delete value.google_end_iso;delete value.source_timezone;delete value.read_only_remote;delete value.has_conflict;delete value.google_sync;delete value.recurring_event_id;
+    }
    }
    if(Array.isArray(data[record.kind]))data[record.kind].push(value);
   }
@@ -88,14 +117,19 @@ export async function dataRequest(req:Request,env:MultiEnv){
  }
  let kind='',value:any={},id=b.id,scope=solo.space_id;
  if(b.action==='save'){
-  const e=b.event;if(!e||!text(e.title,100)||!validDate(e.date)||!validTime(e.start)||!validTime(e.end)||e.start>=e.end||!['personal','work','learn','health'].includes(e.category))return reply({error:'اطلاعات رویداد نامعتبر'},400);
-  if(!['none','daily','daily_except_friday','weekly','monthly'].includes(e.repeat_rule||'none')||e.repeat_rule&&e.repeat_rule!=='none'&&(!validDate(e.repeat_until)||e.repeat_until<e.date||Date.parse(e.repeat_until)-Date.parse(e.date)>366*86400000))return reply({error:'تکرار نامعتبر'},400);
-  if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean')return reply({error:'رویداد نامعتبر'},400);
+  const e=b.event;
+  const allDay=e?.all_day===true;
+  const startVal=allDay?'00:00':e?.start,endVal=allDay?'23:59':e?.end;
+  if(!e||!text(e.title,100)||!validDate(e.date)||!validTime(startVal)||!validTime(endVal)||startVal>=endVal||!['personal','work','learn','health'].includes(e.category))return reply({error:'اطلاعات رویداد نامعتبر'},400);
+  if(e.end_date!==undefined&&e.end_date!==''&&(!validDate(e.end_date)||e.end_date<e.date||Date.parse(e.end_date)-Date.parse(e.date)>366*86400000))return reply({error:'تاریخ پایان رویداد معتبر نیست'},400);
+  const allowedRule=['none','daily','daily_except_friday','weekly','monthly','custom_rrule'].includes(e.repeat_rule||'none');
+  if(!allowedRule||e.repeat_rule&&!['none','custom_rrule'].includes(e.repeat_rule)&&(!validDate(e.repeat_until)||e.repeat_until<e.date||Date.parse(e.repeat_until)-Date.parse(e.date)>366*86400000))return reply({error:'تکرار نامعتبر'},400);
+  if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
   kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
-  value={title:e.title.trim(),date:e.date,start:e.start,end:e.end,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none'};
+  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
   const goalConflicts:{session_id:string;goal_id:string;title:string;date:string;start:string;end:string;source:string;revision:number;can_reschedule:boolean}[]=[];
   try{
-   const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.date;
+   const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.end_date||value.date;
    const occ=expandEvents([{...value,id:id||'draft',owner_id:user.id,revision:0}],value.date,checkEnd);
    const dates=[...new Set(occ.map(o=>o.date))];
    if(dates.length){
@@ -147,8 +181,24 @@ export async function dataRequest(req:Request,env:MultiEnv){
    if(old){
     const revision=['moods','preferences'].includes(kind)?old.revision:b.event?.revision??b.revision;
     if(kind==='tasks'){const previous=JSON.parse(old.body);value.done=previous.done}
+    if(kind==='events'){
+     const prev=JSON.parse(old.body);
+     if(prev.read_only_remote)return reply({error:'این رویداد متعلق به تقویم فقط‌خواندنی گوگل است و قابل‌ویرایش نیست.'},403);
+     if(prev.external_source==='google'){
+      value.external_source='google';
+      if(prev.calendar_name)value.calendar_name=prev.calendar_name;
+      if(prev.transparency)value.transparency=prev.transparency;
+      if(prev.source_timezone)value.source_timezone=prev.source_timezone;
+      if(prev.excluded_occurrence_dates)value.excluded_occurrence_dates=prev.excluded_occurrence_dates;
+      if(prev.is_recurrence_exception){value.is_recurrence_exception=true;value.recurring_event_id=prev.recurring_event_id}
+      if(prev.recurrence_readonly){value.repeat_rule=prev.repeat_rule;value.repeat_until=prev.repeat_until;value.rrule_raw=prev.rrule_raw;value.recurrence_readonly=true;if(prev.recurrence_unsupported)value.recurrence_unsupported=true}
+     }
+     if(value.google_sync===undefined&&prev.google_sync!==undefined)value.google_sync=prev.google_sync;
+    }
     const result=await db.prepare('UPDATE mu_records SET body=?,space_id=?,revision=revision+1,updated=? WHERE id=? AND owner_id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=mu_records.owner_id AND space_id=mu_records.space_id) AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(JSON.stringify(value),scope,now,id,user.id,revision,user.id,scope).run();
-    return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+    if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
+    if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,old.revision+1);
+    return reply({ok:true});
    }
    if(kind!=='events'&&kind!=='moods'&&kind!=='preferences')return reply({error:'یافت نشد'},404);
    if(await db.prepare('SELECT id FROM mu_records WHERE id=?').bind(id).first())return reply({error:'یافت نشد'},404);
@@ -156,7 +206,9 @@ export async function dataRequest(req:Request,env:MultiEnv){
   // Server IDs prevent overwriting or probing another tenant's object.
   id=kind==='moods'?'mood:'+scope+':'+user.id:kind==='preferences'?'preferences:'+user.id:crypto.randomUUID();
   const result=await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope).run();
-  return result.meta.changes?reply({ok:true,id}):reply({error:'دسترسی تغییر کرده است.'},409);
+  if(!result.meta.changes)return reply({error:'دسترسی تغییر کرده است.'},409);
+  if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,1);
+  return reply({ok:true,id});
  }
  if(['delete','personal_delete','task_delete','milestone_delete','comment_delete','personal_toggle','task_toggle','respond','comment_add'].includes(b.action)){
   const record=await db.prepare(`SELECT * FROM mu_records WHERE id=? AND space_id IN (${placeholders})`).bind(b.action==='comment_add'?b.event_id:id,...spaces).first<any>();
@@ -178,7 +230,9 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const revision=b.revision??(b.action==='milestone_delete'||b.action==='comment_delete'?record.revision:undefined);
   if(b.action.endsWith('delete')||b.action==='delete'){
    const result=await db.prepare('DELETE FROM mu_records WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(record.id,revision,user.id).run();
-   return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+   if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
+   if(record.kind==='events')await queueGoogleEventSync(db,user.id,record.id,'delete',value,record.revision);
+   return reply({ok:true});
   }
   if(canRespond){
    if(b.response==='propose'){
@@ -195,7 +249,9 @@ export async function dataRequest(req:Request,env:MultiEnv){
    value.done=b.done?1:0;
   }
   const result=await db.prepare('UPDATE mu_records SET body=?,updated=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(JSON.stringify(value),now,record.id,revision,user.id).run();
-  return result.meta.changes?reply({ok:true}):reply({error:'اطلاعات تغییر کرده است.'},409);
+  if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
+  if(record.kind==='events')await queueGoogleEventSync(db,record.owner_id,record.id,'upsert',value,record.revision+1);
+  return reply({ok:true});
  }
  return reply({error:'عملیات پشتیبانی نشده'},400);
 }

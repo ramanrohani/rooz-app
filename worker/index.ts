@@ -7,6 +7,7 @@ import {cycleRequest} from '../lib/multiuser-cycle';
 import {goalsRequest} from '../lib/multiuser-goals';
 import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {telegramWebhook} from '../lib/telegram-webhook';
+import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
 import handler from "vinext/server/fetch-handler";
@@ -14,7 +15,13 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) { ctx.waitUntil(((env as unknown as MultiEnv).AUTH_MODE==='multiuser'?runTelegramMulti(env as unknown as MultiEnv):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed"))); },
+  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
+   const multi = env as unknown as GoogleCalendarEnv;
+   ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
+   if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
+    ctx.waitUntil(runGoogleCalendarCron(multi).catch(()=>console.error("Google Calendar scheduled sync failed")));
+   }
+  },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
     const multi=env as unknown as MultiEnv;
@@ -40,13 +47,27 @@ const worker = {
       }
       if(path.startsWith('/api/')){
        if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
+       if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
-       if(path==='/api/calendar')return await dataRequest(request,multi);
+       if(path==='/api/calendar'){
+        const res=await dataRequest(request,multi);
+        if(request.method==='POST'&&res.ok){
+         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>{}));
+        }
+        return res;
+       }
        if(path==='/api/cycle')return await cycleRequest(request,multi);
-       if(path==='/api/goals')return await goalsRequest(request,multi);
+       if(path==='/api/goals'){
+        const res=await goalsRequest(request,multi);
+        if(res.ok){
+         ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>{}));
+        }
+        return res;
+       }
        if(path==='/api/telegram')return await telegramRequestMulti(request,multi);
+       if(path==='/api/google-calendar'||path.startsWith('/api/google-calendar/'))return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        return reply({error:'یافت نشد'},404);
       }
       if(path==='/'){

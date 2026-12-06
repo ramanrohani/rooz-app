@@ -12,7 +12,7 @@ export function planGoals(goals:GoalPlan[],sessions:GoalSession[],events:Event[]
  const expanded=expandEvents(events,today,key(add(parse(today),Math.min(366,Math.max(0,Math.round((+parse(maxDeadline)-+parse(today))/86400000))))));
  const work=sessions.filter(s=>s.status==='scheduled'||s.status==='accepted');
  const busy=new Map<string,[number,number][]>();
- for(const event of expanded){if(event.invitation_status==='declined')continue;const list=busy.get(event.date)||[];list.push([minutes(event.start),minutes(event.end)]);busy.set(event.date,list)}
+ for(const event of expanded){if(event.invitation_status==='declined'||event.transparency==='transparent')continue;const list=busy.get(event.date)||[];list.push([minutes(event.start),minutes(event.end)]);busy.set(event.date,list)}
  for(const session of work){const list=busy.get(session.date)||[];list.push([minutes(session.start),minutes(session.end)]);busy.set(session.date,list)}
  const sorted=[...goals].filter(g=>g.status==='active'&&g.mode!=='manual').sort((a,b)=>a.deadline.localeCompare(b.deadline)||({high:0,medium:1,low:2}[a.priority]??1)-({high:0,medium:1,low:2}[b.priority]??1));
  const suggestions:GoalSuggestion[]=[],impossible:string[]=[];
