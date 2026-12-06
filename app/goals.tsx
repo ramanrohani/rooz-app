@@ -36,7 +36,7 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
  const [deleteGoal,setDeleteGoal]=useState<Goal|null>(null);
  const completing=useRef(false);
  const [timer,setTimer]=useState<{goal_id:string;elapsed:number;started:number|null;entry_id?:string}|null>(()=>{try{return typeof window==='undefined'?null:JSON.parse(localStorage.getItem('rooz-goal-timer')||'null')}catch{return null}}),[tick,setTick]=useState(0);
- const load=useCallback(async()=>{try{const response=await fetch('/api/goals',{credentials:'include',cache:'no-store'});const value=await response.json() as Payload&{error?:string};if(!response.ok)throw Error(value.error||'هدف‌ها بارگذاری نشدند.');setData(value);setError('')}catch(e){setError((e as Error).message)}finally{setLoading(false)}},[]);
+ const load=useCallback(async()=>{try{const value=await call({action:'refresh_schedule'}) as Payload;setData(value);setError('')}catch(e){setError((e as Error).message)}finally{setLoading(false)}},[]);
  useEffect(()=>{const initial=setTimeout(()=>void load(),0);const handle=()=>void load();window.addEventListener('focus',handle);return()=>{clearTimeout(initial);window.removeEventListener('focus',handle)}},[load]);
  useEffect(()=>{if(timer)localStorage.setItem('rooz-goal-timer',JSON.stringify(timer));else localStorage.removeItem('rooz-goal-timer')},[timer]);
  useEffect(()=>{if(!timer?.started)return;const id=setInterval(()=>setTick(Date.now()),1000);return()=>clearInterval(id)},[timer?.started]);

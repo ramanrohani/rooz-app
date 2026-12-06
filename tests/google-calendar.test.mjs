@@ -122,9 +122,9 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  assert.equal(result(await callback(auth,'first','access_denied')),'denied');
  assert.equal(result(await callback(auth)),'invalid_state');
  auth=await connect();
- assert.equal(result(await callback(auth,'partner')),'account_mismatch');
- auth=await connect();
- assert.equal(result(await callback(auth,'second')),'account_mismatch');
+ assert.equal(result(await callback(auth,'partner')),'invalid_state');
+ assert.equal(result(await callback(auth,'second')),'invalid_state');
+ assert.ok(sql.prepare('SELECT 1 FROM mu_gcal_oauth_states WHERE state_hash=?').get(await api.digest(auth.searchParams.get('state'))));
  auth=await connect();
  sql.exec('UPDATE mu_gcal_oauth_states SET expires_at=0');
  assert.equal(result(await callback(auth)),'expired_state');

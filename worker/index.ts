@@ -1,7 +1,7 @@
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
-import {authRequest,currentUser,reply,type MultiEnv} from '../lib/multiuser-auth';
+import {authRequest,currentUser,reply,RequestTooLarge,type MultiEnv} from '../lib/multiuser-auth';
 import {dataRequest} from '../lib/multiuser-data';
 import {cycleRequest} from '../lib/multiuser-cycle';
 import {goalsRequest} from '../lib/multiuser-goals';
@@ -49,7 +49,7 @@ const worker = {
        if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
-       if(path.startsWith('/api/auth/'))return await authRequest(request,multi);
+       if(path.startsWith('/api/auth/'))return await authRequest(request,multi,ctx);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
@@ -61,7 +61,7 @@ const worker = {
        if(path==='/api/cycle')return await cycleRequest(request,multi);
        if(path==='/api/goals'){
         const res=await goalsRequest(request,multi);
-        if(res.ok){
+        if(request.method==='POST'&&res.ok){
          ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>{}));
         }
         return res;
@@ -75,7 +75,7 @@ const worker = {
        if(!user)return publicPage(request,multi,path);
        if(await needsOnboarding(multi,user.id))return Response.redirect(new URL('/onboarding',request.url).href,302);
       }
-     }catch(error){return error instanceof RangeError?reply({error:error.message},400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
+     }catch(error){return error instanceof RangeError?reply({error:error.message},error instanceof RequestTooLarge?413:400):reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500)}
     }
     if(new URL(request.url).pathname==='/api/telegram')return telegramRequest(request,env as unknown as TelegramEnv);
     let binding = ctx.props?.CONNECTORS;
@@ -101,6 +101,11 @@ const worker = {
     const pathname=new URL(request.url).pathname;
     if(pathname==='/'||pathname==='/login'||pathname==='/onboarding'||pathname.startsWith('/api/')){
       const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store, max-age=0');headers.set('CDN-Cache-Control','no-store');headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.set('Vary','Cookie');
+      if((env as unknown as MultiEnv).APP_ENV==='staging'){
+       headers.append('Content-Security-Policy',"frame-ancestors 'none'");
+       headers.set('X-Content-Type-Options','nosniff');
+       headers.set('Referrer-Policy','no-referrer');
+      }
       return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
     }
     return response;

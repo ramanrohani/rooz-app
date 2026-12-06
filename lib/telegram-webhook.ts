@@ -1,4 +1,4 @@
-import {reply,type MultiEnv} from './multiuser-auth';
+import {readBody,reply,RequestTooLarge,type MultiEnv} from './multiuser-auth';
 import {processTelegramIncoming,startTelegramCallbackAck,type TelegramIncomingUpdate} from './multiuser-telegram';
 
 const secretMatches=(actual:string|null,expected:string)=>{
@@ -18,7 +18,10 @@ export async function telegramWebhook(req:Request,env:MultiEnv):Promise<Response
  if(!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))return reply({error:'Invalid content type'},415);
  if(Number(req.headers.get('Content-Length')||0)>1048576)return reply({error:'Request too large'},413);
  let update:unknown;
- try{const body=await req.text();if(body.length>1048576)return reply({error:'Request too large'},413);update=JSON.parse(body)}catch{return reply({error:'Invalid JSON'},400)}
+ try{update=await readBody(req,1048576)}catch(error){
+  return error instanceof RequestTooLarge
+   ?reply({error:'Request too large'},413):reply({error:'Invalid JSON'},400);
+ }
  const parsed=update&&typeof update==='object'?update as {update_id?:unknown}:null;
  const updateId=parsed?.update_id;
  if(typeof updateId!=='number'||!Number.isSafeInteger(updateId)||updateId<0)return reply({error:'Invalid update'},400);

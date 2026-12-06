@@ -1,4 +1,4 @@
-import {currentUser,readBody,digest,randomToken,reply,type MultiEnv} from './multiuser-auth';
+import {currentUser,readBody,digest,randomToken,rateLimit,reply,type MultiEnv} from './multiuser-auth';
 import {coupleFor,dataRequest} from './multiuser-data';
 import {expandEvents,nextMilestone} from './features';
 import {today} from './calendar';
@@ -90,6 +90,9 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
  }
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
  const b:any=await readBody(req);if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
+ if((b.action==='connect'||b.action==='test')&&!await rateLimit(env,'telegram-account:'+b.action+':'+user.id,4,60000)){
+  return reply({error:'کمی بعد دوباره تلاش کن.'},429);
+ }
  if(b.action==='mood'){
   const saved=await dataRequest(new Request(new URL('/api/calendar',req.url),{method:'POST',headers:req.headers,body:JSON.stringify(b)}),env);
   if(!saved.ok)return saved;
@@ -113,7 +116,6 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
   if(!couple)return reply({error:'پارتنر متصل نیست.'},400);
   const target=await db.prepare('SELECT t.chat_id,m.user_id FROM mu_members m JOIN mu_telegram t ON t.user_id=m.user_id WHERE m.space_id=? AND m.user_id<>? AND t.chat_id IS NOT NULL').bind(couple.space_id,user.id).first<any>();
   if(!target)return reply({error:'پارتنر تلگرام را وصل نکرده است.'},400);
-  const {rateLimit}=await import('./multiuser-auth');
   if(!await rateLimit(env,'partner-message:'+user.id,1,300000))return reply({error:'پنج دقیقه بعد دوباره امتحان کن.'},429);
   let text='روز | '+user.name+' می‌گه: '+b.mood;
   if(b.action==='remind_partner'){

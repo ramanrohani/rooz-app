@@ -9,6 +9,10 @@ test('staging public pages and language navigation',async()=>{
    const html=await response.text();
    assert.equal(response.status,200);
    assert.match(response.headers.get('content-type'),/text\/html/);
+   if(path==='/'){
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    assert.equal(response.headers.get('vary'),'Cookie');
+   }else assert.match(response.headers.get('cache-control'),/public/);
    assert.ok(html.includes(`<html lang="${lang}" dir="${lang==='fa'?'rtl':'ltr'}">`));
    assert.ok(html.includes('/account?mode=login'));
    assert.ok(html.includes('/account?mode=register'));

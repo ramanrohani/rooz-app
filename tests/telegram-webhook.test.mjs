@@ -36,6 +36,11 @@ try{
  const message=(id,text)=>({update_id:id,message:{chat:{id:111,type:'private'},from:{id:111},text,date:Math.floor(Date.now()/1000)}});
  const button=(id,data)=>({update_id:id,callback_query:{id:'cb-'+id,from:{id:111},message:{chat:{id:111,type:'private'}},data}});
  assert.equal((await telegramWebhook(request(message(1,'/start'),'wrong'),env)).status,403);
+ const oversized=new Request(env.APP_ORIGIN+'/api/telegram/webhook',{method:'POST',
+  headers:{'Content-Type':'application/json','X-Telegram-Bot-Api-Secret-Token':'synthetic-secret'},
+  body:JSON.stringify({update_id:99,padding:' '.repeat(1048576)}),
+ });
+ assert.equal((await telegramWebhook(oversized,env)).status,413);
  assert.equal((await telegramWebhook(request(message(1,'/start')),env)).status,503,'Inactive endpoint must not consume updates');
  sql.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-webhook-active',1,0)").run();
  assert.equal((await telegramWebhook(request(message(1,'/start')),env)).status,200);

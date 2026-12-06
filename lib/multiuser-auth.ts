@@ -25,9 +25,10 @@ export async function currentUser(cookie:string,env:MultiEnv){
  if(!token||!/^[a-f0-9]{64}$/.test(token))return null;
  return env.DB.prepare('SELECT u.* FROM mu_users u JOIN mu_sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.verified=1').bind(await digest(token),Date.now()).first<any>();
 }
-export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:number){
+export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:number,securityEvent?:'auth_source_limit'|'auth_account_limit'){
  const now=Date.now();
  const result=await env.DB.prepare('INSERT INTO mu_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count').bind(await digest(key),now+windowMs,now,now).first<{count:number}>();
+ if(result?.count===max+1&&securityEvent)console.warn('Security event',securityEvent);
  return !!result&&result.count<=max;
 }
 function accountMailKey(env:MultiEnv){
@@ -39,25 +40,32 @@ export async function sendAccountMail(env:MultiEnv,email:string,url:string,code?
  const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:code?'روز — کد تأیید ایمیل':'روز — تأیید حساب یا بازیابی رمز',text:code?'کد تأیید روز: '+code+'\nاین کد تا ۱۰ دقیقه معتبر است.':'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
  if(!result.ok)throw Error('MAIL_FAILED');
 }
-export async function readBody(req:Request){
+export class RequestTooLarge extends RangeError {
+ constructor(){super('درخواست بزرگ است.')}
+}
+export async function readBody(req:Request,maxBytes=20000){
  const reader=req.body?.getReader();if(!reader)throw new RangeError('بدنهٔ درخواست لازم است.');
  const chunks:Uint8Array[]=[];let length=0;
  while(true){
   const {value,done}=await reader.read();if(done)break;
   length+=value.byteLength;
-  if(length>20000){await reader.cancel();throw new RangeError('درخواست بزرگ است.')}
+  if(length>maxBytes){await reader.cancel();throw new RequestTooLarge()}
   chunks.push(value);
  }
  const combined=new Uint8Array(length);let offset=0;
  for(const chunk of chunks){combined.set(chunk,offset);offset+=chunk.byteLength}
  try{return JSON.parse(new TextDecoder().decode(combined))}catch{throw new RangeError('JSON نامعتبر است.')}
 }
-export async function authRequest(req:Request,env:MultiEnv){
+export async function authRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
  const url=new URL(req.url),action=url.pathname.split('/').pop();
- if(action==='status'){const user=await currentUser(req.headers.get('cookie')||'',env);return reply({authenticated:!!user,user:user?{name:user.name,email:user.email}:null})}
+ if(action==='status'){
+  if(req.method!=='GET')return reply({error:'درخواست نامعتبر'},405,{Allow:'GET'});
+  const user=await currentUser(req.headers.get('cookie')||'',env);
+  return reply({authenticated:!!user,user:user?{name:user.name,email:user.email}:null});
+ }
  if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر'},403);
  const ip=req.headers.get('CF-Connecting-IP')||'local';
- if(!await rateLimit(env,'auth:'+ip,30,900000))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
+ if(!await rateLimit(env,'auth:'+ip,30,900000,'auth_source_limit'))return reply({error:'کمی بعد دوباره تلاش کن.'},429);
  if(action==='logout'){
   const token=req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1)||'';
   await env.DB.prepare('DELETE FROM mu_sessions WHERE hash=?').bind(await digest(token)).run();
@@ -69,6 +77,11 @@ export async function authRequest(req:Request,env:MultiEnv){
  const validEmail=email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
  if(['login','register','forgot','resend'].includes(action||'')&&!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
  const validPassword=typeof body.password==='string'&&body.password.length>=12&&body.password.length<=128;
+ const deliver=async(email:string,url:string,code?:string)=>{
+  const work=sendAccountMail(env,email,url,code).catch(()=>console.error('Account mail delivery failed'));
+  if(background)background.waitUntil(work);
+  else await work;
+ };
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
  if(action==='signup-start'||action==='signup-resend'){
   if(!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
@@ -79,12 +92,12 @@ export async function authRequest(req:Request,env:MultiEnv){
   const existing=await env.DB.prepare('SELECT resend_after FROM mu_signup_codes WHERE email=?').bind(email).first<{resend_after:number}>();
   if(existing&&existing.resend_after>now)return reply({error:'برای ارسال مجدد کد یک دقیقه صبر کن.'},429);
   const known=await env.DB.prepare('SELECT id FROM mu_users WHERE email=?').bind(email).first();
-  if(known)return reply({ok:true,message:'اگر ایمیل قابل ثبت‌نام باشد، کد ارسال می‌شود.'});
+  const generic=()=>reply({ok:true,message:'اگر ایمیل قابل ثبت‌نام باشد، کد ارسال می‌شود.'});
   const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
   const hash=await digest(mailKey+':'+email+':'+code);
   await env.DB.prepare('INSERT INTO mu_signup_codes(email,code_hash,expires,attempts,resend_after,verified_hash,verified_until) VALUES(?,?,?,?,?,NULL,NULL) ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires,attempts=0,resend_after=excluded.resend_after,verified_hash=NULL,verified_until=NULL').bind(email,hash,now+600000,0,now+60000).run();
-  try{await sendAccountMail(env,email,appOrigin(env),code)}catch{console.error('Signup mail delivery failed');return reply({error:'ارسال کد انجام نشد؛ دوباره تلاش کن.'},503)}
-  return reply({ok:true,message:'کد شش‌رقمی به ایمیل ارسال شد.'});
+  if(!known)await deliver(email,appOrigin(env),code);
+  return generic();
  }
  if(action==='signup-verify'){
   if(!validEmail||typeof body.code!=='string'||!/^\d{6}$/.test(body.code))return reply({error:'کد شش‌رقمی را بررسی کن.'},400);
@@ -140,7 +153,7 @@ export async function authRequest(req:Request,env:MultiEnv){
   if(user&&(kind==='reset'||!user.verified)){
    const token=randomToken();
    await env.DB.prepare('INSERT INTO mu_tokens(hash,user_id,kind,expires) VALUES(?,?,?,?)').bind(await digest(token),user.id,kind,Date.now()+1800000).run();
-   try{await sendAccountMail(env,email,appOrigin(env)+'/account?mode='+kind+'#'+token)}catch{console.error('Account mail delivery failed')}
+   await deliver(email,appOrigin(env)+'/account?mode='+kind+'#'+token);
   }
   return reply({ok:true,message:'اگر حساب واجد شرایط باشد، ایمیل ارسال می‌شود.'});
  }
@@ -151,11 +164,11 @@ export async function authRequest(req:Request,env:MultiEnv){
   const update=action==='verify'
    ?env.DB.prepare("UPDATE mu_users SET verified=1 WHERE id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind='verify' AND expires>?)").bind(hash,now)
    :env.DB.prepare("UPDATE mu_users SET password=? WHERE id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind='reset' AND expires>?)").bind(await passwordHash(body.password),hash,now);
-  const results=await env.DB.batch([update,env.DB.prepare('DELETE FROM mu_sessions WHERE user_id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind=?)').bind(hash,action),env.DB.prepare('DELETE FROM mu_tokens WHERE user_id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind=? AND expires>?)').bind(hash,action,now)]);
+  const results=await env.DB.batch([update,env.DB.prepare('DELETE FROM mu_sessions WHERE user_id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind=? AND expires>?)').bind(hash,action,now),env.DB.prepare('DELETE FROM mu_tokens WHERE user_id=(SELECT user_id FROM mu_tokens WHERE hash=? AND kind=? AND expires>?)').bind(hash,action,now)]);
   return results[0].meta.changes?reply({ok:true,message:'انجام شد؛ وارد حساب شو.'}):reply({error:'لینک منقضی یا استفاده شده است.'},400);
  }
  if(action==='login'){
-  if(!await rateLimit(env,'login:'+email,10,900000))return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},429);
+  if(!await rateLimit(env,'login:'+email,10,900000,'auth_account_limit'))return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},429);
   const user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();
   const dummy='scrypt:'+'0'.repeat(64)+':'+'0'.repeat(64);
   const valid=await passwordValid(body.password,user?.password||dummy);

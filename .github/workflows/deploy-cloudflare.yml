@@ -2,8 +2,6 @@ name: Deploy Cloudflare Worker
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/multiuser-staging]
 
 permissions:
   contents: read
@@ -14,6 +12,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/feature/multiuser-staging'
     name: Build and deploy staging Worker
     runs-on: ubuntu-latest
     timeout-minutes: 20

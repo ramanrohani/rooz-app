@@ -14,6 +14,7 @@ try{
  const request=(user,body)=>new Request('https://test.example/api/goals',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
  const post=async(user,body)=>{const r=await goalsRequest(request(user,body),env);return {status:r.status,...await r.json()}};
  const get=async(user)=>(await goalsRequest(request(user),env)).json();
+ const refresh=async(user)=>post(user,{action:'refresh_schedule'});
  const deadline=new Date(Date.now()+30*86400000).toISOString().slice(0,10),start=new Date().toISOString().slice(0,10);
  const draft={title:'مطالعه',icon:'📚',color:'#ACC8B0',unit:'minute',target:900,start_date:start,deadline,period:'monthly',session_minutes:60,priority:'high',mode:'suggested',weekdays:[0,1,2,3,4,5,6],preferred_start:'09:00',preferred_end:'21:00',excluded_dates:[],excluded_ranges:[],daily_limit:180,break_minutes:15,reminders:false,shared:false};
  const created=await post('a',{action:'save',...draft});assert.equal(created.status,200);
@@ -40,12 +41,37 @@ try{
  sql.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,status,source,created_by,created_at) VALUES('missed-session',?,'2026-12-04','15:00','16:00','scheduled','manual','a',0)").run(reminderGoal.id);
  sql.prepare("INSERT INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,created_at) VALUES('milestone',?,'a',225,?,?)").run(reminderGoal.id,at,at);
  const notices=[];await runGoalReminders(env,async(chat,text)=>notices.push(text),at);await runGoalReminders(env,async(chat,text)=>notices.push(text),at);assert.equal(notices.filter(text=>text.includes('انجام نشد')).length,1,'missed notice is at-most-once');assert.equal(notices.filter(text=>text.includes('۲۵٪')||text.includes('25٪')).length,1,'milestone is at-most-once');
- const measurable=await post('a',{action:'save',...draft,title:'خواندن',unit:'صفحه',target:10,session_minutes:30,mode:'automatic'});assert.equal(measurable.status,200);const auto=(await get('a')).sessions.filter(s=>s.goal_id===measurable.id);assert.ok(auto.length>0,'opted-in automatic mode creates sessions');assert.equal((await get('a')).sessions.filter(s=>s.goal_id===measurable.id).length,auto.length,'automatic scheduling is idempotent');assert.equal((await get('a')).goals.find(g=>g.id===measurable.id).scheduled,auto.length,'measurable scheduled amount counts sessions');
- const targetSession=auto.find(s=>s.date>start)||auto[0];sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('blocking-event','a','a','events',?,0)").run(JSON.stringify({title:'رویداد تازه',date:targetSession.date,start:targetSession.start,end:targetSession.end,repeat_rule:'none',invitation_status:'none',shared:0}));assert.equal((await get('a')).sessions.find(s=>s.id===targetSession.id).status,'cancelled','automatic session moves when the calendar changes');
+ const measurable=await post('a',{action:'save',...draft,title:'خواندن',unit:'صفحه',target:10,session_minutes:30,mode:'automatic'});assert.equal(measurable.status,200);
+ assert.equal((await get('a')).sessions.filter(s=>s.goal_id===measurable.id).length,0,'GET does not write automatic sessions');
+ const noOrigin=await goalsRequest(new Request('https://test.example/api/goals',{method:'POST',headers:{Cookie:cookies.a},body:JSON.stringify({action:'refresh_schedule'})}),env);
+ assert.equal(noOrigin.status,403);
+ const auto=(await refresh('a')).sessions.filter(s=>s.goal_id===measurable.id);assert.ok(auto.length>0,'owner refresh creates opted-in automatic sessions');assert.equal((await refresh('a')).sessions.filter(s=>s.goal_id===measurable.id).length,auto.length,'automatic scheduling is idempotent');assert.equal((await get('a')).goals.find(g=>g.id===measurable.id).scheduled,auto.length,'measurable scheduled amount counts sessions');
+ const targetSession=auto.find(s=>s.date>start)||auto[0];sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('blocking-event','a','a','events',?,0)").run(JSON.stringify({title:'رویداد تازه',date:targetSession.date,start:targetSession.start,end:targetSession.end,repeat_rule:'none',invitation_status:'none',shared:0}));assert.equal((await get('a')).sessions.find(s=>s.id===targetSession.id).status,'scheduled');assert.equal((await refresh('a')).sessions.find(s=>s.id===targetSession.id).status,'cancelled','owner refresh moves the conflicting automatic session');
  sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple')").run();for(const id of ['a','b'])sql.prepare("INSERT INTO mu_members VALUES(?,'pair','couple')").run(id);
  const shared=await post('a',{action:'save',...draft,shared:true});assert.equal(shared.status,200);assert.equal((await get('b')).goals.length,1);assert.equal((await get('c')).goals.length,0);
  const privatePartner=await post('b',{action:'save',...draft,title:'خصوصی'});const busyDay=new Date(Date.now()+86400000).toISOString().slice(0,10);assert.equal((await post('b',{action:'session',goal_id:privatePartner.id,date:busyDay,start:'10:00',end:'11:00'})).status,200);const sharedView=await get('a');assert.ok(!sharedView.goals.some(g=>g.id===privatePartner.id),'partner personal goal details remain private');assert.ok(!sharedView.suggestions.filter(s=>s.goal_id===shared.id&&s.date===busyDay).some(s=>s.start<'11:00'&&s.end>'10:00'),'shared suggestions respect partner private busy time');
  const partnerCalendar=await (await dataRequest(new Request('https://test.example/api/calendar',{headers:{Cookie:cookies.a}}),env)).json();const privateBusy=partnerCalendar.goal_sessions.find(s=>s.owner_id==='b'&&s.date===busyDay&&s.start==='10:00');assert.ok(privateBusy,'partner busy interval remains visible');assert.equal(privateBusy.title,'زمان مشغول');assert.equal(privateBusy.goal_id,undefined);assert.equal(privateBusy.source,undefined);assert.equal(privateBusy.revision,undefined);
+ assert.notEqual(privateBusy.id,sql.prepare('SELECT id FROM mu_goal_sessions WHERE goal_id=?').get(privatePartner.id).id);
+ const overlapping={title:'Synthetic shared event',date:busyDay,start:'10:00',end:'11:00',notes:'',category:'personal',visibility:'details',shared:true};
+ const saveOverlap=extra=>dataRequest(new Request('https://test.example/api/calendar',{
+  method:'POST',headers:{Origin:'https://test.example',Cookie:cookies.a},
+  body:JSON.stringify({action:'save',event:overlapping,...extra}),
+ }),env);
+ const overlap=await saveOverlap({});
+ assert.equal(overlap.status,409);
+ const hidden=(await overlap.json()).goal_conflicts.find(c=>c.title==='زمان مشغول پارتنر');
+ assert.deepEqual(Object.keys(hidden).sort(),['can_reschedule','date','end','start','title']);
+ assert.equal(hidden.can_reschedule,false);
+ assert.equal((await saveOverlap({allow_goal_conflict:true,reschedule_goal_sessions:true})).status,200);
+ assert.equal(sql.prepare('SELECT status FROM mu_goal_sessions WHERE goal_id=?').get(privatePartner.id).status,'scheduled');
+ const sharedSession=await post('a',{action:'session',goal_id:shared.id,date:busyDay,start:'06:00',end:'07:00'});assert.equal(sharedSession.status,200);
+ sql.exec("INSERT INTO mu_spaces(id,kind,active) VALUES('archived-pair','couple',0)");
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('old-partner-event','archived-pair','b','events',?,0)").run(JSON.stringify({
+  title:'Archived synthetic event',date:busyDay,start:'06:00',end:'07:00',visibility:'details',shared:1,invitation_status:'accepted',
+ }));
+ assert.ok(!(await get('a')).conflicts.some(c=>c.session_id===sharedSession.id),'an archived partnership cannot contribute details to a current goal');
+ const sharedAuto=await post('a',{action:'save',...draft,shared:true,mode:'automatic'});assert.equal(sharedAuto.status,200);
+ assert.ok(!(await refresh('b')).sessions.some(s=>s.goal_id===sharedAuto.id),'a partner cannot run the owner’s automatic scheduler');
  sql.prepare("DELETE FROM mu_members WHERE space_id='pair'").run();sql.prepare("UPDATE mu_spaces SET active=0 WHERE id='pair'").run();assert.ok(!(await get('b')).goals.some(g=>g.id===shared.id),'disconnect revokes shared access');
  const plan=planGoals([{id:'x',deadline:start,target:300,completed:0,scheduled:0,session_minutes:60,priority:'high',weekdays:'[0,1,2,3,4,5,6]',preferred_start:'09:00',preferred_end:'10:00',excluded_dates:'[]',daily_limit:60,break_minutes:15,unit:'minute',mode:'suggested',status:'active'}],[],[],[],[{start:'09:00',end:'10:00'}],new Date(start+'T00:00:00Z'));assert.ok(plan.impossible.includes('x'));
  const plans=['urgent','other'].map(id=>({id,start_date:'2026-12-05',deadline:'2026-12-06',target:120,completed:0,scheduled:0,session_minutes:60,priority:id==='urgent'?'high':'low',weekdays:'[0,1,2,3,4,5,6]',preferred_start:'09:00',preferred_end:'13:00',excluded_dates:'[]',daily_limit:120,break_minutes:15,unit:'minute',mode:'suggested',status:'active'}));
@@ -69,6 +95,10 @@ try{
  const conflictingSession=afterConflict.sessions.find(s=>s.id===booked.id);
  const moved=await post('a',{action:'reschedule',goal_id:calGoal.id,session_id:booked.id,revision:conflictingSession.revision,date:futureDay,start:'16:00',end:'17:00'});assert.equal(moved.status,200,'reschedule moves conflicting session to free slot');
  assert.ok(!(await get('a')).conflicts.some(c=>c.session_id===moved.id),'rescheduled session has no conflict');
+ const staleEventId=(await allowed.json()).id;
+ const staleRelease=await dataRequest(calReq('a',{action:'save',event:{...overlapPayload.event,id:staleEventId,revision:0,start:'16:15',end:'16:45'},allow_goal_conflict:true,reschedule_goal_sessions:true}),env);
+ assert.equal(staleRelease.status,409);
+ assert.equal(sql.prepare('SELECT status FROM mu_goal_sessions WHERE id=?').get(moved.id).status,'scheduled','a failed event write cannot release a goal session');
  const autoRelease=await dataRequest(calReq('a',{action:'save',event:{...overlapPayload.event,title:'آزادسازی',start:'16:15',end:'17:15'},allow_goal_conflict:true,reschedule_goal_sessions:true}),env);assert.equal(autoRelease.status,200);
  assert.equal((await get('a')).sessions.find(s=>s.id===moved.id).status,'cancelled','reschedule_goal_sessions releases conflicting session');
 }finally{sql.close();rmSync(dir,{recursive:true,force:true})}

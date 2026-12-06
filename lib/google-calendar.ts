@@ -2136,10 +2136,11 @@ export async function googleCalendarWebhook(
   return reply({ ok: true, duplicate: true });
  }
 
- await db
+ const claimed = await db
   .prepare('UPDATE mu_gcal_watch_channels SET last_message_number=?, dirty=1, updated_at=? WHERE channel_id=? AND last_message_number<?')
   .bind(msgNum, Date.now(), channelId, msgNum)
   .run();
+ if(!claimed.meta.changes)return reply({ok:true,duplicate:true});
 
  const syncTask = runConnectionSync(env, channel.connection_id).catch(() => {
   /* Failure is recorded on mu_gcal_connections and retried by bounded Cron. */
@@ -2397,8 +2398,8 @@ export async function googleCalendarRequest(
 
   // Single-use atomic state consumption prevents replay & race attacks.
   const stateHash = await digest(stateParam);
-  const consumed = await env.DB.prepare('DELETE FROM mu_gcal_oauth_states WHERE state_hash=? RETURNING *')
-   .bind(stateHash)
+  const consumed = await env.DB.prepare('DELETE FROM mu_gcal_oauth_states WHERE state_hash=? AND user_id=? AND session_hash=? RETURNING *')
+   .bind(stateHash,user.id,currentSessionHash)
    .first<any>();
 
   if (!consumed) {
@@ -2406,10 +2407,6 @@ export async function googleCalendarRequest(
   }
   if (consumed.expires_at <= Date.now()) {
    return safeSettingsRedirect(env, 'expired_state');
-  }
-  // Strict account-linking & session-binding check!
-  if (consumed.user_id !== user.id || !constantTimeEqual(consumed.session_hash, currentSessionHash)) {
-   return safeSettingsRedirect(env, 'account_mismatch');
   }
   if (consumed.redirect_uri !== config.redirectUri) {
    return safeSettingsRedirect(env, 'redirect_mismatch');
