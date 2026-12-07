@@ -61,6 +61,19 @@ try{
     assert.equal(await page.locator('.cycle-clock svg .cycle-arc').count(),28);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`cycle overflow ${width}`);
     await page.locator('.header-settings').click();
+    if([375,390,430].includes(width)){
+     const disconnectBtn=page.getByRole('button',{name:'قطع ارتباط',exact:true});
+     await disconnectBtn.click();
+     const dlg=page.getByRole('alertdialog',{name:'قطع ارتباط'});
+     await dlg.waitFor({state:'visible'});
+     assert.ok(await dlg.evaluate(e=>e.scrollWidth<=e.clientWidth+1),`alertdialog overflow ${width}`);
+     await page.keyboard.press('Escape');
+     await dlg.waitFor({state:'hidden'});
+     await disconnectBtn.click();
+     await dlg.waitFor({state:'visible'});
+     await page.getByRole('button',{name:'بستن پنجره'}).click();
+     await dlg.waitFor({state:'hidden'});
+    }
    }
    await page.getByRole('button',{name:'بنفش',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');

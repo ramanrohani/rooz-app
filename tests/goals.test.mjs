@@ -79,6 +79,8 @@ try{
  const competition=planGoals(plans,[],[recurring],[],[{start:'09:00',end:'13:00'}],new Date('2026-12-05T03:00:00Z'));
  assert.ok(competition.suggestions.every(s=>s.start>='10:00'),'recurring calendar event blocks the slot');
  const excludedPlan=planGoals([{...plans[0],excluded_ranges:'[{"start":"09:00","end":"12:00"}]'}],[],[],[],[{start:'09:00',end:'13:00'}],new Date('2026-12-05T03:00:00Z'));assert.ok(excludedPlan.suggestions.every(s=>s.start>='12:00'),'excluded time range blocks suggestions');
+ const breakPlan=planGoals([{...plans[0],id:'p25',session_minutes:25,break_minutes:10,daily_limit:60,target:100,preferred_start:'09:00',preferred_end:'13:00'}],[],[],[],[{start:'09:00',end:'13:00'}],new Date('2026-12-05T03:00:00Z'));
+ assert.deepEqual(breakPlan.suggestions.slice(0,2).map(s=>[s.start,s.end]),[['09:00','09:25'],['09:35','10:00']],'multi-session scheduler honors custom duration and break interval');
  for(let i=0;i<competition.suggestions.length;i++)for(let j=i+1;j<competition.suggestions.length;j++){const a=competition.suggestions[i],b=competition.suggestions[j];if(a.date===b.date)assert.ok(a.end<=b.start||b.end<=a.start,'competing goals cannot overlap')}
  // Bidirectional calendar <-> goal session integration & conflict protection
  const calReq=(user,body)=>new Request('https://test.example/api/calendar',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});

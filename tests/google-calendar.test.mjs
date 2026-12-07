@@ -27,6 +27,18 @@ test('token envelopes bind user and purpose and authenticate encrypted bytes', a
  await assert.rejects(api.decryptSecret(parts.join('.'),key,'a','refresh_token'));
  assert.equal(api.hasValidEncryptionKey(api.toBase64Url(new Uint8Array(32))),false);
  assert.equal(api.hasValidEncryptionKey('invalid'),false);
+ for(const len of [0,1,2,3,31,32,33,4096]){
+  const raw=crypto.getRandomValues(new Uint8Array(len));
+  const encoded=api.toBase64Url(raw);
+  assert.equal(encoded.includes('='),false);
+  assert.deepEqual(api.fromBase64Url(encoded),raw);
+ }
+ const hexKey=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+ assert.equal(api.hasValidEncryptionKey(hexKey),true);
+ const hexSealed=await api.encryptSecret('hex-key-token',hexKey,'a','access_token');
+ assert.equal(await api.decryptSecret(hexSealed,hexKey,'a','access_token'),'hex-key-token');
+ assert.equal(api.hasValidEncryptionKey('='.repeat(50000)),false);
+ await assert.rejects(api.decryptSecret('v1.'+'='.repeat(50000)+'.'+'='.repeat(50000),key,'a','refresh_token'));
 });
 
 test('Google event dates round trip all-day and midnight boundaries; DST and recurrence are normalized', ()=>{

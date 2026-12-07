@@ -835,7 +835,7 @@ async function importCalendarIncremental(
       const exSet = new Set<string>(Array.isArray(mBody.excluded_occurrence_dates) ? mBody.excluded_occurrence_dates : []);
       if (!exSet.has(origDate)) {
        exSet.add(origDate);
-       mBody.excluded_occurrence_dates = Array.from(exSet).sort();
+       mBody.excluded_occurrence_dates = Array.from(exSet).sort((a, b) => a.localeCompare(b, 'en'));
        const mHash = await computeEventSyncHash(mBody);
        await db.batch([
         db

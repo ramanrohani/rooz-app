@@ -1,7 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { AlertCircle, Check, LoaderCircle, RefreshCw, Unplug } from 'lucide-react';
 import { fa } from '../lib/calendar';
+import ModalDialog from './modal-dialog';
 
 export type GcalCalendarItem = {
  id: string;
@@ -133,6 +134,7 @@ export default function GoogleCalendarSettings({
  toast: (msg: string) => void;
  onStatusLoaded?: (status: GcalStatus) => void;
 }) {
+ const calListId = useId();
  const [state, setState] = useState<GcalStatus | null>(null);
  const [loading, setLoading] = useState(true);
  const [busyAction, setBusyAction] = useState<string>('');
@@ -505,20 +507,19 @@ export default function GoogleCalendarSettings({
         <p className="helper">تقویمی یافت نشد؛ دکمهٔ به‌روزرسانی فهرست را بزن.</p>
        ) : (
         <div className="gcal-calendar-list" role="group" aria-label="انتخاب تقویم‌ها">
-         {state.calendars.map(cal => (
-          <label key={cal.id} className="gcal-calendar-option">
+         {state.calendars.map((cal, idx) => (
+          <label key={cal.id} htmlFor={`${calListId}-${idx}`} className="gcal-calendar-option">
            <input
+            id={`${calListId}-${idx}`}
             type="checkbox"
             checked={selectedImports.includes(cal.id)}
             disabled={Boolean(busyAction)}
             onChange={e => toggleCalendarImport(cal.id, e.target.checked)}
            />
-           <span className="gcal-cal-dot" style={{ backgroundColor: cal.color || '#AFCBE6' }} />
+           <span className="gcal-cal-dot" aria-hidden="true" style={{ backgroundColor: cal.color || '#AFCBE6' }} />
            <span className="gcal-cal-info">
-            <strong>
-             {cal.summary}
-             {cal.primary ? ' (اصلی)' : ''}
-            </strong>
+            {cal.summary}
+            {cal.primary ? ' (اصلی)' : ''}
             <small>
              <bdi dir="ltr">{cal.timeZone}</bdi> · {cal.writable ? 'قابل‌ویرایش' : 'فقط خواندنی'}
             </small>
@@ -632,14 +633,12 @@ export default function GoogleCalendarSettings({
    )}
 
    {disconnectOpen && (
-    <div className="goal-dialog-backdrop" onClick={() => setDisconnectOpen(false)}>
-     <div
-      className="goal-dialog compact-dialog gcal-disconnect-dialog"
-      role="alertdialog"
-      aria-modal="true"
-      aria-label="قطع اتصال تقویم گوگل"
-      onClick={e => e.stopPropagation()}
-     >
+    <ModalDialog
+     role="alertdialog"
+     label="قطع اتصال تقویم گوگل"
+     className="compact-dialog gcal-disconnect-dialog"
+     onClose={() => setDisconnectOpen(false)}
+    >
       <div className="section-heading">
        <h2>قطع اتصال تقویم گوگل</h2>
        <button type="button" onClick={() => setDisconnectOpen(false)} aria-label="بستن">
@@ -688,8 +687,7 @@ export default function GoogleCalendarSettings({
         انصراف
        </button>
       </div>
-     </div>
-    </div>
+    </ModalDialog>
    )}
   </section>
  );
