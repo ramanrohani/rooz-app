@@ -14,6 +14,7 @@ async function fixture(t, options){
  const {sql,db}=database(options);
  t.after(()=>sql.close());
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,
+  ACCOUNT_DELETION_ENABLED:'true',
   GOOGLE_TOKEN_ENCRYPTION_KEY:api.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))};
  const cookies={};
  for(const id of ['a','b','other']){

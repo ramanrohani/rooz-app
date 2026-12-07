@@ -11,6 +11,7 @@ import {telegramWebhook} from '../lib/telegram-webhook';
 import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
 import {accountDataRequest,runAccountDeletionCleanup} from '../lib/account-data';
+import {feedbackRequest,runFeedbackRetentionCleanup} from '../lib/feedback';
 import {deletionStatusPage,deletionStatusScript} from '../lib/account-deletion-page';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
 import handler from "vinext/server/fetch-handler";
@@ -23,7 +24,7 @@ const worker = {
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
-    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
+    ctx.waitUntil(monitorStagingJob('account_deletion',async()=>{await runAccountDeletionCleanup(multi);await runFeedbackRetentionCleanup(multi).catch(()=>undefined)}));
    }else{
     ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    }
@@ -56,6 +57,9 @@ const worker = {
       if(path.startsWith('/api/')){
        if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
+       if(path==='/api/feedback'||path.startsWith('/api/feedback/')||path==='/api/admin/feedback'||path.startsWith('/api/admin/feedback/')){
+        return await feedbackRequest(request,multi,ctx);
+       }
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
        if(path.startsWith('/api/auth/')){
         const response=await authRequest(request,multi,ctx);

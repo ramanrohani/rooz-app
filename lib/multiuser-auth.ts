@@ -1,5 +1,21 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string};
+function matchCsvAllowlist(candidate:string,raw:string|undefined,lowercase:boolean){
+ if(!candidate||!raw)return false;
+ const target=Buffer.from(lowercase?candidate.trim().toLowerCase():candidate.trim());
+ let matched=false;
+ for(const item of raw.split(',')){
+  const cleaned=lowercase?item.trim().toLowerCase():item.trim();
+  if(!cleaned)continue;
+  const buf=Buffer.from(cleaned);
+  if(buf.length===target.length&&timingSafeEqual(buf,target))matched=true;
+ }
+ return matched;
+}
+export function isFeedbackAdmin(user:{id?:string;email?:string;verified?:number}|null|undefined,env:MultiEnv){
+ if(!user?.id||user.verified!==1)return false;
+ return matchCsvAllowlist(user.id,env.FEEDBACK_ADMIN_USER_IDS,false)||matchCsvAllowlist(user.email||'',env.FEEDBACK_ADMIN_EMAILS,true);
+}
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ATTACHMENTS_BUCKET?:R2Bucket;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -61,7 +77,31 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
  if(action==='status'){
   if(req.method!=='GET')return reply({error:'درخواست نامعتبر'},405,{Allow:'GET'});
   const user=await currentUser(req.headers.get('cookie')||'',env);
-  return reply({authenticated:!!user,user:user?{name:user.name,email:user.email}:null});
+  return reply({
+   authenticated:!!user,
+   user:user?{name:user.name,email:user.email}:null,
+   accountDeletionEnabled:env.ACCOUNT_DELETION_ENABLED==='true',
+   isFeedbackAdmin:isFeedbackAdmin(user,env),
+  });
+ }
+ if(action==='sessions'){
+  const cookie=req.headers.get('cookie')||'';
+  const user=await currentUser(cookie,env);
+  if(!user)return reply({error:'دوباره وارد حساب شو.'},401);
+  const token=cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1)||'';
+  const currentHash=await digest(token);
+  if(req.method==='GET'){
+   const rows=await env.DB.prepare('SELECT hash,expires FROM mu_sessions WHERE user_id=? AND expires>? ORDER BY expires DESC').bind(user.id,Date.now()).all<{hash:string;expires:number}>();
+   return reply({
+    totalActive:rows.results.length,
+    sessions:rows.results.map((row,index)=>({id:index+1,current:row.hash===currentHash,expiresAt:row.expires})),
+   });
+  }
+  if(req.method==='POST'&&req.headers.get('origin')===url.origin){
+   const res=await env.DB.prepare('DELETE FROM mu_sessions WHERE user_id=? AND hash<>?').bind(user.id,currentHash).run();
+   return reply({ok:true,revoked:Number(res.meta.changes||0)});
+  }
+  return reply({error:'درخواست نامعتبر'},403);
  }
  if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر'},403);
  const ip=req.headers.get('CF-Connecting-IP')||'local';

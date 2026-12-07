@@ -43,6 +43,7 @@ try{
    }
   }
   await page.locator('.header-settings').click();
+  await page.getByRole('button',{name:/ظاهر و تم/}).click();
   await page.getByRole('button',{name:'روشن'}).click();
   const toggle=page.getByRole('switch',{name:'حالت شیشه‌ای'});await toggle.check();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
@@ -62,6 +63,7 @@ try{
   assert.equal(preference.theme,'light');assert.equal(preference.glassEnabled,true);assert.equal(preference.glassIntensity,80);assert.equal(preference.glassBlur,70);assert.equal(preference.reflectionIntensity,65);assert.equal(preference.motionIntensity,75);
   await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('html').getAttribute('data-appearance'),'glass');
   await page.locator('.header-settings').click();
+  await page.getByRole('button',{name:/ظاهر و تم/}).click();
   assert.equal(await page.getByRole('slider',{name:'محوشدگی پس‌زمینه'}).inputValue(),'70');
   await page.getByRole('switch',{name:'حرکت خودکار نور'}).uncheck();
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');

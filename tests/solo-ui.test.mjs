@@ -42,9 +42,9 @@ try{
  const {accountPage}=await import('data:text/javascript;base64,'+Buffer.from(page).toString('base64'));
  for(const mode of ['login','forgot','reset','verify','resend','invite'])assert.ok(!(await accountPage(mode).text()).includes('id="signup-name"'));
  assert.ok((await accountPage('register').text()).includes('id="signup-name"'));
- const settings=source.slice(source.indexOf("{page==='settings'"));
- assert.ok(settings.indexOf('theme-swatches')<settings.indexOf('ذخیره ظاهر در حساب'));
- assert.ok(settings.indexOf('تقویم اصلی')<settings.indexOf('ذخیره ظاهر در حساب'));
+ const settingsHub=readFileSync('app/settings/settings-hub.tsx','utf8');
+ assert.ok(settingsHub.indexOf('theme-swatches')>=0&&settingsHub.indexOf('theme-swatches')<settingsHub.indexOf('ذخیره ظاهر در حساب'));
+ assert.ok(settingsHub.includes('تقویم اصلی'));
  assert.ok(!source.includes('مدیریت دعوت و پارتنر'));
  assert.ok(source.includes("hasPartner?'زمان ما':'زمان من'"));
  const css=readFileSync('app/globals.css','utf8');
