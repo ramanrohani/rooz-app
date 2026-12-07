@@ -48,9 +48,11 @@ Pushed as `7a9dfc6`.
 
 ## Full validation and PR
 
-Draft PR [#34](https://github.com/ramanrohani/rooz-app/pull/34) targets `feature/multiuser-staging` and references #27. Its first SonarCloud and Verify Rooz runs stopped at TypeScript checking because the Telegram response was inferred as `unknown`. The follow-up typed the existing response fields. Local `npm run typecheck` and `npm run build` then passed. Local lint reported zero new errors against the repository baseline. The unit and integration suites passed 42/42 and Chromium passed 8/8. Full validation uses a separate snapshot to protect pre-existing workspace files and keep test-generated screenshots out of Git.
+Draft PR [#34](https://github.com/ramanrohani/rooz-app/pull/34) targets `feature/multiuser-staging` and references #27. Its first SonarCloud and Verify Rooz runs stopped at TypeScript checking because the Telegram response was inferred as `unknown`. Commit `4841c8f` typed the existing response fields. Local `npm run typecheck` and `npm run build` then passed. Local lint reported zero new errors against the repository baseline. The unit and integration suites passed 42/42, the Chromium command passed 8/8, and the WebKit command passed 8/8 (seven WebKit suites and one Chromium-only registration suite). The LCOV run passed 44/44 suites. LCOV reported 7,802/7,803 lines (99.99%), 1,094/1,493 branches (73.28%), and 96/140 functions (68.57%) across 49 files. Full validation used a separate snapshot to protect pre-existing workspace files and keep test-generated screenshots out of Git.
 
-Next actions: finish local WebKit and LCOV validation, check the latest [PR workflow results](https://github.com/ramanrohani/rooz-app/pull/34/checks), and obtain authorized SonarCloud records to resume Group A and verify individual findings. The PR and staging branch analyses have separate results.
+The [PR analysis at `4841c8f`](https://github.com/ramanrohani/rooz-app/actions/runs/47794298938) passed the Quality Gate and reported zero new issues. The [staging baseline at `87fd767`](https://github.com/ramanrohani/rooz-app/actions/runs/47789786752) also passed. The PR verdict covers new code. Individual findings remain unverified by SonarCloud until the branch issue records can be checked.
+
+Next actions: confirm SonarCloud, Verify Rooz, and CodeQL on the [latest PR head](https://github.com/ramanrohani/rooz-app/pull/34/checks). Obtain the five authorized SonarCloud issue records with filenames, rule IDs, and data flows. Review their reported code paths, add regressions for confirmed issues, and push a new checkpoint. Keep PR #34 in draft pending Group A.
 
 ## Release restrictions
 
