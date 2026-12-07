@@ -53,6 +53,20 @@ try{
  async function auth(action,body,cookie=''){return authRequest(request('/api/auth/'+action,body,cookie),env)}
  async function post(cookie,body){return dataRequest(request('/api/calendar',body,cookie),env)}
  async function get(cookie){return (await dataRequest(request('/api/calendar',null,cookie,'GET'),env)).json()}
+ async function loginWithEmail(email){
+  const req=request('/api/auth/login',{email,password:'A strong passphrase 123'});
+  req.headers.set('CF-Connecting-IP','192.0.2.41');
+  return authRequest(req,env);
+ }
+ // The current validator accepts leading, consecutive, and trailing domain dots.
+ for(const email of ['  UNKNOWN@EXAMPLE.TEST  ','unknown@.example.test','unknown@example.test.','a@'+'b'.repeat(250)+'.c','a@'+'.'.repeat(251)]){
+  assert.equal((await loginWithEmail(email)).status,401);
+ }
+ for(const email of ['@example.test','a@b@c.test','a@.example','a@example.','a@exam ple.test','a@'+'b'.repeat(251)+'.c','a@'+'b'.repeat(252),'a@'+'b'.repeat(5000)]){
+  const response=await loginWithEmail(email);
+  assert.equal(response.status,400);
+  assert.deepEqual(await response.json(),{error:'ایمیل را درست وارد کن.'});
+ }
  const wizardEmail='wizard@example.test';
  assert.equal((await auth('signup-start',{email:wizardEmail})).status,200);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_users WHERE email=?').get(wizardEmail).n,0);
@@ -254,6 +268,15 @@ try{
  assert.equal(parseTelegramQuick('۱۴۰۵/۰۹/۰۱ ساعت ۸ شب قرار دارم',new Date('2026-11-21T12:00:00')).draft?.date,'2026-11-22');
  assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.date,parseTelegramQuick('فردا ساعت ۸ شب قرار دارم').draft?.date);
  assert.equal(parseTelegramQuick('کار: فردا پرداخت قبض').draft?.start,'');
+ const telegramBase=new Date('2026-11-21T12:00:00');
+ const eventPrefix='فردا ساعت ۲۰ ';
+ assert.equal(parseTelegramQuick(eventPrefix+'جلسه   دارم',telegramBase).draft?.title,'جلسه');
+ assert.equal(parseTelegramQuick(eventPrefix+'جلسه داشتم',telegramBase).draft?.title,'جلسه داشتم');
+ assert.equal(parseTelegramQuick(eventPrefix+'دارم',telegramBase).error,'عنوان برنامه را مشخص کن.');
+ const longTitle='ج'.repeat(270);
+ assert.equal(parseTelegramQuick(eventPrefix+longTitle+' دارم',telegramBase).draft?.title,longTitle);
+ assert.equal(parseTelegramQuick(eventPrefix+longTitle+'دارمت',telegramBase).draft?.title,longTitle+'دارمت');
+ assert.equal(parseTelegramQuick(eventPrefix+'ج'.repeat(1000),telegramBase).error,'پیام را کوتاه‌تر بنویس.');
  console.log('PASS: conversational Persian numbers, solar/Gregorian dates and ambiguous time rejection');
  const sent=[];const send=async(method,payload)=>{sent.push({method,payload});return{}};
  sql.prepare('INSERT INTO mu_telegram(user_id,chat_id) VALUES(?,?)').run(c.id,'222');

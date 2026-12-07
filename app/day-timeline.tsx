@@ -16,5 +16,5 @@ export default function DayTimeline({date,members,events,hasPartner=false}:{date
  </div></div>})}<div className="timeline-legend"><span><i className="available"/>بدون برنامهٔ ثبت‌شده</span><span><i className="busy"/>مشغول</span></div><p className="timeline-detail" role="status">{detail||'برای دیدن جزئیات، بخش رنگی را لمس کن.'}</p>{hasPartner&&<div className="partner-reminder"><button className="outline-button" disabled={sending} onClick={remind}><Send size={16}/>{sending?'در حال ارسال…':'یادآوری برنامهٔ بعدی به پارتنر'}</button>{feedback&&<p className="timeline-detail" role="status">{feedback}</p>}</div>}</section>
 }
 
-function contrast(hex:string){const c=hex.replace('#','');const l=[0,2,4].map(i=>parseInt(c.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return l[0]*.2126+l[1]*.7152+l[2]*.0722>.179?'#101820':'#ffffff'}
+function contrast(hex:string){const c=hex.replace('#','');const l=[0,2,4].map(i=>Number.parseInt(c.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return l[0]*.2126+l[1]*.7152+l[2]*.0722>.179?'#101820':'#ffffff'}
 

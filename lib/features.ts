@@ -99,7 +99,23 @@ export function quickParse(input:string,base=today()){
  s=s.replace((range||single)![0],'').replace(/عصر|شب|بعد از ظهر|صبح|برای|با هم|دونفره/g,'').trim();if(!foundDay)warnings.push('تاریخ مشخص نشده؛ امروز انتخاب شده است.');
  return{draft:{title:s||'برنامهٔ جدید',date,start:clock(sh*60+sm),end:clock(eh*60+em)},warnings};
 }
-export function parsePlanner(input:string){const s=withNumbers(normalize(input));const h=s.match(/(\d+)\s*ساعت/),m=s.match(/(\d+)\s*دقیقه/);let duration=h?+h[1]*60:m?+m[1]:60;if(/نیم ساعت/.test(s))duration=30;if(duration<15||duration>720)return{error:'مدت را بین ۱۵ دقیقه و ۱۲ ساعت انتخاب کن.'};return{duration,nextWeek:/هفته آینده|هفته بعد/.test(s),evening:/عصر|شب/.test(s)}}
+export function parsePlanner(input:string){
+ const s=withNumbers(normalize(input));
+ let hours:number|undefined,minutes:number|undefined;
+ for(const match of s.matchAll(/\d+/g)){
+  let unitStart=match.index+match[0].length;
+  while(s[unitStart]===' ')unitStart++;
+  if(s.startsWith('ساعت',unitStart)){
+   hours=Number(match[0]);
+   break;
+  }
+  if(minutes===undefined&&s.startsWith('دقیقه',unitStart))minutes=Number(match[0]);
+ }
+ const requestedDuration=hours===undefined?(minutes??60):hours*60;
+ const duration=s.includes('نیم ساعت')?30:requestedDuration;
+ if(duration<15||duration>720)return{error:'مدت را بین ۱۵ دقیقه و ۱۲ ساعت انتخاب کن.'};
+ return{duration,nextWeek:/هفته آینده|هفته بعد/.test(s),evening:/عصر|شب/.test(s)};
+}
 export function suggestedSlots(members:Member[],rows:Event[],duration:number,nextWeek=false,evening=false){
  const base=today(),offset=nextWeek?7-((base.getDay()+1)%7):0,first=add(base,offset),last=add(first,nextWeek?6:6-((base.getDay()+1)%7));
  const events=expandEvents(rows,key(first),key(last)),result:{date:string;range:number[]}[]=[];
