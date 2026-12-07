@@ -1,6 +1,6 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_BUCKET?:R2Bucket;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ATTACHMENTS_BUCKET?:R2Bucket;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
 function matchesFeedbackAllowlist(candidate:string, raw:string|undefined, normalize:(value:string)=>string){
  const target=Buffer.from(normalize(candidate));
  if(!target.length||!raw)return false;
@@ -39,7 +39,8 @@ export async function passwordValid(password:string,hash:string){
 async function hasDeletionTombstone(env:MultiEnv,userId:string){
  try{
   const row=await env.DB.prepare('SELECT 1 AS blocked FROM mu_account_deletions WHERE user_id=?').bind(userId).first<{blocked:number}>();
-  return !!row;
+  if(row)return true;
+  return env.DELETION_ACCESS_GUARD ? await env.DELETION_ACCESS_GUARD(userId) : false;
  }catch(error){
   // The 0010 schema remains usable while deletion is disabled.
   const missingTable=error instanceof Error&&error.message.includes('no such table: mu_account_deletions');

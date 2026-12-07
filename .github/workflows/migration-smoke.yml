@@ -40,6 +40,6 @@ jobs:
             sqlite3 "$db" < "$f"
           done
           test "$(sqlite3 "$db" 'PRAGMA foreign_key_check;')" = ''
-          test "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name IN ('mu_users','mu_account_deletions','mu_feedback_reports','mu_feedback_object_cleanup','mu_feedback_attachment_queue_r2_delete')")" = 5
+          test "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name IN ('mu_users','mu_account_deletions','mu_feedback_reports','mu_feedback_attachment_budget','mu_feedback_attachment_release')")" = 5
       - name: Run migration tests
         run: node --test --test-concurrency=1 tests/cycle-migration.test.mjs tests/staging-release.test.mjs tests/feedback.test.mjs

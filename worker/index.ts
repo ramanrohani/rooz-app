@@ -10,7 +10,7 @@ import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {telegramWebhook} from '../lib/telegram-webhook';
 import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
-import {accountDataRequest,runAccountDeletionCleanup} from '../lib/account-data';
+import {accountDataRequest,runAccountDeletionCleanup,withDeletionAccessGuard} from '../lib/account-data';
 import {feedbackRequest,runFeedbackRetentionCleanup} from '../lib/feedback';
 import {deletionStatusPage,deletionStatusScript} from '../lib/account-deletion-page';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
@@ -36,7 +36,7 @@ const worker = {
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
-    const multi=env as unknown as MultiEnv;
+    const multi=withDeletionAccessGuard(env as unknown as MultiEnv);
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
      try{

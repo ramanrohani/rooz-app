@@ -110,14 +110,14 @@ export function accountPage(mode='login'){
     <form id="form" class="auth-form" novalidate>
      <div id="email-label" class="field-group">
       <label class="field-label" for="email">ایمیل</label>
-      <div class="field-shell">${mailIcon}<input id="email" type="email" maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
+      <div class="field-shell">${mailIcon}<input id="email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
      </div>
      <div id="password-label" class="field-group">
       <div class="label-row">
        <label class="field-label" for="password">رمز عبور</label>
        <a id="inline-forgot" class="inline-link" href="/account?mode=forgot" hidden>رمزت را فراموش کردی؟</a>
       </div>
-      <div class="pw-field field-shell">${lockIcon}<input id="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+      <div class="pw-field field-shell">${lockIcon}<input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
      </div>
      <p id="explain" class="auth-explain"></p>
      <button id="submit" class="btn-primary" type="submit">ادامه</button>
@@ -763,7 +763,13 @@ if(mode==='register'){
  const defaultSubmit=mode==='login'?'ورود به روزاما':mode==='forgot'?'ارسال لینک بازیابی':mode==='reset'?'ذخیره رمز جدید':mode==='verify'?'تأیید ایمیل':mode==='resend'?'ارسال مجدد ایمیل':mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':'ادامه';
  get('submit').textContent=defaultSubmit;
  const inviteToken=mode==='invite'?token:token.startsWith('invite:')?token.slice(7):'';
- if(inviteToken)for(const link of document.querySelectorAll('nav a,.mode-tabs a'))if(link.href.includes('mode=login')||link.href.includes('mode=register'))link.href+='#invite:'+inviteToken;
+ if(inviteToken)for(const link of document.querySelectorAll('nav a,.mode-tabs a')){
+  const target=new URL(link.href,location.origin);
+  if(target.origin===location.origin&&target.pathname==='/account'&&['login','register'].includes(target.searchParams.get('mode'))){
+   target.hash='invite:'+inviteToken;
+   link.href=target.href;
+  }
+ }
  if(mode==='invite')fetch('/api/auth/status').then(r=>r.json()).then(result=>{if(!result.authenticated)setStatus('ابتدا از لینک ورود یا ثبت‌نام پایین وارد حساب شو، سپس دعوت را تأیید کن.')}).catch(()=>{});
  if(mode==='partner'){
   const link=document.createElement('a');link.href='/account?mode=disconnect';link.textContent='قطع ارتباط فعلی';get('explain').append(link);

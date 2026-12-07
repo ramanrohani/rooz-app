@@ -86,6 +86,9 @@ jobs:
       - name: Check remote credentials and schema, then publish if selected
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          DELETION_LEDGER_ENCRYPTION_KEY: ${{ secrets.DELETION_LEDGER_ENCRYPTION_KEY }}
+          DELETION_LEDGER_DATA_KEYS: ${{ secrets.DELETION_LEDGER_DATA_KEYS }}
           CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ROOZ_PUBLISH_STAGING: ${{ inputs.publish }}

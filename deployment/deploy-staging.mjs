@@ -1,4 +1,7 @@
 import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
@@ -15,7 +18,7 @@ for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_D1_READ_TOKEN','CLOUDFLARE
  if(!process.env[name])throw Error(`Missing staging environment credential or variable: ${name}`);
 }
 execFileSync(process.execPath,['deployment/check-staging.mjs'],{cwd:root,stdio:'inherit'});
-const {CLOUDFLARE_D1_READ_TOKEN:d1Token,...workerEnv}=process.env;
+const {CLOUDFLARE_D1_READ_TOKEN:d1Token,DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys,...workerEnv}=process.env;
 const bindings=JSON.parse(wrangler(['secret','list','--config',config],{env:workerEnv}));
 for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_TOKEN_ENCRYPTION_KEY']){
  if(!bindings.some(binding=>binding.name===name&&binding.type==='secret_text')){
@@ -34,7 +37,15 @@ if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
 assertMigrationReadiness(row);
 assertFeedbackReadiness(row);
 if(row.deferred_migration!==0)throw Error('Migration 0009 must remain deferred.');
-wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`],{env:workerEnv,publish:true});
+const current=execFileSync('gh',['api','repos/ramanrohani/rooz-app/git/ref/heads/feature/multiuser-staging','--jq','.object.sha'],{env:workerEnv,encoding:'utf8'}).trim();
+if(current!==sha)throw Error('Staging HEAD changed before publication.');
+if(!rootKey||!dataKeys)throw Error('Staging escrowed ledger keys are required for publication.');
+const secretDir=mkdtempSync(join(tmpdir(),'rooz-staging-worker-secrets-'));
+try{
+ const secretFile=join(secretDir,'keys.json');
+ writeFileSync(secretFile,JSON.stringify({DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys}),{mode:0o600});
+ wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`,'--secrets-file',secretFile],{env:workerEnv,publish:true});
+}finally{rmSync(secretDir,{recursive:true,force:true})}
 for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});

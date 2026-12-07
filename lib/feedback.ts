@@ -1,8 +1,8 @@
+import { randomInt } from 'node:crypto';
 // Roozama bug reporting, feature requests, private screenshot handling,
 // report tracking, and protected administrator triage API.
 
 import { appOrigin, currentUser, digest, isFeedbackAdminUser, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply, type MultiEnv } from './multiuser-auth';
-import { encryptFeedbackAttachment, decryptFeedbackAttachment } from './feedback-attachment-crypto';
 import { recordStagingFailure } from './staging-monitoring';
 import { createGitHubIssue, isGitHubFeedbackConfigured, notifyAdminTelegramNewReport } from './feedback-integrations';
 import {
@@ -72,11 +72,7 @@ type ParsedSubmission = {
 
 function generateTrackingReference(): string {
  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
- const bytes = crypto.getRandomValues(new Uint8Array(6));
- let suffix = '';
- for (let i = 0; i < bytes.length; i++) {
-  suffix += alphabet[bytes[i] % alphabet.length];
- }
+ const suffix = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
  return `RZ-${suffix}`;
 }
 
@@ -134,21 +130,6 @@ async function parseSubmissionBody(req: Request): Promise<ParsedSubmission> {
   diagnostics: body.diagnostics ?? null,
   attachment: null,
  };
-}
-
-async function storeAttachmentBytes(
- env: MultiEnv,
- storageKey: string,
- attachment: ValidatedAttachment
-) {
- const bucket = env.FEEDBACK_ATTACHMENTS_BUCKET;
- if (!bucket) return { inlineBlob: attachment.cleanBytes, encryptionKey: null };
- const now = Date.now();
- await env.DB.prepare('INSERT INTO mu_feedback_object_cleanup(storage_key, due_at) VALUES(?, ?)')
-  .bind(storageKey, now + 3_600_000).run();
- const { key, ciphertext } = await encryptFeedbackAttachment(storageKey, attachment.cleanBytes);
- await bucket.put(storageKey, ciphertext);
- return { inlineBlob: null, encryptionKey: key };
 }
 
 async function handleSubmitReport(
@@ -222,12 +203,11 @@ async function handleSubmitReport(
  if (parsed.attachment) {
   const attachmentId = crypto.randomUUID();
   const storageKey = `feedback/${reportId}/${attachmentId}.${parsed.attachment.extension}`;
-  const { inlineBlob, encryptionKey } = await storeAttachmentBytes(env, storageKey, parsed.attachment);
   statements.push(
    env.DB.prepare(
     `INSERT INTO mu_feedback_attachments(
-     id, report_id, user_id, mime_type, byte_size, sha256, storage_key, blob_data, encryption_key, created_at, expires_at
-    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     id, report_id, user_id, mime_type, byte_size, sha256, storage_key, blob_data, created_at, expires_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
    ).bind(
     attachmentId,
     reportId,
@@ -236,18 +216,22 @@ async function handleSubmitReport(
     parsed.attachment.byteSize,
     parsed.attachment.sha256,
     storageKey,
-    inlineBlob,
-    encryptionKey,
+    parsed.attachment.cleanBytes,
     now,
     now + ATTACHMENT_RETENTION_MS
    )
   );
-  if (encryptionKey) {
-   statements.push(env.DB.prepare('DELETE FROM mu_feedback_object_cleanup WHERE storage_key=?').bind(storageKey));
-  }
+
  }
 
- await env.DB.batch(statements);
+ try {
+  await env.DB.batch(statements);
+ } catch (error) {
+  if (error instanceof Error && error.message.includes('feedback attachment quota exceeded')) {
+   return reply({ error: 'فضای ذخیره‌سازی پیوست‌ها پر است.' }, 507);
+  }
+  throw error;
+ }
 
  const alertWork = notifyAdminTelegramNewReport(env, {
   reference,
@@ -309,26 +293,17 @@ async function handleGetAttachment(req: Request, attachmentId: string, env: Mult
  if (!user) return reply({ error: 'دوباره وارد حساب شو.' }, 401);
 
  const row = await env.DB.prepare(
-  'SELECT id, user_id, mime_type, storage_key, blob_data, encryption_key FROM mu_feedback_attachments WHERE id=? AND expires_at>?'
+  'SELECT user_id, mime_type, blob_data FROM mu_feedback_attachments WHERE id=? AND expires_at>?'
  )
   .bind(attachmentId, Date.now())
-  .first<{ id: string; user_id: string; mime_type: string; storage_key: string; blob_data: ArrayBuffer | null; encryption_key: ArrayBuffer | null }>();
+  .first<{ user_id: string; mime_type: string; blob_data: ArrayBuffer | number[] }>();
  if (!row) return reply({ error: 'پیوست پیدا نشد.' }, 404);
 
  const allowed = row.user_id === user.id || isFeedbackAdminUser(user, env);
  if (!allowed) return reply({ error: 'دسترسی مجاز نیست.' }, 403);
 
- let bytes: ArrayBuffer | Uint8Array | null = null;
- if (env.FEEDBACK_ATTACHMENTS_BUCKET && row.encryption_key) {
-  const object = await env.FEEDBACK_ATTACHMENTS_BUCKET.get(row.storage_key);
-  if (object) bytes = await decryptFeedbackAttachment(row.storage_key, new Uint8Array(row.encryption_key), await object.arrayBuffer());
- }
- if (!bytes && row.blob_data) {
-  bytes = row.blob_data instanceof Uint8Array ? row.blob_data : new Uint8Array(row.blob_data);
- }
- if (!bytes) return reply({ error: 'فایل پیوست در دسترس نیست.' }, 404);
-
- return new Response(bytes as BodyInit, {
+ const bytes = row.blob_data instanceof ArrayBuffer ? new Uint8Array(row.blob_data) : Uint8Array.from(row.blob_data);
+ return new Response(bytes, {
   status: 200,
   headers: {
    'Content-Type': row.mime_type,
@@ -596,21 +571,7 @@ export async function runFeedbackRetentionCleanup(env: MultiEnv): Promise<void> 
   env.DB.prepare('DELETE FROM mu_feedback_attachments WHERE expires_at<=?').bind(now),
   env.DB.prepare('DELETE FROM mu_feedback_reports WHERE expires_at<=?').bind(now),
  ]);
- const pending = await env.DB.prepare('SELECT storage_key FROM mu_feedback_object_cleanup WHERE due_at<=? ORDER BY due_at LIMIT 50')
-  .bind(now).all<{ storage_key: string }>();
- if (!pending.results.length) return;
- const bucket = env.FEEDBACK_ATTACHMENTS_BUCKET;
- if (!bucket) throw new Error('Feedback attachment storage is unavailable');
- let failed = false;
- for (const { storage_key } of pending.results) {
-  try {
-   await bucket.delete(storage_key);
-   await env.DB.prepare('DELETE FROM mu_feedback_object_cleanup WHERE storage_key=?').bind(storage_key).run();
-  } catch {
-   failed = true;
-  }
- }
- if (failed) throw new Error('Feedback attachment cleanup will retry');
+
 }
 
 export async function feedbackRequest(

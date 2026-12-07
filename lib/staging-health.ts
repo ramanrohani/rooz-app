@@ -4,7 +4,7 @@ import {checkAccountDeletionReadiness} from './account-data';
 
 const coreTables=['mu_users','mu_sessions','mu_tokens','mu_limits','mu_spaces','mu_members','mu_invites','mu_records','mu_telegram','mu_deliveries','mu_signup_codes','mu_private_preferences','mu_goals','mu_goal_sessions'];
 const cycleTables=['mu_cycle_days','mu_period_cycles','mu_cycle_settings'];
-const feedbackTables=['mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_object_cleanup'];
+const feedbackTables=['mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_attachment_budget'];
 const googleTables=['mu_gcal_connections','mu_gcal_calendars','mu_gcal_event_mappings','mu_gcal_outbox','mu_gcal_oauth_states','mu_gcal_watch_channels'];
 export async function stagingHealth(env:MultiEnv){
  const revision=/^[a-f0-9]{40}$/.test(env.ROOZ_RELEASE_SHA||'')?env.ROOZ_RELEASE_SHA:null;
@@ -21,7 +21,7 @@ export async function stagingHealth(env:MultiEnv){
   const accountDeletion=tables.has('mu_account_deletions');
   const deletionReadiness=checkAccountDeletionReadiness(env);
   const feedback=has(feedbackTables);
-  const readiness={cycleJournal,googleCalendar,accountDeletion,feedback,feedbackStorage:Boolean(env.FEEDBACK_ATTACHMENTS_BUCKET),
+  const readiness={cycleJournal,googleCalendar,accountDeletion,feedback,feedbackStorage:feedback,
    accountDeletionEnabled:deletionReadiness.enabled,deletionLedgerReady:deletionReadiness.ledgerConfigured};
   if(!(has(coreTables)&&cycleJournal&&has(googleTables)&&accountDeletion&&feedback)){
    return respond({status:'error',code:'STAGING_MIGRATION_REQUIRED',...readiness},503);

@@ -653,6 +653,16 @@ async function initializeManifest(store: DeletionLedgerStore, keys: DerivedLedge
  await storePut(store, MANIFEST_KEY, empty, null);
 }
 
+export async function initializeDeletionLedger(store:DeletionLedgerStore,masterKey:string|undefined,options?:LedgerKeyOptions){
+ const keys=await deriveLedgerKeys(masterKey,options);
+ const head=await storeGet(store,MANIFEST_KEY);
+ if(head){
+  await parseAndVerifyManifest(keys,head.value);
+  return;
+ }
+ await initializeManifest(store,keys,true);
+}
+
 async function changeTombstone(
  store: DeletionLedgerStore,
  keys: DerivedLedgerKeys,

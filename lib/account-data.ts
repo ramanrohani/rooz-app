@@ -1,11 +1,11 @@
 import {currentUser,digest,passwordValid,randomToken,rateLimit,readBody,reply,sessionCookie,sessionToken,type MultiEnv} from './multiuser-auth';
 import {cleanupDeletedGoogleAccount} from './google-calendar';
 import {recordStagingFailure} from './staging-monitoring';
+import {createD1LedgerStore} from './deletion-ledger-d1';
 import {
  advanceTombstoneState,
  commitTombstone,
  computeAccountToken,
- createR2LedgerStore,
  DeletionLedgerError,
  deriveLedgerKeys,
  hasValidLedgerKey,
@@ -23,12 +23,27 @@ const cookieCleared=sessionCookie+'=; Path=/; HttpOnly; Secure; SameSite=Lax; Ma
 
 export function resolveDeletionLedgerStore(env:MultiEnv):DeletionLedgerStore|null{
  if(env.DELETION_LEDGER_STORE)return env.DELETION_LEDGER_STORE;
- if(env.DELETION_LEDGER_BUCKET)return createR2LedgerStore(env.DELETION_LEDGER_BUCKET);
+ const records=env.DELETION_LEDGER_DB,backup=env.DELETION_CHECKPOINT_DB;
+ if(records&&backup&&records!==backup&&records!==env.DB&&backup!==env.DB)return createD1LedgerStore(records,backup);
  return null;
 }
 
 function ledgerKeyOptions(env:MultiEnv):LedgerKeyOptions{
  return {forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY,dataKeys:env.DELETION_LEDGER_DATA_KEYS};
+}
+
+export function withDeletionAccessGuard(env:MultiEnv):MultiEnv{
+ if(!env.DELETION_LEDGER_DB&&!env.DELETION_CHECKPOINT_DB)return env;
+ const store=resolveDeletionLedgerStore(env);
+ return {...env,DELETION_ACCESS_GUARD:async userId=>{
+  if(!store)return true;
+  try{
+   return Boolean(await readTombstoneForUser(store,env.DELETION_LEDGER_ENCRYPTION_KEY,userId,ledgerKeyOptions(env)));
+  }catch{
+   recordStagingFailure('account_deletion_ledger_unavailable');
+   return true;
+  }
+ }};
 }
 
 export function isDeletionLedgerConfigured(env:MultiEnv):boolean{
@@ -79,7 +94,7 @@ async function personalExport(db:D1Database,userId:string){
   own('SELECT status,sync_mode,sync_enabled,auto_sync,export_goal_sessions FROM mu_gcal_connections WHERE user_id=?'),
   own('SELECT 1 AS connected FROM mu_telegram WHERE user_id=? AND chat_id IS NOT NULL'),
   own("SELECT key,count FROM mu_limits WHERE key IN ('telegram-digest:'||?1,'cycle-reminders:'||?1)"),
-  safeOwn('SELECT reference,category,title,description,reproduction_steps,status,admin_response,created_at,updated_at FROM mu_feedback_reports WHERE user_id=? ORDER BY created_at DESC'),
+  safeOwn('SELECT reference,category,title,description,reproduction_steps,diagnostics_json,status,admin_response,created_at,updated_at FROM mu_feedback_reports WHERE user_id=? ORDER BY created_at DESC'),
  ]);
  const data=Object.fromEntries(kinds.map(kind=>[kind,records.filter(r=>r.kind===kind).map(r=>{
   const body=JSON.parse(String(r.body)) as Record<string,unknown>;

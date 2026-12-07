@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 import {build} from 'esbuild';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 
 const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
@@ -51,9 +51,13 @@ try{
    }catch{console.error('Synthetic journey server error');res.writeHead(500,{'Content-Type':'text/plain'});res.end('Synthetic server error')}
  });
  await new Promise(resolve=>server.listen(0,'localhost',resolve));origin='http://localhost:'+server.address().port;
- browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+ const engine=process.env.BROWSER==='webkit'?webkit:chromium;
+ const executablePath=process.env.BROWSER==='webkit'?process.env.WEBKIT_EXECUTABLE_PATH:process.env.CHROMIUM_PATH;
+ browser=await engine.launch({headless:true,...(executablePath?{executablePath}:{})});
  const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),email='journey@example.test';
  await page.goto(origin+'/account?mode=register');assert.equal(await page.locator('.steps i').count(),3);assert.equal(await page.locator('#period').count(),0);
+ assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+ assert.equal(await page.locator('meta[name=viewport]').getAttribute('content'),'width=device-width,initial-scale=1,viewport-fit=cover');
  await page.locator('#signup-email').fill(email);await page.locator('#wizard-submit').click();await page.waitForFunction(()=>!document.querySelector('#code').closest('label').hidden||!!document.querySelector('#status').textContent);assert.equal(await page.locator('#code').isVisible(),true,await page.locator('#status').innerText());
  assert.match(mail.get(email),/^\d{6}$/);await page.locator('#code').fill(mail.get(email));await page.locator('#wizard-submit').click();await page.locator('#signup-name').waitFor({state:'visible'});
  await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');await page.locator('#wizard-submit').click();
@@ -65,7 +69,8 @@ try{
  await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
  const logout=await page.evaluate(async()=>fetch('/api/auth/logout',{method:'POST'}).then(r=>r.status));assert.equal(logout,200);
  await page.goto(origin+'/');assert.equal(await page.locator('body').innerText(),'Guest landing');
- await page.goto(origin+'/account?mode=login');await page.locator('#email').fill(email);await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);
+ await page.goto(origin+'/account?mode=login');await page.locator('#email').fill(email);await page.locator('#password').fill('An incorrect passphrase 123');await page.locator('#submit').click();await page.getByRole('alert').waitFor();assert.match(await page.getByRole('alert').innerText(),/معتبر نیست/);
+ await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);
  console.log('PASS: browser registration code verification, secure session, root gate, onboarding resume/completion, dashboard, logout and login');
  await context.close();
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}

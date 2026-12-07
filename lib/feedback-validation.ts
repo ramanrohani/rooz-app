@@ -73,7 +73,7 @@ export const FEEDBACK_PRIORITY_LABELS: Record<FeedbackPriority, string> = {
  critical: 'بحرانی',
 };
 
-export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const MAX_ATTACHMENT_BYTES = 512 * 1024; // 512 KiB
 export const REPORT_RETENTION_MS = 180 * 86_400_000; // 180 days
 export const ATTACHMENT_RETENTION_MS = 90 * 86_400_000; // 90 days
 
@@ -382,7 +382,7 @@ export async function validateAndStripImage(
   throw new FeedbackValidationError('ATTACHMENT_EMPTY', 'فایل تصویر خالی یا خیلی کوچک است.');
  }
  if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-  throw new FeedbackValidationError('ATTACHMENT_TOO_LARGE', 'حجم تصویر نباید بیشتر از ۲ مگابایت باشد.');
+  throw new FeedbackValidationError('ATTACHMENT_TOO_LARGE', 'حجم تصویر نباید بیشتر از ۵۱۲ کیبی‌بایت باشد.');
  }
  if (declaredMime && /svg|html|javascript|xml|executable|octet-stream/i.test(declaredMime)) {
   throw new FeedbackValidationError('ATTACHMENT_UNSAFE_TYPE', 'فقط تصاویر PNG، JPEG و WebP مجاز هستند.');

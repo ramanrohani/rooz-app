@@ -14,8 +14,8 @@ export const readinessQuery=`SELECT
  EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='mu_account_deletions' AND name='mu_account_deletions_due') AS deletion_index,
  EXISTS(SELECT 1 FROM d1_migrations WHERE name='0012_feedback_system.sql') AS feedback_migration,
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
- ('mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_object_cleanup')) AS feedback_tables,
- EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='mu_feedback_attachment_queue_r2_delete') AS feedback_cleanup_trigger,
+ ('mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_attachment_budget')) AS feedback_tables,
+ (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('mu_feedback_attachment_reserve','mu_feedback_attachment_release')) AS feedback_storage_triggers,
  EXISTS(SELECT 1 FROM d1_migrations WHERE name='0009_telegram_webhook_updates.sql') AS deferred_migration,
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
  ('mu_gcal_connections','mu_gcal_calendars','mu_gcal_event_mappings','mu_gcal_outbox')) AS google_tables`;
@@ -34,7 +34,7 @@ export function assertMigrationReadiness(row){
 }
 
 export function assertFeedbackReadiness(row){
- if(row?.feedback_migration!==1||row?.feedback_tables!==4||row?.feedback_cleanup_trigger!==1){
+ if(row?.feedback_migration!==1||row?.feedback_tables!==4||row?.feedback_storage_triggers!==2){
   throw Error('Staging feedback schema and attachment cleanup trigger must be verified after 0012.');
  }
 }

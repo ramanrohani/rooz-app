@@ -35,11 +35,10 @@ CREATE TABLE mu_feedback_attachments (
  report_id TEXT NOT NULL REFERENCES mu_feedback_reports(id) ON DELETE CASCADE,
  user_id TEXT NOT NULL REFERENCES mu_users(id) ON DELETE CASCADE,
  mime_type TEXT NOT NULL CHECK(mime_type IN ('image/png','image/jpeg','image/webp')),
- byte_size INTEGER NOT NULL,
+ byte_size INTEGER NOT NULL CHECK(byte_size BETWEEN 1 AND 524288),
  sha256 TEXT NOT NULL,
  storage_key TEXT NOT NULL UNIQUE,
- blob_data BLOB,
- encryption_key BLOB,
+ blob_data BLOB NOT NULL CHECK(length(blob_data)=byte_size),
  created_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL
 );
@@ -59,17 +58,24 @@ CREATE TABLE mu_feedback_audit_log (
 
 CREATE INDEX mu_feedback_audit_log_report ON mu_feedback_audit_log(report_id, created_at DESC);
 
--- Holds upload reservations and deletions independently of cascaded account rows.
-CREATE TABLE mu_feedback_object_cleanup (
- storage_key TEXT PRIMARY KEY,
- due_at INTEGER NOT NULL
+-- Reserve room for the rest of the application in the free-tier D1 database.
+CREATE TABLE mu_feedback_attachment_budget (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ bytes_used INTEGER NOT NULL CHECK(bytes_used BETWEEN 0 AND 100663296)
 );
-CREATE INDEX mu_feedback_object_cleanup_due ON mu_feedback_object_cleanup(due_at);
+INSERT INTO mu_feedback_attachment_budget VALUES(1,0);
 
-CREATE TRIGGER mu_feedback_attachment_queue_r2_delete
-AFTER DELETE ON mu_feedback_attachments
-WHEN OLD.encryption_key IS NOT NULL
+CREATE TRIGGER mu_feedback_attachment_reserve
+BEFORE INSERT ON mu_feedback_attachments
 BEGIN
- INSERT INTO mu_feedback_object_cleanup(storage_key, due_at) VALUES(OLD.storage_key, 0)
- ON CONFLICT(storage_key) DO UPDATE SET due_at=0;
+ SELECT CASE WHEN NOT EXISTS(
+  SELECT 1 FROM mu_feedback_attachment_budget WHERE id=1 AND bytes_used+NEW.byte_size<=100663296
+ ) THEN RAISE(ABORT, 'feedback attachment quota exceeded') END;
+ UPDATE mu_feedback_attachment_budget SET bytes_used=bytes_used+NEW.byte_size WHERE id=1;
+END;
+
+CREATE TRIGGER mu_feedback_attachment_release
+AFTER DELETE ON mu_feedback_attachments
+BEGIN
+ UPDATE mu_feedback_attachment_budget SET bytes_used=bytes_used-OLD.byte_size WHERE id=1;
 END;

@@ -27,7 +27,7 @@ if(row.feedback_migration===1){
  console.log('Approved Staging migrations 0011 and 0012 are already applied and verified.');
  process.exit(0);
 }
-if(row.feedback_migration!==0||row.feedback_tables!==0||row.feedback_cleanup_trigger!==0){
+if(row.feedback_migration!==0||row.feedback_tables!==0||row.feedback_storage_triggers!==0){
  throw Error('Expected a clean 0012 pending state. Resolve schema drift before writing.');
 }
 const migrations=row.deletion_migration===1?[feedback]:[deletion,feedback];

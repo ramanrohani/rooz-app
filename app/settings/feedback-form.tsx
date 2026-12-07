@@ -94,7 +94,7 @@ export default function FeedbackForm({
    return;
   }
   if (nextFile.size > MAX_ATTACHMENT_BYTES) {
-   setError('حجم تصویر نباید بیشتر از ۲ مگابایت باشد.');
+   setError('حجم تصویر نباید بیشتر از ۵۱۲ کیبی‌بایت باشد.');
    return;
   }
   setFile(nextFile);
@@ -244,7 +244,7 @@ export default function FeedbackForm({
    <div className="feedback-upload-box">
     <label className="feedback-upload-label">
      <ImagePlus size={17} />
-     <span>تصویر صفحه (اختیاری — PNG / JPEG / WebP تا ۲ مگابایت)</span>
+     <span>تصویر صفحه (اختیاری — PNG / JPEG / WebP تا ۵۱۲ کیبی‌بایت)</span>
      <input
       type="file"
       accept="image/png,image/jpeg,image/webp"

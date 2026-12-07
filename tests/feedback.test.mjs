@@ -141,7 +141,7 @@ test('diagnostics allowlist strips sensitive fields and requires explicit consen
 test('report submission is idempotent, isolated per user, strips attachments, and sends minimal Telegram alert',async t=>{
  const telegramPayloads=[];
  t.mock.method(globalThis,'fetch',async(url,init)=>{
-  if(String(url).includes('api.telegram.org')){
+  if(new URL(url).hostname==='api.telegram.org'){
    telegramPayloads.push(JSON.parse(String(init.body)));
    return new Response(JSON.stringify({ok:true}),{status:200});
   }
@@ -340,38 +340,33 @@ test('feedback integrates with export, account deletion, retention cleanup, and 
 });
 
 
-test('private feedback attachments lose their decryption key on deletion and cleanup retries without losing work',async t=>{
- const objects=new Map();
- let deletionFails=true;
- const bucket={
-  async put(key,ciphertext){objects.set(key,Uint8Array.from(ciphertext))},
-  async get(key){return objects.has(key)?new Response(objects.get(key)):null},
-  async delete(key){if(deletionFails)throw Error('synthetic storage failure');objects.delete(key)},
- };
- const {sql,env,cookies}=await setupFixture(t,{FEEDBACK_ATTACHMENTS_BUCKET:bucket});
- const form=new FormData();
- form.set('category','bug');
- form.set('title','Private attachment recovery test');
- form.set('description','This synthetic report tests the recovery boundary for private screenshots.');
- form.set('idempotencyKey','idem-r2-delete-1');
+test('private D1 attachments obey quota and disappear after account deletion and snapshot replay',async t=>{
+ const {sql,env,cookies}=await setupFixture(t);
  const image=buildSyntheticPngWithTextChunk();
- form.set('screenshot',new File([image],'test.png',{type:'image/png'}));
- const submit=await api.feedbackRequest(new Request(origin+'/api/feedback',{
-  method:'POST',headers:{Origin:origin,Cookie:cookies['user-a']},body:form,
- }),env);
- assert.equal(submit.status,201);
+ const makeForm=id=>{
+  const form=new FormData();
+  form.set('category','bug');
+  form.set('title','Private attachment recovery test');
+  form.set('description','This synthetic report tests the recovery boundary for private screenshots.');
+  form.set('idempotencyKey',id);
+  form.set('screenshot',new File([image],'test.png',{type:'image/png'}));
+  return new Request(origin+'/api/feedback',{method:'POST',headers:{Origin:origin,Cookie:cookies['user-a']},body:form});
+ };
+ assert.equal((await api.feedbackRequest(makeForm('idem-d1-delete-1'),env)).status,201);
  const row=sql.prepare('SELECT * FROM mu_feedback_attachments').get();
- assert.equal(row.blob_data,null);
- assert.equal(row.encryption_key.length,32);
- assert.equal(objects.size,1);
- assert.notDeepEqual(objects.get(row.storage_key).slice(0,8),image.slice(0,8));
  const requestAttachment=(cookie,targetEnv=env)=>api.feedbackRequest(new Request(origin+'/api/feedback/attachments/'+row.id,{headers:{Cookie:cookie}}),targetEnv);
  const download=await requestAttachment(cookies['user-a']);
  const sanitized=await api.validateAndStripImage(image,'image/png');
  assert.deepEqual(new Uint8Array(await download.arrayBuffer()),sanitized.cleanBytes);
  assert.equal((await requestAttachment(cookies['user-b'])).status,403);
+ const budget=()=>sql.prepare('SELECT bytes_used FROM mu_feedback_attachment_budget').get().bytes_used;
+ assert.equal(budget(),row.byte_size);
+ sql.exec('UPDATE mu_feedback_attachment_budget SET bytes_used=100663296');
+ assert.equal((await api.feedbackRequest(makeForm('idem-d1-quota-2'),env)).status,507);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_reports').get().n,1);
+ sql.prepare('UPDATE mu_feedback_attachment_budget SET bytes_used=?').run(row.byte_size);
 
- const snapshot=await setupFixture(t,{DELETION_LEDGER_STORE:env.DELETION_LEDGER_STORE,DELETION_LEDGER_ENCRYPTION_KEY:env.DELETION_LEDGER_ENCRYPTION_KEY,FEEDBACK_ATTACHMENTS_BUCKET:bucket});
+ const snapshot=await setupFixture(t,{DELETION_LEDGER_STORE:env.DELETION_LEDGER_STORE,DELETION_LEDGER_ENCRYPTION_KEY:env.DELETION_LEDGER_ENCRYPTION_KEY});
  const duplicateRow=table=>{
   const original=sql.prepare('SELECT * FROM '+table).get();
   const names=Object.keys(original);
@@ -386,7 +381,7 @@ test('private feedback attachments lose their decryption key on deletion and cle
  assert.equal(deletion.status,200);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_attachments').get().n,0);
  assert.equal((await requestAttachment(cookies['admin-1'])).status,404);
- assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
+ assert.equal(budget(),0);
 
  const expectedManifestSha256=await api.digest(env.DELETION_LEDGER_STORE.rawMap.get('manifest.json'));
  const recovered=await api.replayLedgerDeletions(snapshot.env.DB,env.DELETION_LEDGER_STORE,env.DELETION_LEDGER_ENCRYPTION_KEY,{expectedManifestSha256});
@@ -394,13 +389,5 @@ test('private feedback attachments lose their decryption key on deletion and cle
  assert.equal(recovered.remainingSessions,0);
  assert.equal(recovered.preservedActiveUsers,2);
  assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_attachments').get().n,0);
- assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
- await assert.rejects(api.runFeedbackRetentionCleanup(env),/will retry/);
- assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
- deletionFails=false;
- await api.runFeedbackRetentionCleanup(env);
- await api.runFeedbackRetentionCleanup(snapshot.env);
- assert.equal(objects.size,0);
- assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,0);
- assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,0);
+ assert.equal(snapshot.sql.prepare('SELECT bytes_used FROM mu_feedback_attachment_budget').get().bytes_used,0);
 });
