@@ -92,7 +92,17 @@ try{
  assert.equal(f.quickParse('سه شنبه ساعت ۱۸ تا ۲۰ پیاده روی',c.parse('2026-11-18')).draft.date,'2026-11-24');
  assert.ok(f.quickParse('فردا ساعت ۲۵ تا ۲۶ خرید').error);
  assert.equal(f.quickParse('۱۴۰۵/۰۸/۲۷ ساعت ۱۰ تا ۱۱ کلاس').draft.date,'2026-11-18');
- assert.equal(f.parsePlanner('هفته آینده دو ساعت عصر').duration,120);
+ assert.deepEqual(f.parsePlanner('هفته آینده دو ساعت عصر'),{duration:120,nextWeek:true,evening:true});
+ assert.equal(f.parsePlanner('۹۰دقیقه').duration,90);
+ assert.equal(f.parsePlanner('۲ ___ ساعت').duration,120);
+ assert.equal(f.parsePlanner('۱۵ دقیقه یا ۲ ساعت و ۳ ساعت').duration,120);
+ assert.equal(f.parsePlanner('نیم ساعت یا ۲۰ ساعت').duration,30);
+ assert.ok(f.parsePlanner('۱۴ دقیقه').error);
+ assert.ok(f.parsePlanner('۱۳ ساعت').error);
+ const longNumber='9'.repeat(100000);
+ assert.ok(f.parsePlanner(longNumber+' ساعت').error);
+ assert.ok(f.parsePlanner(longNumber+' دقیقه').error);
+ assert.equal(f.parsePlanner(longNumber+' '+longNumber+' ۴۵ دقیقه').duration,45);
  assert.equal(f.nextMilestone({date:'2025-11-18',calendar:'gregory',annual:1},c.parse('2026-11-18')).days,0);
  assert.equal(f.conflictsFor({...event,start:'10:30',end:'11:30',id:'new'},[{...event,owner_id:'owner-test'}],'owner-test').length,1);
  console.log('PASS: invitations, counter-proposals, comments privacy/ownership, task assignment/conflicts, free-now status, milestones, recurrence, Persian quick entry, and previous checks.');

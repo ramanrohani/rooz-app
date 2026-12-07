@@ -18,11 +18,11 @@ Tracking issue: #27. Branch: `fix/sonar-security-reliability-cleanup`. Base: sta
 | B | `app/feature-panels.tsx` L30 button type | Fixed locally |
 | B | `app/personal-tasks.tsx` L43 button type | Fixed locally |
 | B | `app/telegram-settings.tsx` L7 floating promise | Fixed locally |
-| C | `lib/features.ts` L102 first regex performance finding | Pending |
-| C | `lib/features.ts` L102 second regex performance finding | Pending |
-| C | `lib/multiuser-auth.ts` L77 regex performance | Pending |
-| C | `lib/multiuser-data.ts` L7 `Number.isNaN` | Pending |
-| C | `lib/telegram-quick.ts` L35 regex performance | Pending |
+| C | `lib/features.ts` L102 first regex performance finding | Fixed locally |
+| C | `lib/features.ts` L102 second regex performance finding | Fixed locally |
+| C | `lib/multiuser-auth.ts` L77 regex performance | Fixed locally |
+| C | `lib/multiuser-data.ts` L7 `Number.isNaN` | Fixed locally |
+| C | `lib/telegram-quick.ts` L35 regex performance | Fixed locally |
 
 ## Checkpoint A
 
@@ -36,7 +36,15 @@ Modified `app/calendar-app.tsx`, `app/couple-settings.tsx`, `app/day-timeline.ts
 
 Targeted checks passed: `mobile-layout`, `solo-ui`, and `ui-browser` (70 rendered page and viewport combinations). The browser test used locally installed Chrome with mocked API routes.
 
-Next action: implement Group C and run its targeted tests. SonarCloud issue-level verification is pending for all changes.
+Pushed as `5c6148a`.
+
+## Checkpoint C
+
+Modified `lib/features.ts`, `lib/multiuser-auth.ts`, `lib/multiuser-data.ts`, `lib/telegram-quick.ts`, `tests/calendar.test.mjs`, and `tests/multiuser.test.mjs`. The planner scans digit runs once and preserves hours priority, optional whitespace, and Persian normalization. Email validation preserves the prior local-part, domain-dot, whitespace, and length checks through string operations. Date validation passes the numeric result of `Date.parse` to `Number.isNaN`. Telegram strips the same literal suffix from the end of the normalized event title.
+
+Targeted suites passed (5/5): `calendar`, `multiuser`, `telegram`, `telegram-webhook`, and `telegram-recovery`. The added assertions exercise valid, invalid, and long inputs, including planner priority, the existing email grammar, and Persian suffix handling. The suites used local databases and mocked external services.
+
+Next actions: run full local validation, open a PR referencing #27, and inspect its SonarCloud, Verify Rooz, and CodeQL results. Obtain authorized SonarCloud issue records to resume Group A and verify any individual findings. PR analysis and staging branch analysis have separate results.
 
 ## Release restrictions
 

@@ -32,7 +32,8 @@ export function parseTelegramQuick(input:string,base=today()):{draft?:Draft;erro
  const e=parsed.draft!;
  if(recurring&&e.date===key(base)&&minutes(e.start)<=minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())))e.date=key(add(base,7));
  let title=e.title.replace(/^(هر\s*)?(جمعه|شنبه|یکشنبه|دوشنبه|سهشنبه|چهارشنبه|پنجشنبه)\s*/,'').replace(/[,،]\s*$/,'').trim();
- title=title.replace(/\s*دارم$/,'').trim();if(!title||title==='برنامهٔ جدید')return{error:'عنوان برنامه را مشخص کن.'};
+ if(title.endsWith('دارم'))title=title.slice(0,-'دارم'.length).trimEnd();
+ if(!title||title==='برنامهٔ جدید')return{error:'عنوان برنامه را مشخص کن.'};
  if(e.date<key(base)||e.date===key(base)&&minutes(e.start)<=minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())))return{error:'برای برنامه زمان آینده را وارد کن.'};
  return{draft:{kind:task?'task':'event',title,date:e.date,start:e.start,end:e.end,repeat_rule:recurring?'weekly':'none',repeat_until:recurring?key(add(base,365)):'',reminder_minutes:task?(reminder||15):reminder}};
 }

@@ -74,7 +74,10 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
  const body:any=await readBody(req);
  if(!body||typeof body!=='object'||Array.isArray(body))return reply({error:'درخواست نامعتبر'},400);
  const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
- const validEmail=email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+ const at=email.indexOf('@');
+ const domainDot=email.indexOf('.',at+2);
+ const validEmail=email.length<=254&&at>0&&email.indexOf('@',at+1)===-1&&
+  domainDot!==-1&&domainDot<email.length-1&&!/\s/.test(email);
  if(['login','register','forgot','resend'].includes(action||'')&&!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
  const validPassword=typeof body.password==='string'&&body.password.length>=12&&body.password.length<=128;
  const deliver=async(email:string,url:string,code?:string)=>{
