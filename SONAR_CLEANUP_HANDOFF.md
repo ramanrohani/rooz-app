@@ -26,7 +26,7 @@ Tracking issue: #27. Branch: `fix/sonar-security-reliability-cleanup`. Base: sta
 
 ## Checkpoint A
 
-The unauthenticated SonarCloud issue API returned HTTP 200 with zero records for the five exact keys. The project branches API returned HTTP 404 for `ramanrohani_rooz-app`. The reports' filenames, rule IDs and data flows remain unverified. Each issue requires an authorized SonarCloud issue record or export before it can be classified or tested. No Group A code was edited and no test applies to this documentation checkpoint.
+The unauthenticated SonarCloud issue API returned HTTP 200 with zero records for the five exact keys. The project branches API returned HTTP 404 for `ramanrohani_rooz-app`. An existing signed-in browser session could not be accessed. The reports' filenames, rule IDs and data flows remain unverified. Each issue requires an authorized SonarCloud issue record or export before it can be classified or tested. No Group A code was edited and no test applies to this documentation checkpoint.
 
 Modified files: this handoff. Pushed as `0234408`.
 
@@ -44,7 +44,13 @@ Modified `lib/features.ts`, `lib/multiuser-auth.ts`, `lib/multiuser-data.ts`, `l
 
 Targeted suites passed (5/5): `calendar`, `multiuser`, `telegram`, `telegram-webhook`, and `telegram-recovery`. The added assertions exercise valid, invalid, and long inputs, including planner priority, the existing email grammar, and Persian suffix handling. The suites used local databases and mocked external services.
 
-Next actions: run full local validation, open a PR referencing #27, and inspect its SonarCloud, Verify Rooz, and CodeQL results. Obtain authorized SonarCloud issue records to resume Group A and verify any individual findings. PR analysis and staging branch analysis have separate results.
+Pushed as `7a9dfc6`.
+
+## Full validation and PR
+
+Draft PR [#34](https://github.com/ramanrohani/rooz-app/pull/34) targets `feature/multiuser-staging` and references #27. Its first SonarCloud and Verify Rooz runs stopped at TypeScript checking because the Telegram response was inferred as `unknown`. The follow-up typed the existing response fields. Local `npm run typecheck` and `npm run build` then passed. Local lint reported zero new errors against the repository baseline. The unit and integration suites passed 42/42 and Chromium passed 8/8. Full validation uses a separate snapshot to protect pre-existing workspace files and keep test-generated screenshots out of Git.
+
+Next actions: finish local WebKit and LCOV validation, check the latest [PR workflow results](https://github.com/ramanrohani/rooz-app/pull/34/checks), and obtain authorized SonarCloud records to resume Group A and verify individual findings. The PR and staging branch analyses have separate results.
 
 ## Release restrictions
 

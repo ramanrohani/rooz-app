@@ -5,7 +5,7 @@ export default function TelegramSettings(){
  const [status,setStatus]=useState<{configured:boolean;connected:boolean}|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[link,setLink]=useState('');
  const refresh=useCallback(async()=>{
   const response=await fetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'check'}),cache:'no-store'});
-  const result=await response.json();
+  const result=await response.json() as {configured:boolean;connected:boolean;error?:string};
   if(!response.ok)throw Error(result.error);
   setStatus(result);
  },[]);
