@@ -20,6 +20,10 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 const worker = {
   async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
    const multi = env as unknown as GoogleCalendarEnv;
+   if (multi.MAINTENANCE_MODE==='true') {
+    console.info({component:'rooz-staging',event:'scheduled_skipped_maintenance'});
+    return;
+   }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
@@ -36,6 +40,7 @@ const worker = {
      try{
       if(multi.APP_ENV!=='staging')return reply({error:'Staging configuration required'},503);
       if(path==='/health')return stagingHealth(multi);
+      if(multi.MAINTENANCE_MODE==='true')return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
