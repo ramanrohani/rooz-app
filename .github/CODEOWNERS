@@ -1,0 +1,10 @@
+# Proposed default reviewer: verified repository owner.
+# Owner must confirm ownership and assign independent security/infrastructure reviewers before enforcing.
+* @ramanrohani
+/.github/ @ramanrohani
+/deployment/ @ramanrohani
+/worker/ @ramanrohani
+/db/ @ramanrohani
+/drizzle/ @ramanrohani
+/staging-migrations/ @ramanrohani
+/lib/ @ramanrohani
