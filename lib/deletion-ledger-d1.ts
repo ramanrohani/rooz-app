@@ -120,7 +120,7 @@ export function createD1LedgerStore(records: D1Database, backup: D1Database): De
   },
   async list(prefix) {
    const [keys, copies] = await Promise.all([listObjects(records, prefix), listObjects(backup, prefix)]);
-   return [...new Set([...keys, ...copies])].sort();
+   return [...new Set([...keys, ...copies])].sort((left, right) => left.localeCompare(right, 'en'));
   },
  };
 }
