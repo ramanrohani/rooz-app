@@ -7,7 +7,7 @@ import ts from 'typescript';
 import {coverageSource} from './helpers/coverage.mjs';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-pages','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -20,6 +20,13 @@ try{
  };
  const importTestModule=name=>import(pathToFileURL(temp+'/'+name+'.mjs').href);
  const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await importTestModule('multiuser-auth');
+ const {accountPage,accountScript}=await importTestModule('multiuser-pages');
+ const registerHtml=await accountPage('register').text();
+ const loginHtml=await accountPage('login').text();
+ assert.match(registerHtml,/name="email"[\s\S]*name="code"[\s\S]*name="name"[\s\S]*name="password"[\s\S]*name="confirmPassword"/);
+ assert.match(loginHtml,/name="email"[\s\S]*name="password"/);
+ assert.match(accountScript,/new FormData\(get\('wizard'\)\)/);
+ assert.match(accountScript,/new FormData\(get\('form'\)\)/);
  const {dataRequest,coupleFor}=await importTestModule('multiuser-data');
  const {onboardingRequest,needsOnboarding}=await importTestModule('onboarding');
  const {runTelegramMulti,telegramRequestMulti}=await importTestModule('multiuser-telegram');

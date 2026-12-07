@@ -264,7 +264,7 @@ export function parseGoogleRecurrence(
    return { repeat_rule: 'daily', repeat_until: until, rrule_raw: recurrence, recurrence_readonly: false, recurrence_unsupported: false, exdates };
   }
   if (kv.FREQ === 'WEEKLY') {
-   const byDays = kv.BYDAY ? kv.BYDAY.split(',').filter(Boolean).sort() : [];
+   const byDays = kv.BYDAY ? kv.BYDAY.split(',').filter(Boolean).sort((a, b) => a.localeCompare(b, 'en')) : [];
    if (byDays.join(',') === 'MO,SA,SU,TH,TU,WE') {
     return {
      repeat_rule: 'daily_except_friday',
@@ -506,7 +506,7 @@ export function normalizeGoogleEventToRooz(
  }
 
  const rec = parseGoogleRecurrence(gEvent.recurrence, date);
- const mergedExcluded = Array.from(new Set([...(options.existingExcludedDates || []), ...rec.exdates])).sort();
+ const mergedExcluded = Array.from(new Set([...(options.existingExcludedDates || []), ...rec.exdates])).sort((a, b) => a.localeCompare(b, 'en'));
 
  return {
   title,
