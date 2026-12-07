@@ -763,13 +763,13 @@ export async function readTombstoneForUser(
  store: DeletionLedgerReader,
  masterKey: string | undefined,
  userId: string,
- options?: LedgerKeyOptions
+ options?: LedgerKeyOptions & { requireManifest?: boolean }
 ): Promise<DeletionTombstoneRecord | null> {
  const keys = await deriveLedgerKeys(masterKey, options);
  const accountToken = await computeAccountToken(keys.idKey, userId);
  const head = await storeGet(store, MANIFEST_KEY);
  if (!head) {
-  if ((await storeList(store, TOMBSTONE_PREFIX)).length || (await storeList(store, VERSION_PREFIX)).length) {
+  if (options?.requireManifest || (await storeList(store, TOMBSTONE_PREFIX)).length || (await storeList(store, VERSION_PREFIX)).length) {
    throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
   }
   return null;

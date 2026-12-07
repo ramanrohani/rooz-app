@@ -75,15 +75,21 @@ export async function notifyAdminTelegramNewReport(
   `داشبورد مدیریت: ${dashboardUrl}`,
  ].join('\n');
 
- const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+ const endpoint = `https://api.telegram.org/bot${botToken}/sendMessage`;
+ const send = () => fetch(endpoint, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-   chat_id: chatId,
-   text,
-   disable_web_page_preview: true,
-  }),
+  body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
   signal: AbortSignal.timeout(8000),
  });
- return response.ok;
+ let response = await send();
+ if (response.status === 429) {
+  const seconds = Number(response.headers.get('Retry-After'));
+  if (Number.isFinite(seconds) && seconds >= 1 && seconds <= 5) {
+   await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+   response = await send();
+  }
+ }
+ if (!response.ok) throw new Error('FEEDBACK_TELEGRAM_DELIVERY_FAILED');
+ return true;
 }

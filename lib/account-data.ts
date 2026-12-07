@@ -38,12 +38,26 @@ export function withDeletionAccessGuard(env:MultiEnv):MultiEnv{
  return {...env,DELETION_ACCESS_GUARD:async userId=>{
   if(!store)return true;
   try{
-   return Boolean(await readTombstoneForUser(store,env.DELETION_LEDGER_ENCRYPTION_KEY,userId,ledgerKeyOptions(env)));
+   return Boolean(await readTombstoneForUser(store,env.DELETION_LEDGER_ENCRYPTION_KEY,userId,{...ledgerKeyOptions(env),requireManifest:true}));
   }catch{
    recordStagingFailure('account_deletion_ledger_unavailable');
    return true;
   }
  }};
+}
+
+export async function testDeletionLedgerAccess(env:MultiEnv){
+ const store=resolveDeletionLedgerStore(env);
+ if(!store)return false;
+ try{
+  await readTombstoneForUser(store,env.DELETION_LEDGER_ENCRYPTION_KEY,'staging-ledger-readiness',{
+   ...ledgerKeyOptions(env),requireManifest:true,
+  });
+  return true;
+ }catch{
+  recordStagingFailure('account_deletion_ledger_unavailable');
+  return false;
+ }
 }
 
 export function isDeletionLedgerConfigured(env:MultiEnv):boolean{

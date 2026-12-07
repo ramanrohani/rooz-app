@@ -1,6 +1,6 @@
 import type {MultiEnv} from './multiuser-auth';
 import {checkGoogleBindings} from './google-calendar';
-import {checkAccountDeletionReadiness} from './account-data';
+import {checkAccountDeletionReadiness,testDeletionLedgerAccess} from './account-data';
 
 const coreTables=['mu_users','mu_sessions','mu_tokens','mu_limits','mu_spaces','mu_members','mu_invites','mu_records','mu_telegram','mu_deliveries','mu_signup_codes','mu_private_preferences','mu_goals','mu_goal_sessions'];
 const cycleTables=['mu_cycle_days','mu_period_cycles','mu_cycle_settings'];
@@ -21,11 +21,14 @@ export async function stagingHealth(env:MultiEnv){
   const accountDeletion=tables.has('mu_account_deletions');
   const deletionReadiness=checkAccountDeletionReadiness(env);
   const feedback=has(feedbackTables);
+  const usesD1Ledger=Boolean(env.DELETION_LEDGER_DB||env.DELETION_CHECKPOINT_DB);
+  const ledgerReady=usesD1Ledger?await testDeletionLedgerAccess(env):deletionReadiness.ledgerConfigured;
   const readiness={cycleJournal,googleCalendar,accountDeletion,feedback,feedbackStorage:feedback,
-   accountDeletionEnabled:deletionReadiness.enabled,deletionLedgerReady:deletionReadiness.ledgerConfigured};
+   accountDeletionEnabled:deletionReadiness.enabled,deletionLedgerReady:ledgerReady};
   if(!(has(coreTables)&&cycleJournal&&has(googleTables)&&accountDeletion&&feedback)){
    return respond({status:'error',code:'STAGING_MIGRATION_REQUIRED',...readiness},503);
   }
+  if(usesD1Ledger&&!ledgerReady)return respond({status:'error',code:'STAGING_DELETION_LEDGER_UNAVAILABLE',...readiness},503);
   if(!googleCalendar)return respond({status:'error',code:'STAGING_INTEGRATION_NOT_CONFIGURED',...readiness},503);
   return respond({status:'ok',...readiness},200);
  }catch{return respond({status:'error',code:'STAGING_DB_UNAVAILABLE'},503)}

@@ -51,7 +51,7 @@ for(let attempt=0;attempt<12;attempt++){
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   const body=await response.json();
   if(response.ok&&body.environment==='staging'&&body.revision===sha&&
-   body.accountDeletion===true&&body.accountDeletionEnabled===false&&body.feedback===true&&body.feedbackStorage===true&&body.cycleJournal===true&&body.googleCalendar===true){
+   body.accountDeletion===true&&body.accountDeletionEnabled===false&&body.feedback===true&&body.feedbackStorage===true&&body.deletionLedgerReady===true&&body.cycleJournal===true&&body.googleCalendar===true){
    const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
    await landing.body?.cancel();
    if(landing.ok){

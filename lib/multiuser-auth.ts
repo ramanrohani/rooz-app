@@ -40,12 +40,12 @@ async function hasDeletionTombstone(env:MultiEnv,userId:string){
  try{
   const row=await env.DB.prepare('SELECT 1 AS blocked FROM mu_account_deletions WHERE user_id=?').bind(userId).first<{blocked:number}>();
   if(row)return true;
-  return env.DELETION_ACCESS_GUARD ? await env.DELETION_ACCESS_GUARD(userId) : false;
  }catch(error){
   // The 0010 schema remains usable while deletion is disabled.
   const missingTable=error instanceof Error&&error.message.includes('no such table: mu_account_deletions');
-  return env.ACCOUNT_DELETION_ENABLED==='true'||!missingTable;
+  if(env.ACCOUNT_DELETION_ENABLED==='true'||!missingTable)return true;
  }
+ return env.DELETION_ACCESS_GUARD ? env.DELETION_ACCESS_GUARD(userId) : false;
 }
 export function sessionToken(cookie:string){
  return cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1);

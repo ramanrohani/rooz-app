@@ -80,24 +80,24 @@ export function accountPage(mode='login'){
     <form id="wizard" class="auth-form" novalidate>
      <label id="email-step" class="field-group">
       <span class="field-label">ایمیل</span>
-      <div class="field-shell">${mailIcon}<input id="signup-email" type="email" required maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
+      <div class="field-shell">${mailIcon}<input id="signup-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
      </label>
      <label id="code-step" class="field-group step-anim" hidden>
       <span class="field-label">کد تأیید شش‌رقمی</span>
-      <div class="field-shell otp-shell"><input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" enterkeyhint="next" placeholder="••••••" dir="ltr"></div>
+      <div class="field-shell otp-shell"><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" enterkeyhint="next" placeholder="••••••" dir="ltr"></div>
      </label>
      <div id="profile-step" class="step-anim" hidden>
       <label class="field-group">
        <span class="field-label">نام نمایشی</span>
-       <div class="field-shell">${userIcon}<input id="signup-name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
+       <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
       </label>
       <label class="field-group" for="signup-password">
        <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
-       <div class="pw-field field-shell">${lockIcon}<input id="signup-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
       </label>
       <label class="field-group" for="signup-confirm">
        <span class="field-label">تکرار رمز عبور</span>
-       <div class="pw-field field-shell">${lockIcon}<input id="signup-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-confirm" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-confirm" name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-confirm" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
       </label>
      </div>
      <div class="actions">
@@ -265,14 +265,6 @@ main.auth-shell{
 .brand-text{display:flex;flex-direction:column;line-height:1.1}
 .brand-text strong{font-size:21px;font-weight:800;letter-spacing:-.02em}
 .brand-text small{font:600 9px/1.2 Arial,sans-serif;letter-spacing:.22em;color:var(--muted);margin-top:4px}
-.auth-lang{
- border:1px solid var(--glass-edge-outer);
- background:var(--glass-well);
- color:var(--muted);border-radius:999px;
- padding:6px 11px;min-height:34px;font:600 11px/1 Arial,sans-serif;
- cursor:pointer;transition:border-color .2s,color .2s,background-color .2s;
-}
-.auth-lang:hover{color:var(--ink);border-color:var(--glass-edge-top)}
 .mode-tabs{
  display:grid;grid-template-columns:1fr 1fr;gap:4px;
  padding:4px;margin-bottom:22px;border-radius:14px;
@@ -680,8 +672,10 @@ for(const btn of document.querySelectorAll('button[data-toggle-for]')){
 }
 
 const navigateSmooth=(url,replace=false)=>{
+ const target=new URL(url,location.origin);
+ if(target.origin!==location.origin)return;
  document.body.classList.add('auth-exiting');
- const go=()=>replace?location.replace(url):location.href=url;
+ const go=()=>replace?location.replace(target.href):location.href=target.href;
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)go();
  else setTimeout(go,180);
 };
@@ -705,17 +699,17 @@ if(mode==='register'){
   setStatus('');
  };
  const send=async action=>{
+  const fields=new FormData(get('wizard'));
+  const payload={email:String(fields.get('email')||'').trim()};
+  if(action==='signup-verify')payload.code=String(fields.get('code')||'').trim();
+  if(action==='signup-complete'){
+   payload.name=fields.get('name');
+   payload.password=fields.get('password');
+   payload.confirmPassword=fields.get('confirmPassword');
+   payload.ticket=ticket;
+  }
   const response=await fetch('/api/auth/'+action,{
-   method:'POST',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({
-    email:get('signup-email').value.trim(),
-    code:get('code').value,
-    name:get('signup-name').value,
-    password:get('signup-password').value,
-    confirmPassword:get('signup-confirm').value,
-    ticket
-   })
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
   });
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'درخواست انجام نشد.');

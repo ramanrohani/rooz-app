@@ -46,6 +46,7 @@ const bundles=await build({
   export * from './lib/account-deletion-ledger';
   export * from './lib/deletion-ledger-d1';
   export * from './lib/multiuser-auth';
+  export {encryptSecret} from './lib/google-calendar-crypto';
   export * from './lib/feedback';
   export {default as worker} from './worker/index';
  `,resolveDir:root},
@@ -63,6 +64,16 @@ const password=randomBytes(24).toString('base64url');
 const googleKey=randomBytes(32).toString('base64url');
 const results=[];
 let proxy;
+const originalFetch=globalThis.fetch;
+let syntheticRevocations=0;
+globalThis.fetch=async (input,init)=>{
+ const url=new URL(input instanceof Request?input.url:input);
+ if(url.origin==='https://oauth2.googleapis.com'&&url.pathname==='/revoke'){
+  syntheticRevocations++;
+  return new Response(null,{status:200});
+ }
+ return originalFetch(input,init);
+};
 try{
  for(const [,name,id] of bindings){
   const info=JSON.parse(wrangler(['d1','info',name,'--json']));
@@ -88,6 +99,13 @@ try{
   DELETION_LEDGER_ENCRYPTION_KEY:masterKey,DELETION_LEDGER_DATA_KEYS:oldKey,GOOGLE_TOKEN_ENCRYPTION_KEY:googleKey,
  };
  await api.initializeDeletionLedger(store,masterKey,oldOptions);
+ const seedTime=Date.now();
+ const oldRecord=await api.commitTombstone(store,masterKey,{
+  userId:randomUUID(),receiptHash:await api.digest(randomUUID()),requestedAt:seedTime,committedAt:seedTime,
+  d1State:'complete',externalCleanup:{googleCalendar:'not_connected',telegram:'not_connected'},
+  recoveryMetadata:{schemaVersion:'0011',purgeVersion:'v1',hadCoupleSpace:false,hadGoogleCalendar:false,hadTelegram:false},
+ },oldOptions);
+ assert.equal(oldRecord.created,true);
  const before=await store.get('manifest.json');
  assert.ok(before);
  const userIds=Array.from({length:4},()=>randomUUID());
@@ -110,6 +128,10 @@ try{
  prepared.push(db.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'couple')").bind(pair),
   db.prepare("INSERT INTO mu_members VALUES(?,?,'couple'),(?,?,'couple')").bind(deleted,pair,partner,pair),
   db.prepare('INSERT INTO mu_telegram(user_id,chat_id,link_hash,link_expires) VALUES(?,?,?,0)').bind(deleted,'synthetic-disconnected-chat',randomUUID()));
+ const access=await api.encryptSecret(randomUUID(),googleKey,deleted,'access_token');
+ const refresh=await api.encryptSecret(randomUUID(),googleKey,deleted,'refresh_token');
+ prepared.push(db.prepare('INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+  .bind(randomUUID(),deleted,access,refresh,Date.now()+600000,'synthetic-readonly',Date.now(),Date.now()));
  await db.batch(prepared);
  const jobs=[];
  const ctx={waitUntil(job){jobs.push(job)}};
@@ -144,7 +166,11 @@ try{
  const head=await store.get('manifest.json');
  assert.ok(head && head.etag!==before.etag);
  const verified=await api.loadAndVerifyLedger(backupStore,masterKey,{...options,expectedManifestSha256:head.etag});
- assert.ok(verified.tombstones.size>=2);
+ assert.ok(verified.tombstones.size>=3);
+ assert.ok(verified.tombstones.has(oldRecord.record.accountToken));
+ await assert.rejects(api.loadAndVerifyLedger(backupStore,masterKey,{dataKeys:newKey,expectedManifestSha256:head.etag}));
+ assert.equal(syntheticRevocations,1);
+ results.push('Escrowed old and new encryption keys recovered previous ciphertext and synthetic Google revoke ran once');
  for(const uid of [deleted,deletedSecond]){
   assert.equal(await db.prepare('SELECT id FROM mu_users WHERE id=?').bind(uid).first(),null);
   assert.ok(await api.readTombstoneForUser(store,masterKey,uid,options));
@@ -168,6 +194,8 @@ try{
  assert.equal((await call('/api/auth/status',active,undefined,{MAINTENANCE_MODE:'true'})).status,503);
  wrangler(['d1','time-travel','restore',appName,'--bookmark',bookmark]);
  assert.ok(await db.prepare('SELECT id FROM mu_users WHERE id=?').bind(deleted).first());
+ assert.ok(await db.prepare('SELECT id FROM mu_gcal_connections WHERE user_id=?').bind(deleted).first());
+ assert.ok(await db.prepare('SELECT chat_id FROM mu_telegram WHERE user_id=?').bind(deleted).first());
  assert.equal((await (await call('/api/auth/status',deleted,undefined,{DELETION_LEDGER_DATA_KEYS:options.dataKeys})).json()).authenticated,false);
  const restored=await api.replayLedgerDeletions(db,backupStore,masterKey,{...options,expectedManifestSha256:head.etag});
  assert.equal(restored.resurrectedAccounts,0);
@@ -186,9 +214,13 @@ try{
  assert.equal(replay.resurrectedAccounts,0);
  assert.equal(replay.remainingSessions,0);
  assert.equal(replay.preservedActiveUsers,restored.preservedActiveUsers);
+ assert.equal(syntheticRevocations,1);
+ const restoredCredentials=await db.prepare('SELECT count(*) AS n FROM mu_account_deletions WHERE access_token_enc<>? OR refresh_token_enc<>?').bind('','').first();
+ assert.equal(restoredCredentials.n,0);
  results.push('Live disposable D1 restore scrubbed prior snapshot, invalidated all old sessions and preserved unrelated data');
  console.log(JSON.stringify({storage:'live Cloudflare D1',runtime:'repository Worker routes with Wrangler remote bindings',checks:results},null,2));
 }finally{
+ globalThis.fetch=originalFetch;
  await proxy?.dispose();
  rmSync(dir,{recursive:true,force:true});
 }
