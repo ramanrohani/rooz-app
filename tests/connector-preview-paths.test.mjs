@@ -8,10 +8,10 @@ import { pathToFileURL } from "node:url";
 async function fixture(t) {
   const checkout = await mkdtemp(path.join(os.tmpdir(), "rooz-preview-"));
   t.after(() => rm(checkout, { recursive: true, force: true }));
-  const module = path.join(checkout, "scripts", "connector-preview", "session-paths.mjs");
-  await mkdir(path.dirname(module), { recursive: true });
-  await copyFile(new URL("../scripts/connector-preview/session-paths.mjs", import.meta.url), module);
-  return { checkout, ...await import(pathToFileURL(module).href) };
+  const modulePath = path.join(checkout, "scripts", "connector-preview", "session-paths.mjs");
+  await mkdir(path.dirname(modulePath), { recursive: true });
+  await copyFile(new URL("../scripts/connector-preview/session-paths.mjs", import.meta.url), modulePath);
+  return { checkout, ...await import(pathToFileURL(modulePath).href) };
 }
 
 test("preview accepts only its own checkout and designated grants file", async (t) => {
