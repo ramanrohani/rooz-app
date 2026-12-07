@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const runtime = path.join(project, ".sites-runtime");
 const root = path.join(runtime, "connector-preview");
+const callerGrantsFile = path.join(runtime, "connector-grants.json");
 const grantsFile = path.join(root, "grants.json");
 
 // CLI arguments are compatibility assertions only. No CLI-supplied path is
@@ -17,11 +18,11 @@ export function previewPaths(positionals) {
       !path.isAbsolute(positionals[0]) ||
       !path.isAbsolute(positionals[1]) ||
       path.resolve(positionals[0]) !== path.resolve(project) ||
-      path.resolve(positionals[1]) !== grantsFile)
+      ![grantsFile, callerGrantsFile].includes(path.resolve(positionals[1])))
   ) {
-    throw new Error("Use this checkout and its .sites-runtime/connector-preview/grants.json.");
+    throw new Error("Use this checkout and a designated grants file under .sites-runtime.");
   }
-  return { runtime, root, grantsFile };
+  return { runtime, root, grantsFile: positionals.length && path.resolve(positionals[1]) === callerGrantsFile ? callerGrantsFile : grantsFile };
 }
 
 export async function preparePreviewRoot(paths) {
