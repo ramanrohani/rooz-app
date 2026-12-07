@@ -867,15 +867,15 @@ dialog[data-motion=closed]{pointer-events:none}
 /* Google Calendar Integration Settings Card — supports all 12 themes + Normal & Liquid Glass + RTL mobile. */
 .gcal-settings{min-width:0;overflow:hidden}
 .gcal-brand-icon{flex-shrink:0}
-.gcal-badge.is-connected{color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line))}
+.gcal-badge.is-connected{color:var(--accent);border:1px solid var(--line);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .gcal-badge.is-reauth_required,.gcal-badge.is-error{color:#f0b8a4;border:1px solid #8a5343}
 .gcal-notice{padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--elevated);color:var(--muted);font-size:11px;line-height:1.85;margin:12px 0}
 .gcal-account-value{font-size:11px;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gcal-error-box{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;margin:14px 0;border-radius:12px;border:1px solid #8a5343;background:color-mix(in srgb,#8a5343 18%,var(--elevated));color:var(--ink);font-size:11px;line-height:1.85}
+.gcal-error-box{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;margin:14px 0;border-radius:12px;border:1px solid #8a5343;background:var(--elevated);background:color-mix(in srgb,#8a5343 18%,var(--elevated));color:var(--ink);font-size:11px;line-height:1.85}
 .gcal-error-box svg{flex-shrink:0;margin-top:3px;color:#f0b8a4}
 .gcal-error-box strong{display:block;font-size:12px;margin-bottom:3px}
 .gcal-error-box p{font-size:11px;line-height:1.85;overflow-wrap:anywhere}
-.gcal-conflicts{margin:14px 0;padding:13px;border-radius:13px;border:1px solid #8a643d;background:color-mix(in srgb,#8a643d 16%,var(--elevated));display:grid;gap:10px}
+.gcal-conflicts{margin:14px 0;padding:13px;border-radius:13px;border:1px solid #8a643d;background:var(--elevated);background:color-mix(in srgb,#8a643d 16%,var(--elevated));display:grid;gap:10px}
 .gcal-conflicts>strong{font-size:12px;color:var(--accent)}
 .gcal-conflict-item{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:grid;gap:8px;min-width:0}
 .gcal-conflict-versions{display:grid;gap:4px;font-size:11px;line-height:1.8;overflow-wrap:anywhere}

@@ -403,7 +403,7 @@ export default function GoogleCalendarSettings({
    {!loading && state?.connected && (
     <div className="gcal-connected-body">
      <div className="setting-row">
-      <span>حساب متصل</span>
+      <span>حساب گوگل متصل‌شده</span>
       <bdi dir="ltr" className="gcal-account-value">
        {state.accountEmail || state.accountLabel || 'حساب گوگل متصل'}
       </bdi>
