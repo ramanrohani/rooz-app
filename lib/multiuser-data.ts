@@ -19,7 +19,7 @@ async function queueGoogleEventSync(db:D1Database,userId:string,eventId:string,o
   }
   if(op==='upsert'){
    if(map?.source_provider==='google'){if(conn.sync_mode!=='two_way'||eventBody?.read_only_remote)return}
-   else if(conn.sync_mode==='export_only'?eventBody?.google_sync!==true:eventBody?.google_sync===false)return;
+   else if(conn.sync_mode==='export_only'||eventBody?.shared?eventBody?.google_sync!==true:eventBody?.google_sync===false)return;
   }else{
    if(!map||map.deletion_state!=='active'||conn.sync_mode==='export_only'&&map.source_provider!=='roozama')return;
    if(eventBody?.read_only_remote){await db.prepare("UPDATE mu_gcal_event_mappings SET sync_state='deleted',deletion_state='deleted_local',updated_at=? WHERE id=?").bind(now,map.id).run();return}

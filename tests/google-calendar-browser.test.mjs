@@ -52,6 +52,9 @@ try{
   await page.goto(url);
   const card=page.locator('.gcal-settings');
   await card.getByRole('combobox',{name:'نوع همگام‌سازی'}).waitFor();
+  for(const requiredLabel of ['حساب گوگل متصل‌شده','آخرین همگام‌سازی','همگام‌سازی اکنون','قطع اتصال']){
+   assert.ok(await card.getByText(requiredLabel).count()>=1,`Missing required Persian label: ${requiredLabel}`);
+  }
   assert.equal(await card.locator('.gcal-conflict-versions bdi[dir=ltr]').filter({hasText:'10:00–11:00'}).count(),4);
   const destination=card.getByRole('combobox',{name:'تقویم مقصد ارسال'});
   assert.equal(await destination.locator('option[value=reader]').count(),0);
@@ -83,6 +86,7 @@ try{
   await dialog.getByRole('radio',{name:width===320?/حذف رویدادها/:/نگه‌داشتن/}).check();
   await dialog.getByRole('button',{name:'تأیید قطع اتصال'}).click();
   await disconnect.waitFor({state:'hidden'});
+  assert.ok(await card.getByRole('button',{name:'اتصال به گوگل کلندر'}).isVisible(),'Disconnected state must render connect button');
   assert.deepEqual(requests.at(-1),{action:'disconnect',body:{confirm:true,importedEventsAction:width===320?'delete':'keep'}});
   assert.deepEqual(errors,[]);
   await page.close();
