@@ -1,0 +1,20 @@
+name: Feature request
+description: Propose a scoped improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / objective
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Security/privacy/rollback considerations
