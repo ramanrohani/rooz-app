@@ -67,7 +67,7 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
   const result=new DatabaseSync(backup,{readOnly:true});
   try{
    assert.deepEqual(result.prepare('SELECT id FROM mu_users').all().map(x=>x.id),['partner']);
-   assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),['partner']);
+   assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),[]);
    assert.equal(result.prepare('SELECT state FROM mu_account_deletions').get().state,'manual_revoke');
    assert.equal(result.prepare('PRAGMA foreign_key_check').all().length,0);
   }finally{result.close()}
@@ -84,7 +84,10 @@ test('health is private, verifies readiness and validates deployment revision',a
   const ok=await stagingHealth(env);
   assert.equal(ok.status,200);
   assert.equal(ok.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true});
+  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true,accountDeletionEnabled:false,deletionLedgerReady:false});
+  const maintenance=await stagingHealth({...env,MAINTENANCE_MODE:'true'});
+  assert.equal(maintenance.status,503);
+  assert.equal((await maintenance.json()).code,'STAGING_MAINTENANCE_MODE');
   const unconfigured=await stagingHealth({...env,GOOGLE_CLIENT_SECRET:undefined,ROOZ_RELEASE_SHA:'private input'});
   assert.equal(unconfigured.status,503);
   assert.equal((await unconfigured.json()).revision,null);

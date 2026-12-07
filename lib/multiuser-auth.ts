@@ -1,5 +1,6 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string};
+import type {DeletionLedgerStore} from './account-deletion-ledger';
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_BUCKET?:R2Bucket;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string};
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -20,10 +21,21 @@ export async function passwordValid(password:string,hash:string){
  const computed=await passwordHash(password,salt);
  return computed.length===hash.length&&timingSafeEqual(Buffer.from(computed),Buffer.from(hash));
 }
+async function hasDeletionTombstone(env:MultiEnv,userId:string){
+ try{
+  const row=await env.DB.prepare('SELECT 1 AS blocked FROM mu_account_deletions WHERE user_id=?').bind(userId).first<{blocked:number}>();
+  return !!row;
+ }catch{
+  // Fail closed if account deletion is enabled; tolerate pre-0011 schema only while deletion is disabled.
+  return env.ACCOUNT_DELETION_ENABLED==='true';
+ }
+}
 export async function currentUser(cookie:string,env:MultiEnv){
  const token=cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1);
  if(!token||!/^[a-f0-9]{64}$/.test(token))return null;
- return env.DB.prepare('SELECT u.* FROM mu_users u JOIN mu_sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.verified=1').bind(await digest(token),Date.now()).first<any>();
+ const user=await env.DB.prepare('SELECT u.* FROM mu_users u JOIN mu_sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.verified=1').bind(await digest(token),Date.now()).first<any>();
+ if(!user||await hasDeletionTombstone(env,user.id))return null;
+ return user;
 }
 export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:number,securityEvent?:'auth_source_limit'|'auth_account_limit'){
  const now=Date.now();
@@ -175,7 +187,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   const user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();
   const dummy='scrypt:'+'0'.repeat(64)+':'+'0'.repeat(64);
   const valid=await passwordValid(body.password,user?.password||dummy);
-  if(!valid||!user?.verified)return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
+  if(!valid||!user?.verified||await hasDeletionTombstone(env,user.id))return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
   const token=randomToken(),expires=Date.now()+7*86400000;
   await env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();
   return reply({ok:true},200,{'Set-Cookie':sessionHeader(token)});
