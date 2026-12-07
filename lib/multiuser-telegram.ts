@@ -1,4 +1,4 @@
-import {currentUser,readBody,digest,randomToken,rateLimit,reply,type MultiEnv} from './multiuser-auth';
+import {currentUser,readBody,digest,randomToken,rateLimit,reply,sessionToken,type MultiEnv} from './multiuser-auth';
 import {coupleFor,dataRequest} from './multiuser-data';
 import {expandEvents,nextMilestone} from './features';
 import {today} from './calendar';
@@ -90,7 +90,8 @@ export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomi
  }
 }
 export async function telegramRequestMulti(req:Request,env:MultiEnv){
- const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
+ const cookie=req.headers.get('cookie')||'';
+ const user=await currentUser(cookie,env);if(!user)return reply({error:'وارد حساب شو.'},401);
  if(req.method==='GET'&&new URL(req.url).searchParams.has('moods')){
   const response=await dataRequest(req,env),data:any=await response.json();return reply({moods:data.moods||[]});
  }
@@ -115,7 +116,12 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
   const ownWebhook=env.APP_ORIGIN?env.APP_ORIGIN+'/api/telegram/webhook':'';
   if(hook.url&&hook.url!==ownWebhook)return reply({error:'این ربات به webhook دیگری وصل است.'},409);
   const bot=await call(env,'getMe',{}),token=randomToken();
-  await db.prepare('INSERT INTO mu_telegram(user_id,link_hash,link_expires) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET link_hash=excluded.link_hash,link_expires=excluded.link_expires').bind(user.id,await digest(token),Date.now()+600000).run();
+  const now=Date.now();
+  const linked=await db.prepare(`INSERT INTO mu_telegram(user_id,link_hash,link_expires)
+   SELECT user_id,?,? FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?
+   ON CONFLICT(user_id) DO UPDATE SET link_hash=excluded.link_hash,link_expires=excluded.link_expires`)
+   .bind(await digest(token),now+600000,await digest(sessionToken(cookie)??''),user.id,now).run();
+  if(!linked.meta.changes)return reply({error:'وارد حساب شو.'},401);
   return reply({url:'https://t.me/'+bot.username+'?start='+token});
  }
  if(b.action==='check')return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id});

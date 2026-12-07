@@ -1,67 +1,797 @@
 export function accountPage(mode='login'){
  const wizard=mode==='register';
- const eyeOpen='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
- return new Response(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>روز — حساب کاربری</title><style>*{box-sizing:border-box}html{color-scheme:dark}[hidden]{display:none!important}body{margin:0;background:#111513;color:#edf2e9;font:16px/1.8 Tahoma,system-ui}@media(max-width:600px){input,button,select{font-size:16px}main{margin:0 auto}}main{max-width:510px;margin:clamp(16px,5vh,52px) auto;padding:16px}section{background:#191e1b;border:1px solid #405343;border-radius:24px;padding:clamp(18px,5vw,32px);box-shadow:0 24px 70px #0005}input,button,select{font:inherit;width:100%;padding:12px;border-radius:12px;margin:7px 0;border:1px solid #394432;background:#202722;color:inherit}button{cursor:pointer;background:#c4e6a1;color:#22341b;font-weight:600}button:disabled{opacity:.5;cursor:default}a{color:#c4e6a1;text-decoration:none}a:hover{text-decoration:underline}input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #c4e6a1;outline-offset:2px}.pw-field{position:relative;display:flex;align-items:center;margin:7px 0}.pw-field input{margin:0;padding-inline:12px 48px}.pw-toggle{position:absolute;left:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;min-width:40px;min-height:40px;padding:0;margin:0;border:0;border-radius:10px;background:transparent;color:#a6b59f;display:grid;place-items:center}.pw-toggle:hover:not(:disabled){background:#ffffff14;color:#edf2e9}.steps{display:flex;gap:6px;margin:12px 0 22px}.steps i{height:5px;flex:1;border-radius:9px;background:#405343}.steps i.on{background:#c4e6a1}.muted{color:#a6b59f}.actions{display:flex;gap:8px}.actions button{min-width:0}#code{letter-spacing:.4em;text-align:center;font-size:24px}nav{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px}nav a[aria-current=page]{color:#edf2e9;font-weight:700;text-decoration:underline;text-underline-offset:6px}h1{font-size:28px}label{display:block}#status{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.5em}#status.error{color:#f3b5a4}small{color:#a6b59f}</style><main><h1>روز</h1><section><h2 id="heading">حساب کاربری</h2>${wizard?`<div class="steps" aria-label="مراحل ثبت‌نام"><i class="on"></i><i></i><i></i></div><p id="wizard-hint" class="muted">ابتدا ایمیلت را وارد کن.</p><form id="wizard" novalidate><label id="email-step">ایمیل<input id="signup-email" name="email" type="email" required maxlength="254" autocomplete="email" dir="ltr"></label><label id="code-step" hidden>کد شش‌رقمی<input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label><div id="profile-step" hidden><label>نام نمایشی<input id="signup-name" name="name" maxlength="40" autocomplete="name"></label><label for="signup-password">رمز عبور</label><input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" dir="ltr"><label for="signup-confirm">تکرار رمز</label><input id="signup-confirm" name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" dir="ltr"></div><div class="actions"><button id="back" type="button" hidden>بازگشت</button><button id="wizard-submit" type="submit">ارسال کد</button></div><button id="resend-code" type="button" hidden>ارسال مجدد کد</button></form>`:`<form id="form" novalidate><div id="email-label"><label for="email">ایمیل</label><input id="email" name="email" type="email" maxlength="254" autocomplete="email" dir="ltr"></div><div id="password-label"><label for="password">رمز عبور</label><div class="pw-field"><input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div></div><p id="explain"></p><button id="submit" type="submit">ادامه</button></form>`}<p id="status" role="status"></p><a id="invitation" hidden></a><nav aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav></section></main><script src="/multiuser-account.js"></script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ const eyeOpen='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+ const mailIcon='<svg class="field-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>';
+ const lockIcon='<svg class="field-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+ const userIcon='<svg class="field-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>';
+ const brandIcon='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="3"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg>';
+ const shieldIcon='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>';
+
+ const showcase=`<aside class="auth-showcase" aria-hidden="true">
+  <div class="showcase-head">
+   <span class="showcase-pill"><i></i>فضای آرامِ برنامه‌ریزی و باهم‌بودن</span>
+   <p class="showcase-lead">تقویم هفتگی، خط زمان روزانه، اهداف هوشمند و زمان آزاد مشترک در یک نگاه.</p>
+  </div>
+  <div class="showcase-stage">
+   <article class="glass-tile sc-week">
+    <div class="sc-card-top">
+     <strong>تقویم هفتگی</strong>
+     <span>آذر ۱۴۰۵</span>
+    </div>
+    <div class="sc-week-strip">
+     <div class="sc-day"><span>ش</span><b>۱۰</b><i class="dot-g"></i></div>
+     <div class="sc-day"><span>ی</span><b>۱۱</b><i class="dot-p"></i></div>
+     <div class="sc-day is-selected"><span>د</span><b>۱۲</b><i class="dot-dark"></i></div>
+     <div class="sc-day"><span>س</span><b>۱۳</b><i class="dot-g"></i></div>
+     <div class="sc-day"><span>چ</span><b>۱۴</b><i class="dot-a"></i></div>
+     <div class="sc-day"><span>پ</span><b>۱۵</b><i class="dot-p"></i></div>
+     <div class="sc-day"><span>ج</span><b>۱۶</b><i></i></div>
+    </div>
+   </article>
+
+   <article class="glass-tile sc-timeline">
+    <div class="sc-card-top">
+     <strong>خط زمان روزانه</strong>
+     <span class="sc-free-badge">۲ ساعت وقت آزاد مشترک</span>
+    </div>
+    <div class="sc-scale"><span>۰۹:۰۰</span><span>۱۳:۰۰</span><span>۱۷:۳۰</span><span>۲۲:۰۰</span></div>
+    <div class="sc-track">
+     <div class="sc-block sc-b1"><span>جلسه طراحی</span></div>
+     <div class="sc-block sc-b2"><span>پارتنر</span></div>
+     <div class="sc-block sc-free"><span>آزاد مشترک</span></div>
+     <div class="sc-block sc-b3"><span>شام</span></div>
+    </div>
+   </article>
+
+   <div class="sc-row">
+    <article class="glass-tile sc-events">
+     <div class="sc-card-top">
+      <strong>برنامه‌های امروز</strong>
+      <span>۲ رویداد</span>
+     </div>
+     <div class="sc-event">
+      <i class="sc-line-g"></i>
+      <div><b>مرور هفتگی شخصی</b><small>۱۰:۳۰ تا ۱۱:۴۵ · شخصی</small></div>
+      <span class="sc-tag-g">من</span>
+     </div>
+     <div class="sc-event">
+      <i class="sc-line-p"></i>
+      <div><b>شام دونفره در کافه</b><small>۲۰:۰۰ تا ۲۱:۳۰ · مشترک</small></div>
+      <span class="sc-tag-p">دونفره</span>
+     </div>
+    </article>
+
+    <article class="glass-tile sc-goal">
+     <div class="sc-card-top">
+      <strong>هدف هوشمند</strong>
+      <span class="sc-goal-pct">۶۸٪</span>
+     </div>
+     <div class="sc-goal-title">مطالعهٔ شبانه</div>
+     <small class="sc-goal-meta">۳ از ۵ جلسه · پیشنهاد امروز ۲۱:۱۵</small>
+     <div class="sc-bar"><span style="width:68%"></span></div>
+    </article>
+   </div>
+  </div>
+ </aside>`;
+
+ const formMarkup=wizard
+  ?`<div class="steps" aria-label="مراحل ثبت‌نام"><i class="on"></i><i></i><i></i></div>
+    <p id="wizard-hint" class="auth-sub">ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.</p>
+    <form id="wizard" class="auth-form" novalidate>
+     <label id="email-step" class="field-group">
+      <span class="field-label">ایمیل</span>
+      <div class="field-shell">${mailIcon}<input id="signup-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
+     </label>
+     <label id="code-step" class="field-group step-anim" hidden>
+      <span class="field-label">کد تأیید شش‌رقمی</span>
+      <div class="field-shell otp-shell"><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" enterkeyhint="next" placeholder="••••••" dir="ltr"></div>
+     </label>
+     <div id="profile-step" class="step-anim" hidden>
+      <label class="field-group">
+       <span class="field-label">نام نمایشی</span>
+       <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
+      </label>
+      <label class="field-group" for="signup-password">
+       <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+      </label>
+      <label class="field-group" for="signup-confirm">
+       <span class="field-label">تکرار رمز عبور</span>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-confirm" name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-confirm" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+      </label>
+     </div>
+     <div class="actions">
+      <button id="back" class="btn-secondary" type="button" hidden>بازگشت</button>
+      <button id="wizard-submit" class="btn-primary" type="submit">ارسال کد</button>
+     </div>
+     <button id="resend-code" class="btn-ghost" type="button" hidden>ارسال مجدد کد تأیید</button>
+    </form>`
+  :`<p id="subhead" class="auth-sub"></p>
+    <form id="form" class="auth-form" novalidate>
+     <div id="email-label" class="field-group">
+      <label class="field-label" for="email">ایمیل</label>
+      <div class="field-shell">${mailIcon}<input id="email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
+     </div>
+     <div id="password-label" class="field-group">
+      <div class="label-row">
+       <label class="field-label" for="password">رمز عبور</label>
+       <a id="inline-forgot" class="inline-link" href="/account?mode=forgot" hidden>رمزت را فراموش کردی؟</a>
+      </div>
+      <div class="pw-field field-shell">${lockIcon}<input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+     </div>
+     <p id="explain" class="auth-explain"></p>
+     <button id="submit" class="btn-primary" type="submit">ادامه</button>
+    </form>`;
+
+ const css=`
+@property --glass-edge-angle{syntax:"<angle>";inherits:false;initial-value:0deg}
+:root{
+ color-scheme:dark;
+ --bg:#0B100D;
+ --bg-secondary:#101B14;
+ --panel:#17251C;
+ --elevated:#1A2B20;
+ --forest-shadow:#294D35;
+ --ambient-green:#639B70;
+ --line:rgba(156,174,160,.14);
+ --muted:#9CAEA0;
+ --ink:#EDF2E9;
+ --accent:#C4E6A1;
+ --lavender:#BAA6DA;
+ --amber:#D8B578;
+ --error:#F3B5A4;
+ --glass-surface:rgba(23,37,28,.36);
+ --glass-surface-subtle:rgba(23,37,28,.28);
+ --glass-well:rgba(11,16,13,.58);
+ --glass-edge-outer:rgba(156,174,160,.12);
+ --glass-edge-top:rgba(196,230,161,.26);
+ --glass-edge-side:rgba(196,230,161,.12);
+ --glass-edge-bottom:rgba(6,11,8,.72);
+ --glass-rim-top:rgba(237,242,233,.18);
+ --glass-rim-side:rgba(196,230,161,.08);
+ --glass-rim-bottom:rgba(4,8,6,.56);
+ --glass-sheen:linear-gradient(150deg,rgba(196,230,161,.055) 0%,rgba(237,242,233,.024) 26%,rgba(16,27,20,.10) 56%,rgba(11,16,13,.24) 100%);
+ --glass-spec-a:rgba(99,155,112,.38);
+ --glass-spec-peak:rgba(237,242,233,.66);
+ --glass-spec-b:rgba(196,230,161,.34);
+ --glass-shadow-card:0 2px 6px rgba(2,6,4,.46),0 28px 70px -18px rgba(2,6,4,.86);
+ --glass-shadow-tile:0 2px 5px rgba(2,6,4,.38),0 20px 48px -16px rgba(2,6,4,.78);
+ --glass-shadow-tile-deep:0 3px 8px rgba(2,6,4,.44),0 26px 58px -18px rgba(2,6,4,.84);
 }
+:root[data-theme=light]{
+ color-scheme:light;
+ --bg:#edf2ef;
+ --panel:#ffffff;
+ --elevated:#e6ede8;
+ --line:#cbd5cf;
+ --muted:#50645b;
+ --ink:#192820;
+ --accent:#24664d;
+ --lavender:#684d83;
+ --amber:#9a732a;
+ --error:#9c3b27;
+ --glass-surface:rgba(255,255,255,.62);
+ --glass-surface-subtle:rgba(255,255,255,.48);
+ --glass-well:rgba(255,255,255,.52);
+ --glass-edge-outer:rgba(25,40,32,.09);
+ --glass-edge-top:rgba(255,255,255,.94);
+ --glass-edge-side:rgba(255,255,255,.68);
+ --glass-edge-bottom:rgba(25,40,32,.11);
+ --glass-rim-top:rgba(255,255,255,.96);
+ --glass-rim-side:rgba(255,255,255,.56);
+ --glass-rim-bottom:rgba(25,40,32,.06);
+ --glass-sheen:linear-gradient(142deg,rgba(255,255,255,.66) 0%,rgba(255,255,255,.16) 36%,transparent 64%,color-mix(in srgb,var(--accent) 5%,transparent) 100%);
+ --glass-spec-a:color-mix(in srgb,var(--accent) 28%,transparent);
+ --glass-spec-peak:rgba(255,255,255,.96);
+ --glass-spec-b:color-mix(in srgb,var(--lavender) 20%,transparent);
+ --glass-shadow-card:0 2px 6px rgba(20,38,30,.05),0 22px 54px -14px rgba(20,38,30,.15);
+ --glass-shadow-tile:0 2px 5px rgba(20,38,30,.04),0 12px 30px -10px rgba(20,38,30,.12);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:clip}
+body{
+ margin:0;min-height:100dvh;
+ background-color:var(--bg);
+ background-image:
+  radial-gradient(ellipse 84% 84% at 50% 50%,transparent 48%,rgba(4,7,5,.72) 100%),
+  radial-gradient(ellipse 52% 42% at 80% 18%,rgba(99,155,112,.15),transparent 62%),
+  radial-gradient(ellipse 56% 48% at 18% 76%,rgba(41,77,53,.34),transparent 66%),
+  radial-gradient(ellipse 46% 38% at 48% 42%,rgba(16,27,20,.62),transparent 74%);
+ color:var(--ink);
+ font:14px/1.75 'Vazirmatn',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
+ -webkit-font-smoothing:antialiased;
+ overflow-x:clip;
+ transition:opacity .28s ease;
+}
+body.auth-exiting{opacity:0;transform:scale(.992);transition:opacity .28s ease,transform .28s ease}
+.auth-ambient{
+ position:fixed;inset:-8%;z-index:0;pointer-events:none;
+ background:
+  radial-gradient(ellipse 40% 34% at 74% 24%,rgba(99,155,112,.14),transparent 64%),
+  radial-gradient(ellipse 44% 38% at 24% 68%,rgba(41,77,53,.32),transparent 66%),
+  radial-gradient(ellipse 30% 26% at 54% 82%,rgba(196,230,161,.05),transparent 68%);
+ opacity:.82;will-change:transform;
+ animation:auth-ambient-drift 30s ease-in-out infinite alternate;
+}
+main.auth-shell{
+ position:relative;z-index:1;
+ width:min(1220px,100%);min-height:100dvh;margin:0 auto;
+ padding:max(28px,env(safe-area-inset-top)) clamp(16px,4vw,44px) max(28px,env(safe-area-inset-bottom));
+ display:grid;
+ grid-template-columns:minmax(400px,468px) minmax(0,1fr);
+ align-items:center;
+ gap:clamp(28px,4.5vw,68px);
+}
+.auth-column{min-width:0;width:100%;display:flex;flex-direction:column;align-items:stretch}
+.auth-card{
+ position:relative;isolation:isolate;width:100%;
+ background-color:var(--glass-surface);
+ background-image:var(--glass-sheen);
+ border:1px solid var(--glass-edge-outer);
+ border-top-color:var(--glass-edge-top);
+ border-inline-start-color:var(--glass-edge-side);
+ border-inline-end-color:var(--glass-edge-side);
+ border-bottom-color:var(--glass-edge-bottom);
+ border-radius:28px;
+ padding:clamp(24px,3.2vw,34px);
+ box-shadow:
+  inset 0 1px 0 var(--glass-rim-top),
+  inset 1px 0 0 var(--glass-rim-side),
+  inset 0 -1px 0 var(--glass-rim-bottom),
+  var(--glass-shadow-card);
+ transition:box-shadow .25s ease;
+}
+.auth-card::before{
+ content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+ background:
+  radial-gradient(ellipse 76% 32% at 26% 0%,rgba(196,230,161,.11),transparent 64%),
+  linear-gradient(180deg,rgba(237,242,233,.04) 0%,transparent 22%);
+ opacity:.9;
+}
+.auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+.auth-brand{display:inline-flex;align-items:center;gap:11px;color:var(--ink);text-decoration:none}
+.auth-brand:hover{text-decoration:none}
+.brand-mark{
+ width:42px;height:42px;border-radius:13px;flex-shrink:0;
+ display:grid;place-items:center;
+ background-color:var(--accent);
+ background-image:linear-gradient(155deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.04) 46%,rgba(16,27,20,.14) 100%);
+ color:var(--bg);
+ border:1px solid rgba(237,242,233,.36);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.48),0 6px 16px -8px rgba(4,10,6,.7);
+}
+:root[data-theme=light] .brand-mark{color:#fff}
+.brand-text{display:flex;flex-direction:column;line-height:1.1}
+.brand-text strong{font-size:21px;font-weight:800;letter-spacing:-.02em}
+.brand-text small{font:600 9px/1.2 Arial,sans-serif;letter-spacing:.22em;color:var(--muted);margin-top:4px}
+.mode-tabs{
+ display:grid;grid-template-columns:1fr 1fr;gap:4px;
+ padding:4px;margin-bottom:22px;border-radius:14px;
+ background:var(--glass-well);
+ border:1px solid var(--glass-edge-outer);
+ box-shadow:inset 0 1px 2px rgba(0,0,0,.14);
+}
+.mode-tabs a{
+ text-align:center;padding:8px 10px;border-radius:10px;
+ font-size:13px;font-weight:600;color:var(--muted);text-decoration:none;
+ transition:background-color .2s,color .2s,box-shadow .2s;
+}
+.mode-tabs a:hover{color:var(--ink);text-decoration:none}
+.mode-tabs a[aria-current=page]{
+ color:var(--ink);
+ background:rgba(41,77,53,.48);
+ border:1px solid rgba(196,230,161,.22);
+ box-shadow:inset 0 1px 0 rgba(237,242,233,.16),0 4px 12px -6px rgba(2,6,4,.65);
+}
+:root[data-theme=light] .mode-tabs a[aria-current=page]{color:var(--accent);background:rgba(255,255,255,.86)}
+h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height:1.4;letter-spacing:-.02em}
+.auth-sub{margin:6px 0 18px;font-size:13px;line-height:1.8;color:var(--muted)}
+.auth-explain{margin:0 0 14px;font-size:12.5px;line-height:1.85;color:var(--muted)}
+.auth-explain:empty{display:none}
+.steps{display:flex;gap:7px;margin:14px 0 14px}
+.steps i{height:4px;flex:1;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);transition:background-color .28s ease}
+.steps i.on{background:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 32%,transparent)}
+.auth-form,#profile-step{display:flex;flex-direction:column;gap:14px}
+.field-group{display:block;margin:0}
+.label-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.field-label{display:block;font-size:12.5px;font-weight:600;color:var(--ink);margin-bottom:6px}
+.label-row .field-label{margin-bottom:0}
+.field-hint{font-weight:400;font-size:11px;color:var(--muted)}
+.inline-link{font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap}
+.inline-link:hover{text-decoration:underline;text-underline-offset:4px}
+.field-shell{
+ position:relative;display:flex;align-items:center;gap:8px;
+ background:var(--glass-well);
+ border:1px solid rgba(156,174,160,.15);
+ border-radius:13px;padding:0 12px;min-height:48px;
+ box-shadow:inset 0 2px 4px rgba(3,7,5,.48),inset 0 -1px 0 rgba(196,230,161,.08);
+ transition:border-color .2s ease,box-shadow .2s ease,background-color .2s ease;
+}
+.field-shell:focus-within{
+ background:rgba(16,27,20,.76);
+ border-color:rgba(196,230,161,.54);
+ box-shadow:inset 0 2px 4px rgba(3,7,5,.36),0 0 0 3px rgba(196,230,161,.12);
+}
+.field-icon{color:var(--muted);flex-shrink:0;transition:color .2s ease}
+.field-shell:focus-within .field-icon{color:var(--accent)}
+.field-shell input{
+ width:100%;min-width:0;flex:1;
+ border:0;outline:0;background:transparent;color:var(--ink);
+ font:inherit;font-size:16px;padding:11px 0;margin:0;
+}
+.field-shell input::placeholder{color:color-mix(in srgb,var(--muted) 68%,transparent);font-size:13px}
+.pw-field{padding-inline-end:6px}
+.pw-toggle{
+ width:38px;height:38px;min-width:38px;min-height:38px;flex-shrink:0;
+ border:0;border-radius:10px;padding:0;margin:0;
+ background:transparent;color:var(--muted);
+ display:grid;place-items:center;cursor:pointer;
+ transition:background-color .18s,color .18s;
+}
+.pw-toggle:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+.otp-shell{padding:0 14px}
+#code{letter-spacing:.45em;text-align:center;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.btn-primary{
+ position:relative;width:100%;min-height:48px;
+ display:inline-flex;align-items:center;justify-content:center;gap:9px;
+ padding:12px 18px;margin-top:4px;border-radius:14px;
+ border:1px solid rgba(237,242,233,.36);
+ border-bottom-color:rgba(41,77,53,.55);
+ background-color:rgba(196,230,161,.94);
+ background-image:linear-gradient(162deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.03) 44%,rgba(16,27,20,.12) 100%);
+ color:#0B100D;font:inherit;font-size:14px;font-weight:750;letter-spacing:-.01em;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.52),inset 0 -1px 0 rgba(16,27,20,.18),0 10px 24px -12px rgba(2,6,4,.78);
+ cursor:pointer;touch-action:manipulation;
+ transition:transform .22s cubic-bezier(.2,1.25,.35,1),filter .18s,box-shadow .22s,opacity .18s;
+}
+:root[data-theme=light] .btn-primary{color:#fff}
+.btn-primary:hover:not(:disabled){filter:brightness(1.04);transform:translateY(-1px)}
+.btn-primary:active:not(:disabled){transform:translateY(1px) scale(.985)}
+.btn-primary:disabled{opacity:.62;cursor:default;transform:none}
+.btn-secondary{
+ min-height:48px;padding:12px 16px;border-radius:14px;
+ border:1px solid var(--glass-edge-outer);border-top-color:var(--glass-edge-top);
+ background:var(--glass-well);color:var(--ink);
+ font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;
+ transition:background-color .18s,border-color .18s,transform .2s;
+}
+.btn-secondary:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 8%,var(--glass-well))}
+.btn-secondary:active:not(:disabled){transform:scale(.985)}
+.btn-ghost{
+ width:100%;min-height:42px;padding:9px 14px;border-radius:12px;
+ border:1px dashed var(--glass-edge-side);background:transparent;
+ color:var(--accent);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
+ transition:background-color .18s,border-color .18s;
+}
+.btn-ghost:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 10%,transparent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.btn-ghost:disabled{opacity:.5;cursor:default}
+.actions{display:flex;gap:10px;align-items:stretch}
+.actions .btn-secondary{flex:0 0 auto;min-width:92px}
+.actions .btn-primary{flex:1;margin-top:0}
+.btn-spinner{
+ width:16px;height:16px;border-radius:50%;
+ border:2px solid color-mix(in srgb,currentColor 28%,transparent);
+ border-top-color:currentColor;
+ animation:auth-spin .75s linear infinite;flex-shrink:0;
+}
+.status-slot{min-height:44px;margin-top:10px;display:flex;align-items:center}
+#status{
+ margin:0;width:100%;font-size:12.5px;line-height:1.75;
+ white-space:pre-wrap;overflow-wrap:anywhere;
+ color:var(--accent);border-radius:12px;
+ transition:opacity .2s ease,transform .2s ease;
+}
+#status:not(:empty){
+ padding:9px 12px;
+ background:color-mix(in srgb,var(--accent) 11%,transparent);
+ border:1px solid color-mix(in srgb,var(--accent) 32%,transparent);
+ animation:auth-pop .22s ease both;
+}
+#status.error{
+ color:var(--error);
+ background:rgba(138,83,67,.16);
+ border-color:rgba(243,181,164,.34);
+}
+#invitation{
+ display:block;margin-top:10px;padding:10px 12px;border-radius:12px;
+ background:var(--glass-well);border:1px solid var(--glass-edge-outer);
+ color:var(--accent);font-size:12px;word-break:break-all;direction:ltr;text-align:left;
+}
+.auth-nav{
+ display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;
+ margin-top:18px;padding-top:16px;
+ border-top:1px solid var(--glass-edge-outer);
+ font-size:12px;
+}
+.auth-nav a{color:var(--muted);text-decoration:none;transition:color .18s}
+.auth-nav a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:5px}
+.auth-nav a[aria-current=page]{color:var(--ink);font-weight:700}
+.auth-security{
+ display:flex;align-items:center;gap:7px;margin-top:14px;
+ font-size:11px;color:var(--muted);line-height:1.6;
+}
+.auth-security svg{color:var(--accent);flex-shrink:0}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.field-shell input:focus-visible{outline:none}
+.step-anim{animation:auth-step-in .26s cubic-bezier(.2,.9,.3,1) both}
+
+/* Left Desktop Product Showcase */
+.auth-showcase{min-width:0;display:flex;flex-direction:column;gap:22px;padding:8px 0}
+.showcase-head{max-width:490px}
+.showcase-pill{
+ display:inline-flex;align-items:center;gap:8px;
+ padding:6px 13px;border-radius:999px;font-size:11.5px;font-weight:600;
+ color:var(--accent);
+ background:color-mix(in srgb,var(--accent) 11%,var(--glass-surface-subtle));
+ border:1px solid color-mix(in srgb,var(--accent) 26%,var(--glass-edge-outer));
+}
+.showcase-pill i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.showcase-lead{margin:12px 0 0;font-size:14px;line-height:1.9;color:var(--muted)}
+.showcase-stage{position:relative;display:grid;gap:18px;padding-inline:4px}
+.showcase-stage::before{
+ content:"";position:absolute;inset:8% 6% 4% 6%;z-index:0;pointer-events:none;border-radius:36px;
+ background:
+  radial-gradient(ellipse 68% 54% at 62% 28%,rgba(99,155,112,.16),transparent 68%),
+  radial-gradient(ellipse 64% 52% at 32% 76%,rgba(41,77,53,.34),transparent 70%);
+ filter:blur(18px);
+}
+.glass-tile{
+ position:relative;z-index:1;
+ background-color:var(--glass-surface-subtle);
+ background-image:var(--glass-sheen);
+ border:1px solid var(--glass-edge-outer);
+ border-top-color:var(--glass-edge-top);
+ border-inline-start-color:var(--glass-edge-side);
+ border-bottom-color:var(--glass-edge-bottom);
+ border-radius:22px;padding:18px 20px;
+ box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile);
+ will-change:transform;
+}
+.sc-week{animation:sc-float-a 11s ease-in-out infinite alternate;box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile-deep)}
+.sc-timeline{animation:sc-float-b 13s ease-in-out infinite alternate;margin-inline-start:12px}
+.sc-events{animation:sc-float-c 12s ease-in-out infinite alternate;box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile-deep)}
+.sc-goal{animation:sc-float-d 14s ease-in-out infinite alternate;margin-top:8px}
+.sc-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px;font-size:12px}
+.sc-card-top strong{font-size:13px;font-weight:700;color:var(--ink)}
+.sc-card-top span{font-size:11px;color:var(--muted)}
+.sc-week-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}
+.sc-day{
+ display:flex;flex-direction:column;align-items:center;gap:4px;
+ padding:9px 4px 8px;border-radius:13px;
+ background:var(--glass-well);border:1px solid var(--glass-edge-outer);
+}
+.sc-day span{font-size:10px;color:var(--muted)}
+.sc-day b{font-size:15px;font-weight:600;line-height:1.2}
+.sc-day i{width:4px;height:4px;border-radius:50%;background:transparent}
+.sc-day i.dot-g{background:var(--accent)}
+.sc-day i.dot-p{background:var(--lavender)}
+.sc-day i.dot-a{background:var(--amber)}
+.sc-day i.dot-dark{background:var(--bg)}
+.sc-day.is-selected{
+ background-color:rgba(196,230,161,.94);
+ background-image:linear-gradient(155deg,rgba(255,255,255,.28),transparent 62%);
+ border-color:rgba(237,242,233,.36);
+ color:#0B100D;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px -10px rgba(2,6,4,.75);
+}
+:root[data-theme=light] .sc-day.is-selected{color:#fff}
+.sc-day.is-selected span{color:inherit;opacity:.85}
+.sc-free-badge{
+ padding:3px 9px;border-radius:999px;font-size:10.5px!important;font-weight:600;
+ color:var(--accent)!important;
+ background:color-mix(in srgb,var(--accent) 14%,transparent);
+ border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);
+}
+.sc-scale{display:flex;justify-content:space-between;font:10px Arial,sans-serif;color:var(--muted);margin-bottom:7px}
+.sc-track{
+ position:relative;height:40px;border-radius:12px;overflow:hidden;
+ background:var(--glass-well);border:1px solid var(--glass-edge-outer);
+ display:grid;grid-template-columns:24% 20% 34% 22%;gap:3px;padding:4px;
+}
+.sc-block{
+ border-radius:8px;display:flex;align-items:center;justify-content:center;
+ font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 5px;
+}
+.sc-b1{background:color-mix(in srgb,var(--elevated) 85%,var(--accent));color:var(--ink)}
+.sc-b2{background:color-mix(in srgb,var(--lavender) 36%,var(--elevated));color:var(--ink)}
+.sc-free{
+ background:color-mix(in srgb,var(--accent) 22%,transparent);
+ border:1px dashed color-mix(in srgb,var(--accent) 56%,transparent);
+ color:var(--accent);
+}
+.sc-b3{background:color-mix(in srgb,var(--lavender) 52%,var(--panel));color:var(--ink)}
+.sc-row{display:grid;grid-template-columns:1.22fr .9fr;gap:14px}
+.sc-event{
+ display:flex;align-items:center;gap:10px;
+ padding:9px 10px;border-radius:13px;
+ background:var(--glass-well);border:1px solid var(--glass-edge-outer);
+}
+.sc-event+.sc-event{margin-top:8px}
+.sc-event>i{width:3px;height:28px;border-radius:3px;flex-shrink:0}
+.sc-line-g{background:var(--accent)}
+.sc-line-p{background:var(--lavender)}
+.sc-event>div{min-width:0;flex:1}
+.sc-event b{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-event small{display:block;font-size:10px;color:var(--muted)}
+.sc-tag-g,.sc-tag-p{
+ font-size:10px;font-weight:600;padding:3px 8px;border-radius:8px;flex-shrink:0;
+}
+.sc-tag-g{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.sc-tag-p{background:color-mix(in srgb,var(--lavender) 18%,transparent);color:var(--lavender)}
+.sc-goal{display:flex;flex-direction:column;justify-content:space-between}
+.sc-goal-pct{color:var(--accent)!important;font-weight:700}
+.sc-goal-title{font-size:15px;font-weight:700;margin-bottom:4px}
+.sc-goal-meta{font-size:11px;color:var(--muted);line-height:1.7}
+.sc-bar{height:7px;border-radius:999px;background:var(--glass-well);margin-top:14px;overflow:hidden;border:1px solid var(--glass-edge-outer)}
+.sc-bar span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 68%,white))}
+
+/* GPU-friendly backdrop refraction (guarded — clearer, thinner glass) */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ :root:not([data-glass-lite=true]) .auth-card{
+  backdrop-filter:blur(16px) saturate(145%);
+  -webkit-backdrop-filter:blur(16px) saturate(145%);
+ }
+ :root:not([data-glass-lite=true]) .glass-tile{
+  backdrop-filter:blur(14px) saturate(140%);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
+ }
+}
+/* Seamless autonomous rotating specular edge highlight (zero pointer dependency) */
+@supports ((-webkit-mask-composite:xor) and (background:conic-gradient(from 0deg,transparent,#fff))){
+ :root:not([data-glass-lite=true]) .auth-card::after,
+ :root:not([data-glass-lite=true]) .glass-tile::after{
+  content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;
+  background:conic-gradient(from var(--glass-edge-angle),transparent 0deg,transparent 225deg,var(--glass-spec-a) 264deg,var(--glass-spec-peak) 286deg,var(--glass-spec-b) 308deg,transparent 344deg,transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  opacity:.42;
+  animation:glass-edge-travel 22s linear infinite;
+ }
+ :root:not([data-glass-lite=true]) .sc-week::after{animation-duration:25s;animation-delay:-4s;opacity:.30}
+ :root:not([data-glass-lite=true]) .sc-timeline::after{animation-duration:28s;animation-delay:-11s;opacity:.30}
+ :root:not([data-glass-lite=true]) .sc-events::after{animation-duration:24s;animation-delay:-17s;opacity:.28}
+ :root:not([data-glass-lite=true]) .sc-goal::after{animation-duration:26s;animation-delay:-8s;opacity:.28}
+}
+@keyframes glass-edge-travel{to{--glass-edge-angle:360deg}}
+@keyframes auth-ambient-drift{from{transform:translate3d(-1.6%,1.2%,0) scale(1)}to{transform:translate3d(1.6%,-1.2%,0) scale(1.035)}}
+@keyframes sc-float-a{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-6px,0)}}
+@keyframes sc-float-b{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,5px,0)}}
+@keyframes sc-float-c{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-5px,0)}}
+@keyframes sc-float-d{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,6px,0)}}
+@keyframes auth-spin{to{transform:rotate(360deg)}}
+@keyframes auth-step-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes auth-pop{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+
+/* Tablet & Mobile-first dedicated layout */
+@media(max-width:1023px){
+ main.auth-shell{
+  grid-template-columns:minmax(0,440px);
+  justify-content:center;align-content:center;
+  padding:max(20px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));
+ }
+ .auth-showcase{display:none}
+}
+@media(max-width:600px){
+ main.auth-shell{align-content:center;padding:max(16px,env(safe-area-inset-top)) 14px max(20px,env(safe-area-inset-bottom))}
+ .auth-card{border-radius:24px;padding:22px 18px}
+ .auth-top{justify-content:center;position:relative;margin-bottom:18px}
+ .auth-lang{position:absolute;inset-inline-end:0;top:50%;transform:translateY(-50%)}
+ h1#heading{text-align:center;font-size:22px}
+ .auth-sub{text-align:center;font-size:12.5px;margin-bottom:16px}
+ .auth-nav{justify-content:center;gap:8px 14px}
+ .auth-security{justify-content:center;text-align:center}
+}
+@media(max-width:359px){
+ main.auth-shell{padding:12px 10px 18px}
+ .auth-card{padding:18px 14px;border-radius:20px}
+ .brand-mark{width:36px;height:36px;border-radius:11px}
+ .brand-text strong{font-size:18px}
+ h1#heading{font-size:20px}
+ .actions{flex-direction:column}
+ .actions .btn-secondary{width:100%}
+}
+/* Lightweight fallback & accessibility */
+:root[data-glass-lite=true] .auth-ambient{animation:none!important;opacity:.34}
+:root[data-glass-lite=true] .auth-card,:root[data-glass-lite=true] .glass-tile{background-color:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none}
+:root[data-glass-lite=true] .auth-card::before,:root[data-glass-lite=true] .auth-card::after,:root[data-glass-lite=true] .glass-tile::after{display:none}
+@media(prefers-reduced-transparency:reduce){
+ .auth-card,.glass-tile{background-color:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important}
+}
+`;
+
+ return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+}
+
 export const accountScript=`
 const get=id=>document.getElementById(id);
-const mode=new URLSearchParams(location.search).get('mode')||'login';
+try{
+ const savedTheme=localStorage.getItem('rooz-theme');
+ if(savedTheme==='light')document.documentElement.dataset.theme='light';
+ if(/iP(hone|ad|od).*OS (?:1[0-6])_/.test(navigator.userAgent)||navigator.hardwareConcurrency<=2||matchMedia('(prefers-reduced-motion: reduce)').matches){
+  document.documentElement.dataset.glassLite='true';
+ }
+}catch{}
+const params=new URLSearchParams(location.search);
+const mode=params.get('mode')||'login';
 const token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname+location.search);
-const headings={login:'ورود',register:'ساخت حساب',forgot:'بازیابی رمز',reset:'رمز جدید',verify:'تأیید ایمیل',resend:'ارسال دوباره تأیید',invite:'پذیرش دعوت',partner:'اتصال به پارتنر',disconnect:'قطع اتصال'};
-get('heading').textContent=headings[mode]||'ورود';
-for(const link of document.querySelectorAll('nav a[data-mode]')){if(link.dataset.mode===mode)link.setAttribute('aria-current','page');}
-const validEmail=v=>/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(v||'').trim());
-const setStatus=(text,isError=false)=>{const el=get('status');el.textContent=text;el.classList.toggle('error',isError);el.setAttribute('role',isError?'alert':'status')};
-const eyeOpen='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
-const eyeOff='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6A18.5 18.5 0 0 0 2 12s3.5 7 10 7a10.9 10.9 0 0 0 5.4-1.4"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
-if(mode==='register'){
- let step=0,ticket='',busy=false;const fields=['email-step','code-step','profile-step'];
- const update=()=>{fields.forEach((id,i)=>get(id).hidden=i!==step);document.querySelectorAll('.steps i').forEach((el,i)=>el.classList.toggle('on',i<=step));get('back').hidden=step===0;get('resend-code').hidden=step!==1;get('wizard-submit').textContent=['ارسال کد','تأیید کد','ساخت حساب'][step];get('wizard-hint').textContent=['ایمیلت را وارد کن.','کد ارسال‌شده به ایمیل را وارد کن.','نام و رمز عبور حساب را بساز.'][step];setStatus('')};
- const send=async action=>{const payload=Object.fromEntries(new FormData(get('wizard')));payload.email=String(payload.email||'').trim();payload.ticket=ticket;const response=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw Error(result.error||'درخواست انجام نشد.');return result};
- get('back').onclick=()=>{if(step>0){step=step===2?0:step-1;if(step===0)ticket='';update()}};get('resend-code').onclick=async()=>{if(busy)return;busy=true;get('resend-code').disabled=true;try{setStatus((await send('signup-resend')).message)}catch(error){setStatus(error.message,true)}finally{busy=false;get('resend-code').disabled=false}};
- get('wizard').onsubmit=async event=>{event.preventDefault();if(busy)return;setStatus('');if(step===0&&!validEmail(get('signup-email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('signup-email').focus();return}if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}if(step===2){if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}}busy=true;get('wizard-submit').disabled=true;try{if(step===0){await send('signup-start');step=1;update()}else if(step===1){ticket=(await send('signup-verify')).ticket;step=2;update()}else{const result=await send('signup-complete');location.replace(result.next||'/onboarding')} }catch(error){setStatus(error.message,true)}finally{busy=false;get('wizard-submit').disabled=false}};
-}else{
-const modeFields={login:['email','password'],register:['email','password'],forgot:['email'],resend:['email'],reset:['password']};
-const visible=new Set(modeFields[mode]||[]);
-get('email-label').hidden=!visible.has('email');
-get('password-label').hidden=!visible.has('password');
-get('email').required=visible.has('email');
-get('password').required=visible.has('password');
-const toggle=get('toggle-password');
-if(!visible.has('password')){toggle.disabled=true;toggle.hidden=true;}
-toggle.onclick=()=>{const input=get('password');const shown=input.type==='password';input.type=shown?'text':'password';toggle.setAttribute('aria-pressed',String(shown));toggle.setAttribute('aria-label',shown?'پنهان‌کردن رمز':'نمایش رمز');toggle.innerHTML=shown?eyeOff:eyeOpen};
 
-get('explain').textContent=mode==='invite'?'با پذیرش، فضای مشترک با فرستنده ساخته می‌شود. کارهای شخصی خصوصی می‌مانند.':mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
-get('submit').textContent=mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':'ادامه';
-const inviteToken=mode==='invite'?token:token.startsWith('invite:')?token.slice(7):'';
-if(inviteToken)for(const link of document.querySelectorAll('nav a'))if(link.href.includes('mode=login')||link.href.includes('mode=register'))link.href+='#invite:'+inviteToken;
-if(mode==='invite')fetch('/api/auth/status').then(r=>r.json()).then(result=>{if(!result.authenticated)setStatus('ابتدا از لینک ورود یا ثبت‌نام پایین وارد حساب شو، سپس دعوت را تأیید کن.')}).catch(()=>{});
-if(mode==='partner'){
- const link=document.createElement('a');link.href='/account?mode=disconnect';link.textContent='قطع ارتباط فعلی';get('explain').append(link);
-}
-get('form').onsubmit=async event=>{
- event.preventDefault();setStatus('');
- if(visible.has('email')&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
- if(visible.has('password')&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
- if(mode==='reset'&&get('password').value.length<12){setStatus('رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.',true);get('password').focus();return}
- get('submit').disabled=true;
- try{
- const dataMode=['invite','partner','disconnect'].includes(mode);
- const payload=Object.fromEntries(new FormData(get('form')));
- payload.email=String(payload.email||'').trim();
- payload.token=token;
- payload.action=mode==='invite'?'accept':mode==='partner'?'invite':mode;
- payload.confirm=mode==='disconnect';
- const response=await fetch(dataMode?'/api/calendar':'/api/auth/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
- const result=await response.json();
- if(!response.ok)throw Error(result.error||'دوباره تلاش کن.');
- if(result.url){get('invitation').hidden=false;get('invitation').href=result.url;get('invitation').textContent=result.url;setStatus('لینک یک‌بارمصرف تا ۲۴ ساعت معتبر است. لینک را برای پارتنرت بفرست.')}
- else if(mode==='login'&&inviteToken)location.href='/account?mode=invite#'+inviteToken;
- else if(['login','invite','disconnect'].includes(mode))location.href='/';
- else setStatus(result.message||'انجام شد.');
- }catch(error){setStatus(error.message,true)}
- finally{get('submit').disabled=false}
+const headings={login:'خوش برگشتی',register:'ساخت حساب جدید',forgot:'بازیابی رمز عبور',reset:'تنظیم رمز جدید',verify:'تأیید ایمیل',resend:'ارسال دوبارهٔ ایمیل تأیید',invite:'پذیرش دعوت دونفره',partner:'اتصال به پارتنر',disconnect:'قطع اتصال'};
+const subheads={
+ login:'برای دیدن تقویم، کارها و زمان‌های آزاد، وارد حسابت شو.',
+ forgot:'ایمیلت را وارد کن تا لینک ساخت رمز جدید را برایت بفرستیم.',
+ reset:'یک رمز عبور تازه با دست‌کم ۱۲ نویسه انتخاب کن.',
+ verify:'برای تکمیل فعال‌سازی حسابت، دکمهٔ زیر را بزن.',
+ resend:'اگر ایمیل تأیید به دستت نرسیده، دوباره ارسال می‌کنیم.',
+ invite:'دعوت فضای مشترک منتظر تأیید توست.',
+ partner:'لینک دعوت یک‌بارمصرف برای اتصال به پارتنرت بساز.',
+ disconnect:'قطع ارتباط با فضای مشترک فعلی.'
 };
+get('heading').textContent=headings[mode]||'خوش برگشتی';
+if(get('subhead'))get('subhead').textContent=subheads[mode]||'';
+for(const link of document.querySelectorAll('nav a[data-mode]')){if(link.dataset.mode===mode)link.setAttribute('aria-current','page');}
+for(const tab of document.querySelectorAll('.mode-tabs a[data-tab]')){if(tab.dataset.tab===mode)tab.setAttribute('aria-current','page');}
+
+const validEmail=v=>/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(v||'').trim());
+const setStatus=(text,isError=false)=>{
+ const el=get('status');
+ el.textContent=text||'';
+ el.classList.toggle('error',Boolean(text&&isError));
+ el.setAttribute('role',isError?'alert':'status');
+};
+const setLoading=(button,loading,label)=>{
+ if(!button)return;
+ button.disabled=loading;
+ button.setAttribute('aria-busy',String(loading));
+ if(loading){
+  button.dataset.prevText=label||button.textContent;
+  button.innerHTML='<span class="btn-spinner" aria-hidden="true"></span><span>در حال بررسی…</span>';
+ }else{
+  button.textContent=label||button.dataset.prevText||'ادامه';
+ }
+};
+const eyeOpen='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const eyeOff='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6A18.5 18.5 0 0 0 2 12s3.5 7 10 7a10.9 10.9 0 0 0 5.4-1.4"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+const bindToggle=(btn,input)=>{
+ if(!btn||!input)return;
+ btn.onclick=()=>{
+  const shown=input.type==='password';
+  input.type=shown?'text':'password';
+  btn.setAttribute('aria-pressed',String(shown));
+  btn.setAttribute('aria-label',shown?'پنهان‌کردن رمز':'نمایش رمز');
+  btn.innerHTML=shown?eyeOff:eyeOpen;
+ };
+};
+for(const btn of document.querySelectorAll('button[data-toggle-for]')){
+ bindToggle(btn,get(btn.dataset.toggleFor));
+}
+
+const navigateSmooth=(url,replace=false)=>{
+ const target=new URL(url,location.origin);
+ if(target.origin!==location.origin)return;
+ document.body.classList.add('auth-exiting');
+ const go=()=>replace?location.replace(target.href):location.href=target.href;
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)go();
+ else setTimeout(go,180);
+};
+
+if(mode==='register'){
+ let step=0,ticket='',busy=false;
+ const fields=['email-step','code-step','profile-step'];
+ const submitLabels=['ارسال کد تأیید','تأیید کد','ساخت حساب'];
+ const hints=[
+  'ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.',
+  'کد شش‌رقمی ارسال‌شده به ایمیلت را وارد کن.',
+  'نام نمایشی و رمز عبور حسابت را تعیین کن.'
+ ];
+ const update=()=>{
+  fields.forEach((id,i)=>{get(id).hidden=i!==step});
+  document.querySelectorAll('.steps i').forEach((el,i)=>el.classList.toggle('on',i<=step));
+  get('back').hidden=step===0;
+  get('resend-code').hidden=step!==1;
+  get('wizard-submit').textContent=submitLabels[step];
+  get('wizard-hint').textContent=hints[step];
+  setStatus('');
+ };
+ const send=async action=>{
+  const fields=new FormData(get('wizard'));
+  const payload={email:String(fields.get('email')||'').trim()};
+  if(action==='signup-verify')payload.code=String(fields.get('code')||'').trim();
+  if(action==='signup-complete'){
+   payload.name=fields.get('name');
+   payload.password=fields.get('password');
+   payload.confirmPassword=fields.get('confirmPassword');
+   payload.ticket=ticket;
+  }
+  const response=await fetch('/api/auth/'+action,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+  });
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'درخواست انجام نشد.');
+  return result;
+ };
+ get('back').onclick=()=>{if(step>0&&!busy){step=step===2?0:step-1;if(step===0)ticket='';update()}};
+ get('resend-code').onclick=async()=>{
+  if(busy)return;
+  busy=true;get('resend-code').disabled=true;
+  try{setStatus((await send('signup-resend')).message||'کد جدید ارسال شد.')}
+  catch(error){setStatus(error.message,true)}
+  finally{busy=false;get('resend-code').disabled=false}
+ };
+ get('wizard').onsubmit=async event=>{
+  event.preventDefault();if(busy)return;setStatus('');
+  if(step===0&&!validEmail(get('signup-email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('signup-email').focus();return}
+  if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}
+  if(step===2){
+   if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}
+   if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}
+   if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}
+  }
+  busy=true;setLoading(get('wizard-submit'),true,submitLabels[step]);
+  try{
+   if(step===0){await send('signup-start');step=1;update();get('code').focus()}
+   else if(step===1){ticket=(await send('signup-verify')).ticket;step=2;update();get('signup-name').focus()}
+   else{const result=await send('signup-complete');navigateSmooth(result.next||'/onboarding',true);return}
+  }catch(error){setStatus(error.message,true)}
+  finally{busy=false;setLoading(get('wizard-submit'),false,submitLabels[step])}
+ };
+}else{
+ const showEmail=['login','register','forgot','resend'].includes(mode);
+ const showPassword=['login','register','reset'].includes(mode);
+ get('email-label').hidden=!showEmail;
+ get('password-label').hidden=!showPassword;
+ get('email').required=showEmail;
+ get('password').required=showPassword;
+ if(mode==='login'&&get('inline-forgot'))get('inline-forgot').hidden=false;
+ if(mode==='reset')get('password').setAttribute('autocomplete','new-password');
+ const toggle=get('toggle-password');
+ if(!showPassword){toggle.disabled=true;toggle.hidden=true;}
+ bindToggle(toggle,get('password'));
+
+ get('explain').textContent=mode==='invite'?'با پذیرش، فضای مشترک با فرستنده ساخته می‌شود. کارهای شخصی خصوصی می‌مانند.':mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
+ const defaultSubmit=mode==='login'?'ورود به روزاما':mode==='forgot'?'ارسال لینک بازیابی':mode==='reset'?'ذخیره رمز جدید':mode==='verify'?'تأیید ایمیل':mode==='resend'?'ارسال مجدد ایمیل':mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':'ادامه';
+ get('submit').textContent=defaultSubmit;
+ const inviteToken=mode==='invite'?token:token.startsWith('invite:')?token.slice(7):'';
+ if(inviteToken)for(const link of document.querySelectorAll('nav a,.mode-tabs a')){
+  const target=new URL(link.href,location.origin);
+  if(target.origin===location.origin&&target.pathname==='/account'&&['login','register'].includes(target.searchParams.get('mode'))){
+   target.hash='invite:'+inviteToken;
+   link.href=target.href;
+  }
+ }
+ if(mode==='invite')fetch('/api/auth/status').then(r=>r.json()).then(result=>{if(!result.authenticated)setStatus('ابتدا از لینک ورود یا ثبت‌نام پایین وارد حساب شو، سپس دعوت را تأیید کن.')}).catch(()=>{});
+ if(mode==='partner'){
+  const link=document.createElement('a');link.href='/account?mode=disconnect';link.textContent='قطع ارتباط فعلی';get('explain').append(link);
+ }
+ get('form').onsubmit=async event=>{
+  event.preventDefault();setStatus('');
+  if(showEmail&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
+  if(showPassword&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
+  if(mode==='reset'&&get('password').value.length<12){setStatus('رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.',true);get('password').focus();return}
+  setLoading(get('submit'),true,defaultSubmit);
+  try{
+   const dataMode=['invite','partner','disconnect'].includes(mode);
+   const payload=Object.fromEntries(new FormData(get('form')));
+   payload.email=String(payload.email||'').trim();
+   payload.token=token;
+   payload.action=mode==='invite'?'accept':mode==='partner'?'invite':mode;
+   payload.confirm=mode==='disconnect';
+   const response=await fetch(dataMode?'/api/calendar':'/api/auth/'+mode,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+   });
+   const result=await response.json();
+   if(!response.ok)throw Error(result.error||'دوباره تلاش کن.');
+   if(result.url){get('invitation').hidden=false;get('invitation').href=result.url;get('invitation').textContent=result.url;setStatus('لینک یک‌بارمصرف تا ۲۴ ساعت معتبر است. لینک را برای پارتنرت بفرست.')}
+   else if(mode==='login'&&inviteToken){navigateSmooth('/account?mode=invite#'+inviteToken);return}
+   else if(['login','invite','disconnect'].includes(mode)){navigateSmooth('/');return}
+   else setStatus(result.message||'انجام شد.');
+  }catch(error){setStatus(error.message,true)}
+  finally{setLoading(get('submit'),false,defaultSubmit)}
+ };
 }
 `;

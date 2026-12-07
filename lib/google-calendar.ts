@@ -270,7 +270,7 @@ async function getValidAccessToken(
   const lockNow = Date.now();
   const claim = await db
    .prepare(
-    'UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<?'
+    "UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<? AND status<>'disconnected'"
    )
    .bind(lockOwner, lockNow + REFRESH_LEASE_MS, connectionId, lockNow)
    .run();
@@ -283,7 +283,7 @@ async function getValidAccessToken(
      .prepare('SELECT * FROM mu_gcal_connections WHERE id=?')
      .bind(connectionId)
      .first<any>();
-    if (!latest) throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل پیدا نشد.');
+    if (!latest || latest.status === 'disconnected') throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل پیدا نشد.');
     if (latest.status === 'reauth_required') {
      throw new GoogleApiError(401, 'REAUTH_REQUIRED', latest.last_error_message || 'نیاز به اتصال مجدد تقویم گوگل است.');
     }
@@ -1317,7 +1317,7 @@ async function processOutboxItem(env: GoogleCalendarEnv, conn: any, item: any): 
    await db.prepare("UPDATE mu_gcal_outbox SET status='cancelled', updated_at=? WHERE id=?").bind(now, item.id).run();
    return 'skipped';
   }
-  if (conn.sync_mode === 'two_way' && body.google_sync === false) {
+  if (conn.sync_mode === 'two_way' && (body.google_sync === false || (body.shared && body.google_sync !== true))) {
    await db.prepare("UPDATE mu_gcal_outbox SET status='cancelled', updated_at=? WHERE id=?").bind(now, item.id).run();
    return 'skipped';
   }
@@ -1523,7 +1523,7 @@ export async function flushConnectionOutbox(
   const claimNow = Date.now();
   const claim = await db
    .prepare(
-    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<?"
+    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<? AND EXISTS(SELECT 1 FROM mu_gcal_connections c WHERE c.id=mu_gcal_outbox.connection_id AND c.status IN ('connected','error') AND c.sync_enabled=1)"
    )
    .bind(leaseOwner, claimNow + OUTBOX_LEASE_MS, claimNow, row.id, claimNow)
    .run();
@@ -1586,7 +1586,7 @@ export async function runConnectionSync(
  const lockOwner = randomToken().slice(0, 24);
  const now = Date.now();
  const claim = await db
-  .prepare('UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<?')
+  .prepare("UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<? AND status<>'disconnected' AND sync_enabled=1")
   .bind(lockOwner, now + SYNC_LEASE_MS, connectionId, now)
   .run();
  if (!claim.meta.changes) {
@@ -1713,7 +1713,7 @@ async function enqueueUnmappedEligibleItems(env: GoogleCalendarEnv, conn: any): 
  for (const rec of records) {
   const body = JSON.parse(rec.body);
   if (body.external_source === 'google' || body.invitation_status === 'declined') continue;
-  const eligible = conn.sync_mode === 'export_only' ? body.google_sync === true : body.google_sync !== false;
+  const eligible = conn.sync_mode === 'export_only' || body.shared ? body.google_sync === true : body.google_sync !== false;
   if (!eligible) continue;
   const existingMap = await db
    .prepare(`SELECT id FROM mu_gcal_event_mappings WHERE connection_id=? AND rooz_record_kind='events' AND rooz_event_id=? AND deletion_state='active'
@@ -1796,7 +1796,7 @@ export async function enqueueLocalEventSync(
    if (mapping?.source_provider === 'google') {
     if (conn.sync_mode !== 'two_way' || eventBody?.read_only_remote) return;
    } else {
-    const eligible = conn.sync_mode === 'export_only' ? eventBody?.google_sync === true : eventBody?.google_sync !== false;
+    const eligible = conn.sync_mode === 'export_only' || eventBody?.shared ? eventBody?.google_sync === true : eventBody?.google_sync !== false;
     if (!eligible) return;
    }
   } else if (operation === 'delete') {
@@ -2550,8 +2550,11 @@ export async function googleCalendarRequest(
   const expiresInSec = Math.max(60, Number(tokenData.expires_in || 3600));
   const connId = existingConn?.id || crypto.randomUUID();
 
-  if (existingConn) {
-   await env.DB.prepare(
+  // A consumed OAuth state can outlive its session while Google responds.
+  const activeSession = 'EXISTS(SELECT 1 FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?)';
+  const sessionParams = [consumed.session_hash, user.id, now] as const;
+  const saved = existingConn
+   ? await env.DB.prepare(
     `UPDATE mu_gcal_connections SET
       google_account_email=CASE WHEN ?<>'' THEN ? ELSE google_account_email END,
       google_account_label=CASE WHEN ?<>'' THEN ? ELSE google_account_label END,
@@ -2565,7 +2568,7 @@ export async function googleCalendarRequest(
       last_error_message='',
       last_error_at=NULL,
       updated_at=?
-     WHERE id=? AND user_id=?`
+     WHERE id=? AND user_id=? AND ${activeSession}`
    )
     .bind(
      discoveredEmail,
@@ -2578,17 +2581,19 @@ export async function googleCalendarRequest(
      grantedScopeStr,
      now,
      connId,
-     user.id
+     user.id,
+     ...sessionParams
     )
-    .run();
-  } else {
-   // Initial safe defaults: sync_mode='import_only', sync_enabled=0, auto_sync=0, export_calendar_id=NULL.
-   await env.DB.prepare(
+    .run()
+   : await env.DB.prepare(
     `INSERT INTO mu_gcal_connections(id, user_id, google_account_email, google_account_label, access_token_enc, refresh_token_enc, token_expires_at, granted_scopes, status, status_reason, sync_mode, sync_enabled, auto_sync, export_calendar_id, export_goal_sessions, connected_at, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'connected', '', 'import_only', 0, 0, NULL, 0, ?, ?)`
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'connected', '', 'import_only', 0, 0, NULL, 0, ?, ? WHERE ${activeSession}`
    )
-    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now)
+    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now, ...sessionParams)
     .run();
+  if (!saved.meta.changes) {
+   await revokeGoogleTokenBestEffort(String(tokenData.access_token));
+   return safeSettingsRedirect(env, 'session_expired');
   }
 
   for (const item of calItems) {
@@ -2677,6 +2682,12 @@ export async function googleCalendarRequest(
    ).bind(stateHash, user.id, sessionHash, verifierEnc, config.redirectUri!, reconnect ? 1 : 0, now + OAUTH_STATE_TTL_MS, now),
   ]);
 
+  const existingConn = reconnect
+   ? await env.DB.prepare('SELECT google_account_email FROM mu_gcal_connections WHERE user_id=?')
+      .bind(user.id)
+      .first<{ google_account_email?: string }>()
+   : null;
+
   const authParams = new URLSearchParams({
    client_id: env.GOOGLE_CLIENT_ID!,
    redirect_uri: config.redirectUri!,
@@ -2688,6 +2699,7 @@ export async function googleCalendarRequest(
    access_type: 'offline',
    include_granted_scopes: 'true',
    prompt: 'consent',
+   ...(existingConn?.google_account_email ? { login_hint: existingConn.google_account_email } : {}),
   });
 
   return reply({ ok: true, url: `${GOOGLE_AUTH_ENDPOINT}?${authParams.toString()}` });
@@ -2846,14 +2858,14 @@ export async function googleCalendarRequest(
    return reply({ ok: true, revoked: true, ...(await buildStatusPayload(env, user.id)) });
   }
 
-  // 1. Immediately cancel pending outbox operations and disable future sync.
+  // 1. Immediately disable future sync and cancel pending outbox operations.
   const now = Date.now();
   await env.DB.batch([
-   env.DB.prepare("UPDATE mu_gcal_connections SET status='disconnected', sync_enabled=0, auto_sync=0, updated_at=? WHERE id=?").bind(now, conn.id),
+   env.DB.prepare('UPDATE mu_gcal_connections SET sync_enabled=0, auto_sync=0, updated_at=? WHERE id=?').bind(now, conn.id),
    env.DB.prepare("UPDATE mu_gcal_outbox SET status='cancelled', updated_at=? WHERE connection_id=? AND status IN ('pending','processing')").bind(now, conn.id),
   ]);
 
-  // 2. Stop active Google push notification channels best-effort.
+  // 2. Stop active Google push notification channels best-effort while the connection token is still usable.
   if (hasValidEncryptionKey(env.GOOGLE_TOKEN_ENCRYPTION_KEY)) {
    const activeChannels = (
     await env.DB.prepare("SELECT * FROM mu_gcal_watch_channels WHERE connection_id=? AND status='active'")
@@ -2864,6 +2876,8 @@ export async function googleCalendarRequest(
     await stopWatchChannelBestEffort(env, ch);
    }
   }
+
+  await env.DB.prepare("UPDATE mu_gcal_connections SET status='disconnected', updated_at=? WHERE id=?").bind(Date.now(), conn.id).run();
 
   // 3. Revoke OAuth refresh/access token at Google and report honestly if revocation fails.
   let revoked = false;

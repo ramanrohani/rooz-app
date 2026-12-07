@@ -1,6 +1,9 @@
 import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -15,7 +18,7 @@ for(const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_D1_READ_TOKEN','CLOUDFLARE
  if(!process.env[name])throw Error(`Missing staging environment credential or variable: ${name}`);
 }
 execFileSync(process.execPath,['deployment/check-staging.mjs'],{cwd:root,stdio:'inherit'});
-const {CLOUDFLARE_D1_READ_TOKEN:d1Token,...workerEnv}=process.env;
+const {CLOUDFLARE_D1_READ_TOKEN:d1Token,DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys,...workerEnv}=process.env;
 const bindings=JSON.parse(wrangler(['secret','list','--config',config],{env:workerEnv}));
 for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_TOKEN_ENCRYPTION_KEY']){
  if(!bindings.some(binding=>binding.name===name&&binding.type==='secret_text')){
@@ -28,17 +31,31 @@ if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);
  else assertMigrationPending(row);
  console.log('Cloudflare D1 credential passed the staging-only schema check.');
- console.log(row.deletion_migration===1?'Staging migration 0011 is ready.':'Staging migration 0011 is pending.');
+ console.log(`Staging migration readiness: 0011=${row.deletion_migration===1}, 0012=${row.feedback_migration===1}.`);
  process.exit(0);
 }
 assertMigrationReadiness(row);
-wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`],{env:workerEnv,publish:true});
+assertFeedbackReadiness(row);
+if(row.deferred_migration!==0)throw Error('Migration 0009 must remain deferred.');
+const current=execFileSync('gh',['api','repos/ramanrohani/rooz-app/git/ref/heads/feature/multiuser-staging','--jq','.object.sha'],{env:workerEnv,encoding:'utf8'}).trim();
+if(current!==sha)throw Error('Staging HEAD changed before publication.');
+if(!rootKey||!dataKeys)throw Error('Staging escrowed ledger keys are required for publication.');
+const deletionEnabled=process.env.ROOZ_ENABLE_ACCOUNT_DELETION==='true';
+if(deletionEnabled&&process.env.ROOZ_DELETION_RECOVERY_APPROVED_SHA!==sha){
+ throw Error('Account deletion activation requires an exact-revision recovery approval in the protected Staging environment.');
+}
+const secretDir=mkdtempSync(join(tmpdir(),'rooz-staging-worker-secrets-'));
+try{
+ const secretFile=join(secretDir,'keys.json');
+ writeFileSync(secretFile,JSON.stringify({DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys}),{mode:0o600});
+ wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`,'--var',`ACCOUNT_DELETION_ENABLED:${deletionEnabled}`,'--secrets-file',secretFile],{env:workerEnv,publish:true});
+}finally{rmSync(secretDir,{recursive:true,force:true})}
 for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   const body=await response.json();
   if(response.ok&&body.environment==='staging'&&body.revision===sha&&
-   body.accountDeletion===true&&body.cycleJournal===true&&body.googleCalendar===true){
+   body.accountDeletion===true&&body.accountDeletionEnabled===deletionEnabled&&body.feedback===true&&body.feedbackStorage===true&&body.deletionLedgerReady===true&&body.cycleJournal===true&&body.googleCalendar===true){
    const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
    await landing.body?.cancel();
    if(landing.ok){

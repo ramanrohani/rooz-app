@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {importTestBundle} from './helpers/coverage.mjs';
 import {database} from './helpers/d1.mjs';
 
-const api=await importTestBundle(`export * from './lib/account-data';export * from './lib/multiuser-auth';
+const api=await importTestBundle(`export * from './lib/account-data';export * from './lib/account-deletion-ledger';export * from './lib/multiuser-auth';
  export * from './lib/multiuser-data';export * from './lib/google-calendar-crypto';export * from './lib/multiuser-cycle';`);
 const origin='https://staging.test';
 const password='synthetic account password';
@@ -13,7 +13,11 @@ const phrase='حذف حساب';
 async function fixture(t, options){
  const {sql,db}=database(options);
  t.after(()=>sql.close());
+ const ledgerStore=api.createMemoryLedgerStore();
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,
+  ACCOUNT_DELETION_ENABLED:'true',
+  DELETION_LEDGER_STORE:ledgerStore,
+  DELETION_LEDGER_ENCRYPTION_KEY:api.toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
   GOOGLE_TOKEN_ENCRYPTION_KEY:api.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))};
  const cookies={};
  for(const id of ['a','b','other']){
@@ -50,8 +54,8 @@ async function fixture(t, options){
  sql.prepare("INSERT INTO mu_invites VALUES('invite','a',0,'b','pair')").run();
  const request=(endpoint,id,body,extra={})=>new Request(origin+'/api/account/'+endpoint,{method:'POST',
   headers:{Origin:origin,...(cookies[id]&&{Cookie:cookies[id]}),...extra},body:JSON.stringify(body)});
- const call=(endpoint,id,body,extra)=>api.accountDataRequest(request(endpoint,id,body,extra),env);
- return {sql,env,call,request,cookies};
+ const call=(endpoint,id,body,extra,envOverride)=>api.accountDataRequest(request(endpoint,id,body,extra),envOverride||env);
+ return {sql,env,ledgerStore,call,request,cookies};
 }
 
 test('personal export is private, requires the current password and ignores account identifiers from the caller',async t=>{
@@ -83,9 +87,10 @@ for(const owner of ['a','b'])test('atomic deletion preserves the remaining partn
  const result=await call('delete',owner,{password,confirmation:phrase,user_id:partner});
  assert.equal(result.status,200);
  assert.match(result.headers.get('set-cookie'),/Max-Age=0/);
- const {receipt,state}=await result.json();
+ const {receipt,state,lifecycleState}=await result.json();
  assert.equal(state,'complete');
- assert.deepEqual(await (await call('deletion-status','guest',{receipt})).json(),{state:'complete'});
+ assert.equal(lifecycleState,'deletion_completed');
+ assert.deepEqual(await (await call('deletion-status','guest',{receipt})).json(),{state:'complete',lifecycleState:'deletion_completed'});
  assert.equal((await call('delete',owner,{password,confirmation:phrase,receipt})).status,401);
  assert.equal(await api.currentUser(cookies[owner],env),null);
  assert.equal((await api.currentUser(cookies[partner],env)).id,partner);
@@ -109,12 +114,15 @@ for(const owner of ['a','b'])test('atomic deletion preserves the remaining partn
  assert.equal(calendar.events.length,1);
 });
 
-test('transaction failure rolls back the deletion and its receipt',async t=>{
- const {sql,call}=await fixture(t,{onWrite(query){if(query.startsWith('DELETE FROM mu_users'))throw Error('synthetic transaction failure')}});
- await assert.rejects(call('delete','a',{password,confirmation:phrase}),/synthetic transaction failure/);
- assert.equal(sql.prepare('SELECT count(*) n FROM mu_account_deletions').get().n,0);
+test('transaction failure rolls back D1 while preserving committed independent tombstone for recovery',async t=>{
+ const {sql,env,ledgerStore,call}=await fixture(t,{onWrite(query){if(query.startsWith('DELETE FROM mu_users'))throw Error('synthetic transaction failure')}});
+ assert.equal((await call('delete','a',{password,confirmation:phrase})).status,202);
+ assert.equal(sql.prepare('SELECT next_attempt FROM mu_account_deletions').get().next_attempt,-1);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_users').get().n,3);
- assert.equal(sql.prepare("SELECT count(*) n FROM mu_sessions WHERE user_id='a'").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_sessions WHERE user_id='a'").get().n,0);
+ const tombstone=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a',{forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY});
+ assert.ok(tombstone);
+ assert.equal(tombstone.lifecycleState,'tombstone_committed');
 });
 
 test('independent ledger replay scrubs an isolated restored snapshot without provider calls',async t=>{
@@ -161,4 +169,21 @@ test('Google jobs survive local deletion, retry briefly, and never write origina
  assert.deepEqual(seen,['/calendar/v3/channels/stop','/calendar/v3/channels/stop','/revoke']);
  assert.equal((await (await call('deletion-status','guest',{receipt})).json()).state,'complete');
  assert.deepEqual({...sql.prepare('SELECT access_token_enc,refresh_token_enc,channels FROM mu_account_deletions').get()},{access_token_enc:'',refresh_token_enc:'',channels:'[]'});
+});
+
+
+test('a concurrent Google cleanup completion is recorded using its persisted outcome',async t=>{
+ const {sql,call,env,ledgerStore}=await fixture(t);
+ sql.exec("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES('gcal','a','','',0,'',0,0)");
+ const prepare=env.DB.prepare;
+ t.mock.method(env.DB,'prepare',query=>{
+  if(query.startsWith('SELECT state,next_attempt,attempts')){
+   sql.exec("UPDATE mu_account_deletions SET state='complete',attempts=1,lease_until=-1 WHERE user_id='a'");
+  }
+  return prepare(query);
+ });
+ assert.equal((await call('delete','a',{password,confirmation:phrase})).status,200);
+ const record=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a');
+ assert.equal(record.lifecycleState,'deletion_completed');
+ assert.equal(record.externalCleanup.googleCalendar,'revoked');
 });

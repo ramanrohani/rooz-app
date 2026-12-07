@@ -1,5 +1,21 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string};
+import type {DeletionLedgerStore} from './account-deletion-ledger';
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
+function matchesFeedbackAllowlist(candidate:string, raw:string|undefined, normalize:(value:string)=>string){
+ const target=Buffer.from(normalize(candidate));
+ if(!target.length||!raw)return false;
+ return raw.split(',').some(item=>{
+  const allowed=Buffer.from(normalize(item));
+  return allowed.length===target.length&&timingSafeEqual(allowed,target);
+ });
+}
+
+export function isFeedbackAdminUser(user:{id:string;email?:string;verified?:number}|null|undefined,env:MultiEnv){
+ if(!user?.id||user.verified!==1)return false;
+ return matchesFeedbackAllowlist(user.id,env.FEEDBACK_ADMIN_USER_IDS,value=>value.trim())||
+  matchesFeedbackAllowlist(user.email||'',env.FEEDBACK_ADMIN_EMAILS,value=>value.trim().toLowerCase());
+}
+
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -20,10 +36,26 @@ export async function passwordValid(password:string,hash:string){
  const computed=await passwordHash(password,salt);
  return computed.length===hash.length&&timingSafeEqual(Buffer.from(computed),Buffer.from(hash));
 }
+async function hasDeletionTombstone(env:MultiEnv,userId:string){
+ try{
+  const row=await env.DB.prepare('SELECT 1 AS blocked FROM mu_account_deletions WHERE user_id=?').bind(userId).first<{blocked:number}>();
+  if(row)return true;
+ }catch(error){
+  // The 0010 schema remains usable while deletion is disabled.
+  const missingTable=error instanceof Error&&error.message.includes('no such table: mu_account_deletions');
+  if(env.ACCOUNT_DELETION_ENABLED==='true'||!missingTable)return true;
+ }
+ return env.DELETION_ACCESS_GUARD ? env.DELETION_ACCESS_GUARD(userId) : false;
+}
+export function sessionToken(cookie:string){
+ return cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1);
+}
 export async function currentUser(cookie:string,env:MultiEnv){
- const token=cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1);
+ const token=sessionToken(cookie);
  if(!token||!/^[a-f0-9]{64}$/.test(token))return null;
- return env.DB.prepare('SELECT u.* FROM mu_users u JOIN mu_sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.verified=1').bind(await digest(token),Date.now()).first<any>();
+ const user=await env.DB.prepare('SELECT u.* FROM mu_users u JOIN mu_sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>? AND u.verified=1').bind(await digest(token),Date.now()).first<any>();
+ if(!user||await hasDeletionTombstone(env,user.id))return null;
+ return user;
 }
 export async function rateLimit(env:MultiEnv,key:string,max:number,windowMs:number,securityEvent?:'auth_source_limit'|'auth_account_limit'){
  const now=Date.now();
@@ -43,7 +75,7 @@ export async function sendAccountMail(env:MultiEnv,email:string,url:string,code?
 export class RequestTooLarge extends RangeError {
  constructor(){super('درخواست بزرگ است.')}
 }
-export async function readBody(req:Request,maxBytes=20000){
+export async function readBodyBytes(req:Request,maxBytes:number){
  const reader=req.body?.getReader();if(!reader)throw new RangeError('بدنهٔ درخواست لازم است.');
  const chunks:Uint8Array[]=[];let length=0;
  while(true){
@@ -54,14 +86,42 @@ export async function readBody(req:Request,maxBytes=20000){
  }
  const combined=new Uint8Array(length);let offset=0;
  for(const chunk of chunks){combined.set(chunk,offset);offset+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder().decode(combined))}catch{throw new RangeError('JSON نامعتبر است.')}
+ return combined;
+}
+export async function readBody(req:Request,maxBytes=20000){
+ const bytes=await readBodyBytes(req,maxBytes);
+ try{return JSON.parse(new TextDecoder().decode(bytes))}catch{throw new RangeError('JSON نامعتبر است.')}
 }
 export async function authRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
  const url=new URL(req.url),action=url.pathname.split('/').pop();
  if(action==='status'){
   if(req.method!=='GET')return reply({error:'درخواست نامعتبر'},405,{Allow:'GET'});
   const user=await currentUser(req.headers.get('cookie')||'',env);
-  return reply({authenticated:!!user,user:user?{name:user.name,email:user.email}:null});
+  return reply({
+   authenticated:!!user,
+   user:user?{name:user.name,email:user.email}:null,
+   accountDeletionEnabled:env.ACCOUNT_DELETION_ENABLED==='true',
+   isFeedbackAdmin:isFeedbackAdminUser(user,env),
+  });
+ }
+ if(action==='sessions'){
+  const cookie=req.headers.get('cookie')||'';
+  const user=await currentUser(cookie,env);
+  if(!user)return reply({error:'دوباره وارد حساب شو.'},401);
+  const token=cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1)||'';
+  const currentHash=await digest(token);
+  if(req.method==='GET'){
+   const rows=await env.DB.prepare('SELECT hash,expires FROM mu_sessions WHERE user_id=? AND expires>? ORDER BY expires DESC').bind(user.id,Date.now()).all<{hash:string;expires:number}>();
+   return reply({
+    totalActive:rows.results.length,
+    sessions:rows.results.map((row,index)=>({id:index+1,current:row.hash===currentHash,expiresAt:row.expires})),
+   });
+  }
+  if(req.method==='POST'&&req.headers.get('origin')===url.origin){
+   const res=await env.DB.prepare('DELETE FROM mu_sessions WHERE user_id=? AND hash<>?').bind(user.id,currentHash).run();
+   return reply({ok:true,revoked:Number(res.meta.changes||0)});
+  }
+  return reply({error:'درخواست نامعتبر'},403);
  }
  if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر'},403);
  const ip=req.headers.get('CF-Connecting-IP')||'local';
@@ -153,7 +213,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
    }
   }
   const kind=action==='forgot'?'reset':'verify';
-  if(user&&(kind==='reset'||!user.verified)){
+  if(user&&(kind==='reset'||!user.verified)&&!await hasDeletionTombstone(env,user.id)){
    const token=randomToken();
    await env.DB.prepare('INSERT INTO mu_tokens(hash,user_id,kind,expires) VALUES(?,?,?,?)').bind(await digest(token),user.id,kind,Date.now()+1800000).run();
    await deliver(email,appOrigin(env)+'/account?mode='+kind+'#'+token);
@@ -175,9 +235,15 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   const user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();
   const dummy='scrypt:'+'0'.repeat(64)+':'+'0'.repeat(64);
   const valid=await passwordValid(body.password,user?.password||dummy);
-  if(!valid||!user?.verified)return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
+  if(!valid||!user?.verified||await hasDeletionTombstone(env,user.id))return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
   const token=randomToken(),expires=Date.now()+7*86400000;
-  await env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();
+  const hash=await digest(token);
+  const created=await env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) SELECT ?,id,? FROM mu_users WHERE id=? AND password=? AND verified=1')
+   .bind(hash,expires,user.id,user.password).run();
+  if(!created.meta.changes||await hasDeletionTombstone(env,user.id)){
+   await env.DB.prepare('DELETE FROM mu_sessions WHERE hash=?').bind(hash).run();
+   return reply({error:'ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.'},401);
+  }
   return reply({ok:true},200,{'Set-Cookie':sessionHeader(token)});
  }
  return reply({error:'مسیر نامعتبر'},404);

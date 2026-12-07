@@ -1,6 +1,7 @@
-type Job = 'telegram'|'google_calendar'|'account_deletion';
+type Job = 'telegram'|'google_calendar'|'account_deletion'|'feedback_retention';
 type Failure = 'auth_login_rejected'|'provider_reminder_failed'|'google_sync_failed'|'google_outbox_failed'|
- 'google_watch_failed'|'account_cleanup_retry'|'application_exception';
+ 'google_watch_failed'|'account_cleanup_retry'|'account_deletion_ledger_unavailable'|
+ 'account_deletion_ledger_failed'|'account_deletion_ledger_advance_failed'|'application_exception'|'feedback_admin_delivery_failed';
 
 export function recordStagingFailure(event:Failure){
  console.warn({component:'rooz-staging',event});

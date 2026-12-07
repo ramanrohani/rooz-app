@@ -21,10 +21,23 @@ if(config.vars?.APP_ENV!=='staging')failures.push('APP_ENV must be staging');
 if(config.vars?.AUTH_MODE!=='multiuser')failures.push('AUTH_MODE must be multiuser');
 if(config.vars?.MAIL_FROM!=='Rooz <no-reply@therealraman.shop>')failures.push('MAIL_FROM must match the approved staging sender');
 if(JSON.stringify(config.triggers?.crons)!=='["* * * * *"]')failures.push('Keep the once-per-minute staging Cron');
+const approvedDatabases=[
+ ['DB','rooz-staging','025e94e3-8371-4dd3-8d61-b5f32070f355','../staging-migrations'],
+ ['DELETION_LEDGER_DB','rooz-staging-deletion-ledger','535acfcb-8760-420b-9461-694961d5d39d','../deletion-ledger-migrations'],
+ ['DELETION_CHECKPOINT_DB','rooz-staging-deletion-checkpoint','76a6e43e-be4f-4aed-944b-9221cad91c4e','../deletion-ledger-migrations'],
+];
 const bindings=config.d1_databases||[];
-if(bindings.length!==1||bindings[0].binding!=='DB'||bindings[0].database_name!=='rooz-staging')failures.push('Only the staging DB binding is allowed');
-if(bindings[0]?.database_id!=='025e94e3-8371-4dd3-8d61-b5f32070f355')failures.push('D1 must match the approved staging database ID');
-if(bindings[0]?.migrations_dir!=='../staging-migrations')failures.push('Only staging migrations are allowed');
-if(config.r2_buckets?.length)failures.push('R2 is not configured for this staging release');
+if(bindings.length!==approvedDatabases.length||approvedDatabases.some(([binding,name,id,dir],index)=>{
+ const row=bindings[index];
+ return row.binding!==binding||row.database_name!==name||row.database_id!==id||row.migrations_dir!==dir||Object.keys(row).length!==4;
+})){
+ failures.push('D1 bindings must match the three distinct approved Staging databases');
+}
+if(config.r2_buckets?.length)failures.push('Staging deployment must run without R2');
+if(config.vars?.ACCOUNT_DELETION_ENABLED!=='false')failures.push('Account deletion requires a separately verified and approved activation release');
+if(['DELETION_LEDGER_ENCRYPTION_KEY','DELETION_LEDGER_DATA_KEYS','GITHUB_FEEDBACK_TOKEN','FEEDBACK_ADMIN_EMAILS',
+ 'FEEDBACK_ADMIN_USER_IDS','FEEDBACK_ADMIN_TELEGRAM_CHAT_ID'].some(key=>Object.hasOwn(config.vars||{},key))){
+ failures.push('Recovery keys and private feedback credentials belong in Worker secrets');
+}
 if(failures.length){console.error(failures.join('\n'));process.exit(1)}
 console.log('Staging Worker, approved domain, origin, pinned D1 ID and migration directory passed static checks.');

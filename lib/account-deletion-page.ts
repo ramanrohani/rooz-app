@@ -29,7 +29,7 @@ export function deletionStatusScript(){
    const data=await response.json();
    if(!response.ok){out.textContent=data.error||'رسید یافت نشد.';return}
    if(data.state==='pending'){
-    out.textContent='حساب از روزاما حذف شده است. پاک‌سازی دسترسی گوگل هنوز در جریان است.';
+    out.textContent=data.lifecycleState==='deletion_pending'?'درخواست حذف ثبت شده است و حذف حساب هنوز در جریان است.':'حساب از روزاما حذف شده است. پاک‌سازی دسترسی گوگل هنوز در جریان است.';
     timer=setTimeout(check,5000);
    }else{
     out.textContent=data.state==='manual_revoke'?'حذف روزاما کامل شد. لغو دسترسی در Google تأیید نشد. از پیوند زیر آن را بررسی کن.':'حذف حساب کامل شد.';

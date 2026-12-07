@@ -10,17 +10,30 @@
   "observability": {
     "enabled": true,
     "redact_query_string": true,
-    "logs": {"enabled": true, "invocation_logs": false},
-    "traces": {"enabled": false}
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
   },
   "secrets": {
-    "required": ["MAIL_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_TOKEN_ENCRYPTION_KEY"]
+    "required": [
+      "MAIL_API_KEY",
+      "TELEGRAM_BOT_TOKEN",
+      "TELEGRAM_WEBHOOK_SECRET",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "GOOGLE_TOKEN_ENCRYPTION_KEY"
+    ]
   },
   "assets": {
     "directory": "../dist/client"
   },
   "vars": {
     "AUTH_MODE": "multiuser",
+    "ACCOUNT_DELETION_ENABLED": "false",
     "APP_ENV": "staging",
     "APP_ORIGIN": "https://therealraman.shop",
     "MAIL_FROM": "Rooz <no-reply@therealraman.shop>",
@@ -32,6 +45,18 @@
       "database_name": "rooz-staging",
       "database_id": "025e94e3-8371-4dd3-8d61-b5f32070f355",
       "migrations_dir": "../staging-migrations"
+    },
+    {
+      "binding": "DELETION_LEDGER_DB",
+      "database_name": "rooz-staging-deletion-ledger",
+      "database_id": "535acfcb-8760-420b-9461-694961d5d39d",
+      "migrations_dir": "../deletion-ledger-migrations"
+    },
+    {
+      "binding": "DELETION_CHECKPOINT_DB",
+      "database_name": "rooz-staging-deletion-checkpoint",
+      "database_id": "76a6e43e-be4f-4aed-944b-9221cad91c4e",
+      "migrations_dir": "../deletion-ledger-migrations"
     }
   ],
   "triggers": {
@@ -46,4 +71,3 @@
     }
   ]
 }
-

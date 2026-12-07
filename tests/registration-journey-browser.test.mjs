@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {execFileSync} from 'node:child_process';
+import {createServer} from 'node:https';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 import {build} from 'esbuild';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 
 const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
@@ -31,8 +33,15 @@ try{
  await bundle('app','app/calendar-app');
  const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'')+readFileSync('app/onboarding/onboarding.css','utf8');
  const html=script=>'<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/'+script+'.js"></script></html>';
+ const localKey=join(dir,'fixture.key');
+ const localCert=join(dir,'fixture.crt');
+ const gitOpenSsl=join(process.env.ProgramFiles||'C:/Program Files','Git','usr','bin','openssl.exe');
+ const openssl=process.env.ROOZ_TEST_OPENSSL||(process.platform==='win32'?gitOpenSsl:'openssl');
+ // The ephemeral certificate is for this loopback fixture only; WebKit requires HTTPS for Secure cookies.
+ execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-keyout',localKey,'-out',localCert,
+  '-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost'],{stdio:'ignore'});
  let origin='';
- server=createServer(async(req,res)=>{
+ server=createServer({key:readFileSync(localKey),cert:readFileSync(localCert)},async(req,res)=>{
   try{
    const url=new URL(req.url,origin),path=url.pathname,cookie=req.headers.cookie||'';
    let response;
@@ -50,22 +59,41 @@ try{
    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
    }catch{console.error('Synthetic journey server error');res.writeHead(500,{'Content-Type':'text/plain'});res.end('Synthetic server error')}
  });
- await new Promise(resolve=>server.listen(0,'localhost',resolve));origin='http://localhost:'+server.address().port;
- browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
- const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),email='journey@example.test';
- await page.goto(origin+'/account?mode=register');assert.equal(await page.locator('.steps i').count(),3);assert.equal(await page.locator('#period').count(),0);
+ await new Promise(resolve=>server.listen(0,'localhost',resolve));origin='https://localhost:'+server.address().port;
+ const engine=process.env.BROWSER==='webkit'?webkit:chromium;
+ const executablePath=process.env.BROWSER==='webkit'?process.env.WEBKIT_EXECUTABLE_PATH:process.env.CHROMIUM_PATH;
+ browser=await engine.launch({headless:true,...(executablePath?{executablePath}:{})});
+ const context=await browser.newContext({viewport:{width:390,height:844},ignoreHTTPSErrors:true}),page=await context.newPage(),email='journey@example.test';
+ const screenshots=process.env.ROOZ_AUTH_SCREENSHOT_DIR;
+ if(screenshots)mkdirSync(screenshots,{recursive:true});
+ const capture=label=>screenshots?page.screenshot({path:join(screenshots,label+'.png'),animations:'disabled'}):Promise.resolve();
+ await page.goto(origin+'/account?mode=register');
+ await page.locator('#signup-email').waitFor();
+ await capture('registration-390');
+ assert.equal(await page.locator('.steps i').count(),3);assert.equal(await page.locator('#period').count(),0);
+ assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+ assert.equal(await page.locator('meta[name=viewport]').getAttribute('content'),'width=device-width,initial-scale=1,viewport-fit=cover');
  await page.locator('#signup-email').fill(email);await page.locator('#wizard-submit').click();await page.waitForFunction(()=>!document.querySelector('#code').closest('label').hidden||!!document.querySelector('#status').textContent);assert.equal(await page.locator('#code').isVisible(),true,await page.locator('#status').innerText());
  assert.match(mail.get(email),/^\d{6}$/);await page.locator('#code').fill(mail.get(email));await page.locator('#wizard-submit').click();await page.locator('#signup-name').waitFor({state:'visible'});
- await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');await page.locator('#wizard-submit').click();
- await page.waitForURL(origin+'/onboarding');const cookies=await context.cookies(origin);const session=cookies.find(c=>c.name==='__Host-rooz_staging');assert.ok(session);assert.equal(session.httpOnly,true);assert.equal(session.secure,true);assert.equal(session.sameSite,'Lax');
- await page.getByRole('heading',{name:/به روزاما خوش اومدی/}).waitFor();await page.goto(origin+'/');await page.waitForURL(origin+'/onboarding');
+ await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');
+ const signupResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/signup-complete');
+ await page.locator('#wizard-submit').click();
+ const cookieHeader=await (await signupResponse).headerValue('set-cookie');
+ assert.ok(cookieHeader?.includes('SameSite=Lax'),'Registration issues the SameSite=Lax session cookie');
+ await page.waitForURL(origin+'/onboarding');const cookies=await context.cookies(origin);const session=cookies.find(c=>c.name==='__Host-rooz_staging');assert.ok(session);assert.equal(session.httpOnly,true);assert.equal(session.secure,true);if(engine===chromium)assert.equal(session.sameSite,'Lax');
+ await page.getByRole('heading',{name:/به روزاما خوش اومدی/}).waitFor();await capture('onboarding-390');await page.goto(origin+'/');await page.waitForURL(origin+'/onboarding');
  await page.getByRole('button',{name:/ادامه/}).click();await page.getByRole('button',{name:/برای خودم و پارتنرم/}).click();await page.getByRole('button',{name:/ادامه/}).click();await page.getByRole('button',{name:'روشن'}).click();await page.getByRole('switch',{name:/Liquid Glass/}).check();await page.getByRole('button',{name:/ادامه/}).click();
+ await page.getByRole('heading',{name:/چه چیزهایی/}).waitFor();
  await page.reload();await page.getByRole('heading',{name:/چه چیزهایی/}).waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await page.getByRole('button',{name:/رد کردن این مرحله/}).click();await page.getByRole('button',{name:/ورود به روزاما/}).click();await page.waitForURL(origin+'/');
- await page.locator('.loading').waitFor({state:'hidden'});assert.ok((await page.locator('.sidebar-profile').innerText()).includes('کاربر آزمایشی'));assert.equal(await page.locator('.getting-started').count(),1);
- await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+ await page.locator('.loading').waitFor({state:'hidden'});assert.ok((await page.locator('.sidebar-profile').innerText()).includes('کاربر آزمایشی'));await page.locator('.getting-started').waitFor({state:'attached'});
+ assert.equal(await page.locator('.getting-started').count(),1);
+ await page.reload();await page.locator('.getting-started').waitFor({state:'attached'});
+ assert.equal(await page.locator('.getting-started').count(),1);assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
  const logout=await page.evaluate(async()=>fetch('/api/auth/logout',{method:'POST'}).then(r=>r.status));assert.equal(logout,200);
  await page.goto(origin+'/');assert.equal(await page.locator('body').innerText(),'Guest landing');
- await page.goto(origin+'/account?mode=login');await page.locator('#email').fill(email);await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('.getting-started').count(),1);
+ await page.goto(origin+'/account?mode=login');await page.locator('#email').waitFor();await capture('login-390');await page.locator('#email').fill(email);await page.locator('#password').fill('An incorrect passphrase 123');await page.locator('#submit').click();await page.getByRole('alert').waitFor();assert.match(await page.getByRole('alert').innerText(),/معتبر نیست/);
+ await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.getting-started').waitFor({state:'attached'});
+ assert.equal(await page.locator('.getting-started').count(),1);
  console.log('PASS: browser registration code verification, secure session, root gate, onboarding resume/completion, dashboard, logout and login');
  await context.close();
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}

@@ -43,8 +43,10 @@ try{
    }
   }
   await page.locator('.header-settings').click();
+  await page.getByRole('button',{name:/ظاهر و تم/}).click();
   await page.getByRole('button',{name:'روشن'}).click();
   const toggle=page.getByRole('switch',{name:'حالت شیشه‌ای'});await toggle.check();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='light'&&document.documentElement.dataset.appearance==='glass');
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   assert.equal(await page.locator('html').getAttribute('data-appearance'),'glass');
   await page.getByRole('slider',{name:'شدت جلوه شیشه‌ای'}).fill('80');
@@ -60,13 +62,15 @@ try{
   await page.getByRole('button',{name:'ذخیره ظاهر در حساب'}).click();
   await page.getByText('تنظیمات ذخیره شد.',{exact:true}).waitFor();
   assert.equal(preference.theme,'light');assert.equal(preference.glassEnabled,true);assert.equal(preference.glassIntensity,80);assert.equal(preference.glassBlur,70);assert.equal(preference.reflectionIntensity,65);assert.equal(preference.motionIntensity,75);
-  await page.reload();await page.locator('.loading').waitFor({state:'hidden'});assert.equal(await page.locator('html').getAttribute('data-appearance'),'glass');
+  await page.reload();await page.locator('.loading').waitFor({state:'hidden'});await page.waitForFunction(()=>document.documentElement.dataset.appearance==='glass');assert.equal(await page.locator('html').getAttribute('data-appearance'),'glass');
   await page.locator('.header-settings').click();
+  await page.getByRole('button',{name:/ظاهر و تم/}).click();
   assert.equal(await page.getByRole('slider',{name:'محوشدگی پس‌زمینه'}).inputValue(),'70');
   await page.getByRole('switch',{name:'حرکت خودکار نور'}).uncheck();
   await page.waitForFunction(()=>document.documentElement.dataset.glassMotion==='off');
   await page.getByRole('button',{name:'بازنشانی تنظیمات ظاهر'}).click();
   await page.getByText('تنظیمات ظاهر بازنشانی شد.',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.documentElement.dataset.appearance==='normal'&&document.documentElement.dataset.theme==='green');
   assert.equal(await page.locator('html').getAttribute('data-appearance'),'normal');
   assert.equal(await page.locator('html').getAttribute('data-theme'),'green');
   assert.deepEqual(errors,[]);
@@ -77,6 +81,7 @@ try{
  await oldPage.route('**/api/**',route=>route.fulfill({json:{error:'No login'},status:401}));
  await oldPage.goto('http://127.0.0.1:'+server.address().port);
  await oldPage.waitForFunction(()=>document.documentElement.dataset.theme==='navy');
+ await oldPage.waitForFunction(()=>document.documentElement.dataset.appearance==='glass');
  assert.equal(await oldPage.locator('html').getAttribute('data-appearance'),'glass');
  assert.equal(await oldPage.locator('html').getAttribute('data-glass-lite'),'true');
  await legacy.close();

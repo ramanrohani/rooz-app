@@ -62,6 +62,7 @@ try{
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`cycle overflow ${width}`);
     await page.locator('.header-settings').click();
     if([375,390,430].includes(width)){
+     await page.getByRole('button',{name:/مدیریت پارتنر/}).click();
      const disconnectBtn=page.getByRole('button',{name:'قطع ارتباط',exact:true});
      await disconnectBtn.click();
      const dlg=page.getByRole('alertdialog',{name:'قطع ارتباط'});
@@ -73,8 +74,10 @@ try{
      await dlg.waitFor({state:'visible'});
      await page.getByRole('button',{name:'بستن پنجره'}).click();
      await dlg.waitFor({state:'hidden'});
+     await page.getByRole('button',{name:'بازگشت به تنظیمات'}).click();
     }
    }
+   await page.getByRole('button',{name:/ظاهر و تم/}).click();
    await page.getByRole('button',{name:'بنفش',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'violet');
    await nav.getByRole('button',{name:'تقویم',exact:true}).click();

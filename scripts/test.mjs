@@ -6,7 +6,7 @@ if(!['unit','browser','webkit','coverage'].includes(mode))throw Error('Unknown t
 const files=readdirSync('tests').filter(name=>{
  if(!name.endsWith('.test.mjs'))return false;
  const browser=name.includes('-browser.');
- if(mode==='coverage')return !browser||name==='account-data-browser.test.mjs'||name==='ui-browser.test.mjs';
+ if(mode==='coverage')return !browser||name==='account-data-browser.test.mjs'||name==='ui-browser.test.mjs'||name==='settings-feedback-browser.test.mjs';
  return browser===(mode!=='unit');
 }).sort((a,b)=>a.localeCompare(b,'en'));
 const result=spawnSync(process.execPath,['--test','--test-concurrency=1',...files.map(name=>'tests/'+name)],{

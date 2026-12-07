@@ -77,6 +77,7 @@ try{
    if(width===375){
     await page.locator('.header-settings').click();delayCalendar=true;await page.evaluate(()=>dispatchEvent(new Event('focus')));
     for(let attempt=0;!releaseCalendar&&attempt<700;attempt++)await new Promise(r=>setTimeout(r,10));assert.ok(releaseCalendar,'calendar revalidation started');
+    await page.getByRole('button',{name:/مدیریت پارتنر/}).click();
     await page.getByRole('button',{name:'قطع ارتباط',exact:true}).click();
     await page.getByRole('button',{name:'تأیید قطع ارتباط',exact:true}).click();
     await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor();

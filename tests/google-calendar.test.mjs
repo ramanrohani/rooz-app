@@ -256,3 +256,162 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  assert.equal(removed.removedEvents,1);
  assert.ok(copies().some(r=>r.id===added.id));
 });
+
+test('multi-user isolation, shared event opt-in, active channel stop, duplicate prevention, deletion, and network errors', async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const cookies={};
+ for(const [label,id,token] of [['alice','u1','a'],['bob','u2','b']]){
+  sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,id+'@test.example',label,'unused');
+  sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").run(id);
+  sql.prepare("INSERT INTO mu_members VALUES(?,?,'solo')").run(id,id);
+  sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await api.digest(token.repeat(64)),id,Date.now()+120000);
+  cookies[label]=api.sessionCookie+'='+token.repeat(64);
+ }
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('couple-1','couple'); INSERT INTO mu_members VALUES('u1','couple-1','couple'),('u2','couple-1','couple')");
+
+ const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,
+  GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-client-secret',GOOGLE_REDIRECT_URI:origin+path+'callback',GOOGLE_TOKEN_ENCRYPTION_KEY:key};
+
+ const writes=[];
+ const stoppedChannels=[];
+ let networkDown=false;
+ let lookupExistingForId='';
+ let remoteDeletedId='';
+ let rateLimitOnce=false;
+
+ const json=(value,status=200)=>Response.json(value,{status});
+ t.mock.method(globalThis,'fetch',async (input,init={})=>{
+  const url=new URL(input);
+  if(networkDown)throw new TypeError('network down');
+  if(url.hostname==='oauth2.googleapis.com'&&url.pathname==='/token'){
+   const form=new URLSearchParams(init.body);
+   const code=form.get('code')||'';
+   const who=code==='bob-code'?'bob':'alice';
+   return json({access_token:`${who}-access`,refresh_token:`${who}-refresh`,scope:api.GOOGLE_REQUIRED_SCOPES.join(' '),expires_in:3600});
+  }
+  if(url.hostname==='oauth2.googleapis.com'&&url.pathname==='/revoke')return json({});
+  const authHeader=new Headers(init.headers).get('authorization')||'';
+  const who=authHeader.includes('bob-access')?'bob':'alice';
+  if(url.pathname.endsWith('/channels/stop')){
+   stoppedChannels.push({who,body:JSON.parse(init.body)});
+   return new Response(null,{status:204});
+  }
+  if(url.pathname.endsWith('/users/me/calendarList')){
+   if(rateLimitOnce){rateLimitOnce=false;return new Response(JSON.stringify({error:{status:'RESOURCE_EXHAUSTED'}}),{status:429,headers:{'Retry-After':'1'}})}
+   return json({items:[{id:`${who}@example.test`,summary:`${who} cal`,primary:true,accessRole:'owner'}]});
+  }
+  if(url.pathname.endsWith('/events')&&(init.method||'GET')==='GET'){
+   if(url.searchParams.has('privateExtendedProperty')){
+    const prop=url.searchParams.get('privateExtendedProperty')||'';
+    if(lookupExistingForId&&prop===`roozEventId=${lookupExistingForId}`){
+     return json({items:[{id:'already-created-on-google',etag:'"dup-guard"',updated:'2026-12-07T00:00:00Z'}]});
+    }
+    return json({items:[]});
+   }
+   const items=who==='alice'
+    ? (remoteDeletedId ? [{id:'alice-private-g',status:'cancelled'}] : [{id:'alice-private-g',etag:'"a1"',summary:'Alice secret',start:{dateTime:today+'T14:00:00+03:30'},end:{dateTime:today+'T15:00:00+03:30'}}])
+    : [{id:'bob-private-g',etag:'"b1"',summary:'Bob secret',start:{dateTime:today+'T16:00:00+03:30'},end:{dateTime:today+'T17:00:00+03:30'}}];
+   return json({items,nextSyncToken:`${who}-tok`});
+  }
+  if(url.pathname.includes('/events')){
+   const body=init.body?JSON.parse(init.body):null;
+   writes.push({who,method:init.method,path:url.pathname,body});
+   if(init.method==='DELETE')return new Response(null,{status:204});
+   if(init.method==='POST')return json({id:`g-${who}-${body.extendedProperties.private.roozEventId}`,etag:'"e1"'});
+   if(init.method==='PATCH')return json({id:'patched',etag:'"e2"'});
+  }
+  assert.fail('Unexpected mock request '+url.pathname);
+ });
+
+ const call=(endpoint,body,user='alice',requestOrigin=origin)=>api.googleCalendarRequest(new Request(origin+path+endpoint,{
+  method:body===undefined?'GET':'POST',
+  headers:{...(cookies[user]&&{Cookie:cookies[user]}),Origin:requestOrigin,'Content-Type':'application/json'},
+  ...(body!==undefined&&{body:JSON.stringify(body)}),
+ }),env);
+ const dataCall=(body,user='alice')=>api.dataRequest(new Request(origin+'/api/calendar',{
+  method:body===undefined?'GET':'POST',
+  headers:{Cookie:cookies[user],Origin:origin,'Content-Type':'application/json'},
+  ...(body!==undefined&&{body:JSON.stringify(body)}),
+ }),env);
+
+ // Unauthorized API requests across all endpoints
+ for(const [ep,body] of [['status',undefined],['calendars',undefined],['connect',{}],['settings',{}],['sync',{}],['disconnect',{}]]){
+  assert.equal((await call(ep,body,'guest')).status,401,`guest ${ep} must be 401`);
+ }
+
+ // Connect both Alice and Bob independently
+ for(const who of ['alice','bob']){
+  const authUrl=new URL((await (await call('connect',{},who)).json()).url);
+  const cb=await call('callback?'+new URLSearchParams({state:authUrl.searchParams.get('state'),code:`${who}-code`}),undefined,who);
+  assert.equal(new URL(cb.headers.get('location')).searchParams.get('gcal'),'connected');
+  assert.equal((await call('settings',{syncMode:'two_way',exportCalendarId:`${who}@example.test`,selectedImportCalendarIds:[`${who}@example.test`]},who)).status,200);
+ }
+
+ // Reconnect URL includes login_hint for the user's connected email
+ const reconnectUrl=new URL((await (await call('connect',{reconnect:true},'alice')).json()).url);
+ assert.equal(reconnectUrl.searchParams.get('login_hint'),'alice@example.test');
+
+ // HTTP 429 retry succeeds cleanly on calendar refresh
+ rateLimitOnce=true;
+ assert.equal((await call('calendars',{},'alice')).status,200);
+
+ // Sync both accounts independently
+ assert.equal((await (await call('sync',{},'alice')).json()).syncSummary.imported,1);
+ assert.equal((await (await call('sync',{},'bob')).json()).syncSummary.imported,1);
+ assert.equal((await (await call('status',undefined,'alice')).json()).accountEmail,'alice@example.test');
+ assert.equal((await (await call('status',undefined,'bob')).json()).accountEmail,'bob@example.test');
+
+ // Shared event without explicit google_sync=true is NOT exported to either account
+ const sharedNoOpt=await (await dataCall({action:'save',event:{title:'Shared default',date:today,start:'10:00',end:'11:00',category:'personal',notes:'',visibility:'details',shared:true}},'alice')).json();
+ assert.ok(sharedNoOpt.id);
+ await call('sync',{},'alice');
+ await call('sync',{},'bob');
+ assert.equal(writes.length,0,'shared event without explicit opt-in must not export to either account');
+
+ // Shared event with explicit google_sync=true exports ONLY to creator (Alice), never partner (Bob)
+ const sharedOptIn=await (await dataCall({action:'save',event:{title:'Shared opted in',date:today,start:'11:00',end:'12:00',category:'personal',notes:'',visibility:'details',shared:true,google_sync:true}},'alice')).json();
+ assert.ok(sharedOptIn.id);
+ await call('sync',{},'alice');
+ await call('sync',{},'bob');
+ assert.deepEqual(writes.map(w=>`${w.who}:${w.method}:${w.body?.summary}`),['alice:POST:Shared opted in']);
+
+ // Duplicate prevention: retry lookup finds existing remote event without calling POST again
+ const dupEvt=await (await dataCall({action:'save',event:{title:'Retry safe',date:today,start:'18:00',end:'19:00',category:'personal',notes:'',visibility:'busy',shared:false,google_sync:true}},'alice')).json();
+ lookupExistingForId=dupEvt.id;
+ const writesBeforeDup=writes.length;
+ await call('sync',{},'alice');
+ assert.equal(writes.length,writesBeforeDup,'existing remote event found via privateExtendedProperty must not be POSTed again');
+ lookupExistingForId='';
+
+ // Local delete synchronizes DELETE to Google; remote cancelled deletes local imported event
+ assert.equal((await dataCall({action:'delete',id:sharedOptIn.id,revision:1},'alice')).status,200);
+ await call('sync',{},'alice');
+ assert.equal(writes.at(-1).method,'DELETE');
+ remoteDeletedId='alice-private-g';
+ const afterRemoteDel=await (await call('sync',{},'alice')).json();
+ assert.equal(afterRemoteDel.syncSummary.deleted,1);
+
+ // Disconnecting partner removes partner visibility of Alice's imported Google events immediately
+ const bobBefore=await (await dataCall(undefined,'bob')).json();
+ assert.ok(bobBefore.couple);
+ assert.equal((await dataCall({action:'disconnect',confirm:true},'alice')).status,200);
+ const bobAfter=await (await dataCall(undefined,'bob')).json();
+ assert.equal(bobAfter.couple,null);
+ assert.ok(bobAfter.events.every(e=>e.owner_id==='u2'),'partner must not retain access to ex-partner events after disconnect');
+
+ // Network failure returns 503 with Persian error and does not crash
+ networkDown=true;
+ const netFail=await call('sync',{},'bob');
+ assert.equal(netFail.status,503);
+ networkDown=false;
+
+ // Active watch channel is stopped at Google BEFORE connection is marked disconnected
+ const bobConn=sql.prepare("SELECT id FROM mu_gcal_connections WHERE user_id='u2'").get();
+ const chId=crypto.randomUUID();
+ sql.prepare("INSERT INTO mu_gcal_watch_channels(channel_id,connection_id,user_id,calendar_id,resource_id,token_hash,expiration,status,created_at,updated_at) VALUES(?,?,'u2','bob@example.test','res-bob',?,?, 'active',0,0)").run(chId,bobConn.id,await api.digest(api.randomToken()),Date.now()+60000);
+ const discRes=await call('disconnect',{confirm:true,importedEventsAction:'delete'},'bob');
+ assert.equal(discRes.status,200);
+ assert.equal(stoppedChannels.length,1,'active watch channel must be stopped at Google on disconnect');
+ assert.equal(stoppedChannels[0].body.id,chId);
+});

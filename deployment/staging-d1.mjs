@@ -12,6 +12,11 @@ export const readinessQuery=`SELECT
  (SELECT count(*) FROM pragma_table_info('mu_account_deletions') WHERE name IN
  ('user_id','receipt_hash','deleted_at','state','access_token_enc','refresh_token_enc','channels','attempts','next_attempt','lease_until')) AS deletion_columns,
  EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='mu_account_deletions' AND name='mu_account_deletions_due') AS deletion_index,
+ EXISTS(SELECT 1 FROM d1_migrations WHERE name='0012_feedback_system.sql') AS feedback_migration,
+ (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
+ ('mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_attachment_budget')) AS feedback_tables,
+ (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('mu_feedback_attachment_reserve','mu_feedback_attachment_release')) AS feedback_storage_triggers,
+ EXISTS(SELECT 1 FROM d1_migrations WHERE name='0009_telegram_webhook_updates.sql') AS deferred_migration,
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
  ('mu_gcal_connections','mu_gcal_calendars','mu_gcal_event_mappings','mu_gcal_outbox')) AS google_tables`;
 
@@ -28,6 +33,12 @@ export function assertMigrationReadiness(row){
  }
 }
 
+export function assertFeedbackReadiness(row){
+ if(row?.feedback_migration!==1||row?.feedback_tables!==4||row?.feedback_storage_triggers!==2){
+  throw Error('Staging feedback schema and attachment cleanup trigger must be verified after 0012.');
+ }
+}
+
 export function readRemoteReadiness(env=process.env){
  const result=JSON.parse(wrangler(['d1','execute',database,'--remote','--config',config,'--command',readinessQuery,'--json'],{env}));
  return result[0]?.success===true?result[0]?.results?.[0]:null;
@@ -41,7 +52,9 @@ export function assertMigrationPending(row){
 }
 
 export function checkRemoteReadiness(env=process.env){
- assertMigrationReadiness(readRemoteReadiness(env));
+ const row=readRemoteReadiness(env);
+ assertMigrationReadiness(row);
+ assertFeedbackReadiness(row);
  console.log('Staging D1 ledger, account deletion schema, index and Google tables verified.');
 }
 

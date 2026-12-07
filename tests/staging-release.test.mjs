@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {importTestBundle} from './helpers/coverage.mjs';
-import {assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
 import {database} from './helpers/d1.mjs';
 
 const migrations='staging-migrations';
 const deletionMigration='0011_account_deletion.sql';
+const feedbackMigration='0012_feedback_system.sql';
 const oldSchema=(sql)=>{
  sql.exec('CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
- const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
+ const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,feedbackMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
  for(const file of files){
   sql.exec(readFileSync(join(migrations,file),'utf8'));
   sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(file);
@@ -39,6 +41,13 @@ test('release readiness accepts additive 0011 with 0009 deferred and rejects an 
   applyDeletion(sql);
   assert.throws(()=>assertMigrationPending(sql.prepare(readinessQuery).get()));
   assert.doesNotThrow(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
+  assert.throws(()=>assertFeedbackReadiness(sql.prepare(readinessQuery).get()));
+  sql.exec(readFileSync(join(migrations,feedbackMigration),'utf8'));
+  sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(feedbackMigration);
+  assert.doesNotThrow(()=>assertFeedbackReadiness(sql.prepare(readinessQuery).get()));
+  assert.equal(sql.prepare(readinessQuery).get().deferred_migration,0);
+  assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
+
   assert.equal(sql.prepare('SELECT email FROM mu_users').get().email,'old@example.test');
   assert.deepEqual({...sql.prepare('SELECT hash,user_id,expires FROM mu_sessions').get()},{hash:'existing-session',user_id:'synthetic',expires:1800000000000});
   assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,0);
@@ -60,15 +69,20 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
     sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,1)').run(id,id);
    }
    applyDeletion(sql);
+   sql.prepare("INSERT INTO mu_account_deletions(user_id,receipt_hash,deleted_at,state,access_token_enc,refresh_token_enc) VALUES('prior',?,1,'pending','synthetic-access','synthetic-refresh')")
+    .run('e'.repeat(64));
   }finally{sql.close()}
   writeFileSync(ledger,JSON.stringify([{user_id:deleted,receipt_hash:'d'.repeat(64),deleted_at:1800000000000}]));
-  const scrub=spawnSync(process.execPath,['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',backup,ledger],{encoding:'utf8'});
+  const digest=createHash('sha256').update(readFileSync(ledger)).digest('hex');
+  const scrub=spawnSync(process.execPath,['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',backup,ledger,'--checkpoint-sha256',digest],{encoding:'utf8'});
   assert.equal(scrub.status,0,scrub.stderr);
   const result=new DatabaseSync(backup,{readOnly:true});
   try{
    assert.deepEqual(result.prepare('SELECT id FROM mu_users').all().map(x=>x.id),['partner']);
-   assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),['partner']);
-   assert.equal(result.prepare('SELECT state FROM mu_account_deletions').get().state,'manual_revoke');
+   assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),[]);
+   const receipts=result.prepare('SELECT state,access_token_enc,refresh_token_enc FROM mu_account_deletions').all();
+   assert.equal(receipts.length,2);
+   for(const row of receipts)assert.deepEqual({...row},{state:'manual_revoke',access_token_enc:'',refresh_token_enc:''});
    assert.equal(result.prepare('PRAGMA foreign_key_check').all().length,0);
   }finally{result.close()}
  }finally{rmSync(dir,{recursive:true,force:true})}
@@ -84,7 +98,10 @@ test('health is private, verifies readiness and validates deployment revision',a
   const ok=await stagingHealth(env);
   assert.equal(ok.status,200);
   assert.equal(ok.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true});
+  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true,feedback:true,feedbackStorage:true,accountDeletionEnabled:false,deletionLedgerReady:false});
+  const maintenance=await stagingHealth({...env,MAINTENANCE_MODE:'true'});
+  assert.equal(maintenance.status,503);
+  assert.equal((await maintenance.json()).code,'STAGING_MAINTENANCE_MODE');
   const unconfigured=await stagingHealth({...env,GOOGLE_CLIENT_SECRET:undefined,ROOZ_RELEASE_SHA:'private input'});
   assert.equal(unconfigured.status,503);
   assert.equal((await unconfigured.json()).revision,null);
@@ -147,7 +164,7 @@ test('staging Worker routes account requests and keeps exceptions and scheduled 
  await Promise.all(pending);
  assert.ok(events.some(event=>event?.event==='application_exception'));
  assert.deepEqual(events.filter(event=>event?.event==='scheduled_complete').map(event=>event.job).sort((a,b)=>a.localeCompare(b)),
-  ['account_deletion','google_calendar','telegram']);
+  ['account_deletion','feedback_retention','google_calendar','telegram']);
 });
 
 test('local deployment is rejected before Wrangler can run',()=>{

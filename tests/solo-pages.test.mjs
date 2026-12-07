@@ -34,8 +34,8 @@ try{
    if(!couple)assert.ok(!html.includes('یادآوری برنامهٔ بعدی به پارتنر'));
    assert.ok(html.includes(couple?'زمان ما':'زمان من'));
    if(page==='board')assert.equal(main.includes('کارهای مشترک'),couple);
-   assert.equal(main.includes('id="gcal-settings-title"'),page==='settings');
-   if(page==='settings'){assert.ok(main.includes('ارتباط دونفره'));assert.equal(main.includes('حریم خصوصی دونفره'),couple)}
+   assert.equal(main.includes('گوگل کلندر'),page==='settings');
+   if(page==='settings'){assert.ok(main.includes('مدیریت پارتنر'));assert.equal(main.includes('متصل به'),couple)}
   }
  }finally{React.useState=originalState}
  console.log('PASS: all five authenticated pages rendered in Solo and Couple; no Solo partner copy outside Settings');
