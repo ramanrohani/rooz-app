@@ -40,4 +40,4 @@ jobs:
           done
           sqlite3 "$db" '.tables' | grep -q 'mu_users'
       - name: Run migration tests
-        run: npm test -- tests/migrations.test.mjs
+        run: node --test --test-concurrency=1 tests/cycle-migration.test.mjs
