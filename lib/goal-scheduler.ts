@@ -31,18 +31,20 @@ export function planGoals(goals:GoalPlan[],sessions:GoalSession[],events:Event[]
    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
    const budget=Math.floor((end-start)*0.75/15)*15;
    let global=work.filter(s=>s.date===date).reduce((n,s)=>n+minutes(s.end)-minutes(s.start),0)+suggestions.filter(s=>s.date===date).reduce((n,s)=>n+s.minutes,0);
-   for(let at=Math.ceil(start/15)*15;at+15<=end&&remaining>0&&daily<goal.daily_limit;at+=15){
+   let at=Math.ceil(start/15)*15;
+   while(at+15<=end&&remaining>0&&daily<goal.daily_limit){
     const duration=Math.min(goal.session_minutes,goal.unit==='minute'?remaining:goal.session_minutes,goal.daily_limit-daily,budget-global,end-at);
-    if(duration<15)continue;
+    if(duration<15){at+=15;continue}
     const finish=at+duration;
-    if((busy.get(date)||[]).some(([s,e])=>overlaps(at,finish,s,e,goal.break_minutes)))continue;
-    if(excludedRanges.some(range=>overlaps(at,finish,minutes(range.start),minutes(range.end))))continue;
-    if(rejections.some(r=>r.goal_id===goal.id&&r.date===date&&r.start===clock(at)))continue;
+    if((busy.get(date)||[]).some(([s,e])=>overlaps(at,finish,s,e,goal.break_minutes))){at+=15;continue}
+    if(excludedRanges.some(range=>overlaps(at,finish,minutes(range.start),minutes(range.end)))){at+=15;continue}
+    if(rejections.some(r=>r.goal_id===goal.id&&r.date===date&&r.start===clock(at))){at+=15;continue}
     suggestions.push({goal_id:goal.id,date,start:clock(at),end:clock(finish),minutes:duration});
     const list=busy.get(date)||[];list.push([at,finish]);busy.set(date,list);
-    remaining-=goal.unit==='minute'?duration:1;daily+=duration;global+=duration;at=finish+goal.break_minutes-15;
+    remaining-=goal.unit==='minute'?duration:1;daily+=duration;global+=duration;
     // Keep open time in each day even when a large free block remains.
-    if(daily>=Math.min(goal.daily_limit,goal.session_minutes*2))break;
+    if(daily>=Math.min(goal.daily_limit,goal.session_minutes*2)||remaining<=0)break;
+    at=finish+goal.break_minutes;
    }
   }
   if(remaining>0&&goal.deadline<=key(add(parse(today),366)))impossible.push(goal.id);

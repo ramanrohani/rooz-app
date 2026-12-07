@@ -91,7 +91,7 @@ export function isValidIsoDate(value: unknown): value is string {
 
 function zonedLocalToEpochMs(localDateTime: string, timeZone: string): number {
  const m = localDateTime.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
- if (!m) return NaN;
+ if (!m) return Number.NaN;
  const [, ys, ms, ds, hs, mins, secs] = m;
  const targetUtc = Date.UTC(Number(ys), Number(ms) - 1, Number(ds), Number(hs), Number(mins), Number(secs || '0'));
  let tz = 'Asia/Tehran';

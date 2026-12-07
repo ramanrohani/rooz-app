@@ -10,7 +10,10 @@ const KEY_BYTES = 32;
 export function toBase64Url(bytes: Uint8Array): string {
  let binary = '';
  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
- return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+ const encoded = btoa(binary).replaceAll('+', '-').replaceAll('/', '_');
+ let end = encoded.length;
+ while (end > 0 && encoded.charCodeAt(end - 1) === 61) end--;
+ return end === encoded.length ? encoded : encoded.slice(0, end);
 }
 
 export function fromBase64Url(input: string): Uint8Array {
@@ -31,7 +34,7 @@ function decodeRawKey(rawKey: string | undefined): Uint8Array {
  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
   keyBytes = new Uint8Array(KEY_BYTES);
   for (let i = 0; i < KEY_BYTES; i++) {
-   keyBytes[i] = parseInt(trimmed.slice(i * 2, i * 2 + 2), 16);
+   keyBytes[i] = Number.parseInt(trimmed.slice(i * 2, i * 2 + 2), 16);
   }
  } else {
   try {
