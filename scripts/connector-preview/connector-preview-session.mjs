@@ -11,6 +11,11 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { JSONRPCClient } from "json-rpc-2.0";
+import {
+  preparePreviewRoot,
+  previewPaths,
+  readPreviewGrants,
+} from "./session-paths.mjs";
 import { createPreviewBinding } from "./host-binding.mjs";
 import {
   driverMessageSchema,
@@ -20,7 +25,9 @@ import {
 
 // The agent starts this script through its terminal tool after creating a local
 // Site and selecting connector read actions, following references/app-integrations.md#local-preview:
-//   node <site-directory>/scripts/connector-preview/connector-preview-session.mjs <site-directory> <grants.json>
+// Put the selected grants in .sites-runtime/connector-preview/grants.json
+// within this checkout (mode 0600), then start the session with this script.
+// Older callers may still pass both absolute paths if they match those locations.
 // During the agent development loop, the Site preview writes requests into a shared folder.
 // This script checks each request with host-binding.mjs, then asks the agent over
 // stdout to call the connector. The agent returns the tool result through stdin,
@@ -35,12 +42,7 @@ const { positionals, values } = parseArgs({
     "max-calls": { type: "string" },
   },
 });
-const [project, grantsFile] = positionals;
-if (positionals.length !== 2 || !path.isAbsolute(project)) {
-  throw new Error(
-    "Usage: node connector-preview-session.mjs <absolute-site-directory> <grants.json> [--concurrency 64] [--timeout-ms 120000] [--lifetime-ms N] [--max-calls N]",
-  );
-}
+const paths = previewPaths(positionals);
 const limits = sessionOptionsSchema.parse(
   Object.fromEntries(
     [
@@ -53,10 +55,9 @@ const limits = sessionOptionsSchema.parse(
       .map(([key, value]) => [key, Number(value)]),
   ),
 );
-const grants = grantsSchema.parse(
-  JSON.parse(await readFile(grantsFile, "utf8")),
-);
-const root = path.join(project, ".sites-runtime", "connector-preview");
+await preparePreviewRoot(paths);
+const grants = grantsSchema.parse(await readPreviewGrants(paths));
+const { root } = paths;
 const id = randomUUID();
 const directory = path.join(root, id);
 const descriptor = path.join(root, "session.json");
@@ -97,7 +98,7 @@ const binding = createPreviewBinding({
     },
   })),
 });
-await mkdir(directory, { recursive: true, mode: 0o700 });
+await mkdir(directory, { mode: 0o700 });
 try {
   // One owner per project. A crashed session must be explicitly cleaned up;
   // never silently take over another agent's connector session.
