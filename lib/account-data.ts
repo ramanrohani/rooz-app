@@ -65,7 +65,8 @@ const fields:Record<string,string[]>={
 
 async function personalExport(db:D1Database,userId:string){
  const own=(sql:string)=>db.prepare(sql).bind(userId).all<Record<string,unknown>>().then(r=>r.results);
- const [profile,records,preferences,goals,sessions,progress,cycles,days,cycleSettings,calendar,telegram,reminders]=await Promise.all([
+ const safeOwn=(sql:string)=>own(sql).catch(()=>[] as Record<string,unknown>[]);
+ const [profile,records,preferences,goals,sessions,progress,cycles,days,cycleSettings,calendar,telegram,reminders,feedbackReports]=await Promise.all([
   own('SELECT email,name,verified,available_start,available_end,free_until FROM mu_users WHERE id=?'),
   own("SELECT id,kind,body,updated FROM mu_records WHERE owner_id=? AND kind IN ('events','personal_tasks','tasks','milestones','comments','moods','preferences','onboarding') ORDER BY kind,updated,id"),
   own('SELECT gender,birth_date,period_tracker FROM mu_private_preferences WHERE user_id=?'),
@@ -78,6 +79,7 @@ async function personalExport(db:D1Database,userId:string){
   own('SELECT status,sync_mode,sync_enabled,auto_sync,export_goal_sessions FROM mu_gcal_connections WHERE user_id=?'),
   own('SELECT 1 AS connected FROM mu_telegram WHERE user_id=? AND chat_id IS NOT NULL'),
   own("SELECT key,count FROM mu_limits WHERE key IN ('telegram-digest:'||?1,'cycle-reminders:'||?1)"),
+  safeOwn('SELECT reference,category,title,description,reproduction_steps,status,admin_response,created_at,updated_at FROM mu_feedback_reports WHERE user_id=? ORDER BY created_at DESC'),
  ]);
  const data=Object.fromEntries(kinds.map(kind=>[kind,records.filter(r=>r.kind===kind).map(r=>{
   const body=JSON.parse(String(r.body)) as Record<string,unknown>;
@@ -85,6 +87,7 @@ async function personalExport(db:D1Database,userId:string){
  })]));
  return {version:1,exportedAt:new Date().toISOString(),profile:profile[0],records:data,preferences:preferences[0]??null,
   smartGoals:{goals,sessions,progress},cycleTracker:{cycles,days,settings:cycleSettings[0]??null},
+  feedback:{reports:feedbackReports},
   integrations:{googleCalendar:calendar[0]??null,telegramConnected:telegram.length>0,telegramDigest:reminders.some(r=>String(r.key).startsWith('telegram-digest:')&&r.count===1),cycleReminders:reminders.some(r=>String(r.key).startsWith('cycle-reminders:')&&r.count===1)}};
 }
 

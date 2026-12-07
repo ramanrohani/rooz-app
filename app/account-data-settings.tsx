@@ -2,7 +2,7 @@
 
 import {useRef,useState,type FormEvent} from 'react';
 
-export default function AccountDataSettings(){
+export default function AccountDataSettings({deletionEnabled=true}:{deletionEnabled?:boolean}={}){
  const [action,setAction]=useState<'export'|'delete'|null>(null);
  const [password,setPassword]=useState('');
  const [confirmation,setConfirmation]=useState('');
@@ -75,8 +75,10 @@ export default function AccountDataSettings(){
   <button type="button" className="outline-button" disabled={busy||!!receipt} onClick={()=>select('export')}>دریافت نسخه اطلاعات من</button>
   <section className="account-danger" aria-labelledby="account-danger-title">
    <h3 id="account-danger-title">حذف حساب</h3>
-   <p className="helper">این اقدام دائمی است. ابتدا می‌توانی یک نسخه از اطلاعاتت بگیری.</p>
-   <button type="button" className="danger-button" disabled={busy||!!receipt} onClick={()=>select('delete')}>حذف حساب کاربری</button>
+   {deletionEnabled?<>
+    <p className="helper">این اقدام دائمی است. ابتدا می‌توانی یک نسخه از اطلاعاتت بگیری.</p>
+    <button type="button" className="danger-button" disabled={busy||!!receipt} onClick={()=>select('delete')}>حذف حساب کاربری</button>
+   </>:<p className="helper">حذف دائمی حساب در این محیط هنوز فعال نشده است. دریافت نسخهٔ JSON اطلاعات در دسترس است.</p>}
   </section>
   {action&&!receipt&&<form onSubmit={submit} aria-label={action==='delete'?'تأیید حذف حساب':'تأیید دریافت اطلاعات'}>
    {action==='delete'&&<ul className="helper">
