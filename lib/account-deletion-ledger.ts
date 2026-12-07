@@ -60,7 +60,9 @@ export type DeletionLedgerErrorCode =
  | 'LEDGER_RECORD_MISSING'
  | 'LEDGER_RECORD_TAMPERED'
  | 'LEDGER_RECORD_CORRUPTED'
- | 'LEDGER_STATE_REGRESSION';
+ | 'LEDGER_STATE_REGRESSION'
+ | 'LEDGER_WRITE_CONFLICT'
+ | 'LEDGER_CHECKPOINT_MISMATCH';
 
 export class DeletionLedgerError extends Error {
  readonly code: DeletionLedgerErrorCode;
@@ -72,10 +74,15 @@ export class DeletionLedgerError extends Error {
 }
 
 // Intentionally omits delete(): normal application and restore operations cannot remove tombstones.
-export interface DeletionLedgerStore {
- get(key: string): Promise<string | null>;
- put(key: string, value: string): Promise<void>;
+export type LedgerObject = { value: string; etag: string };
+
+export interface DeletionLedgerReader {
+ get(key: string): Promise<LedgerObject | null>;
  list(prefix: string): Promise<string[]>;
+}
+
+export interface DeletionLedgerStore extends DeletionLedgerReader {
+ put(key: string, value: string, expectedEtag: string | null): Promise<boolean>;
 }
 
 type TombstoneEnvelope = {
@@ -104,6 +111,8 @@ type ManifestDocument = {
 
 export type DerivedLedgerKeys = {
  encKey: CryptoKey;
+ encryptionKeyId: string;
+ decryptionKeys: ReadonlyMap<string, CryptoKey>;
  idKey: CryptoKey;
  macKey: CryptoKey;
  keyId: string;
@@ -115,7 +124,10 @@ export type VerifiedLedger = {
  keyId: string;
  tombstones: Map<string, DeletionTombstoneRecord>;
  unindexedValidTombstones: number;
+ manifestSha256: string;
 };
+
+export type LedgerKeyOptions = { forbiddenKey?: string; dataKeys?: string };
 
 export type CommitTombstoneInput = {
  userId: string;
@@ -154,6 +166,8 @@ const D1_STATES = new Set<string>(['pending', 'complete', 'manual_revoke']);
 
 const MANIFEST_KEY = 'manifest.json';
 const TOMBSTONE_PREFIX = 'tombstones/';
+const VERSION_PREFIX = 'versions/';
+const MAX_WRITE_ATTEMPTS = 8;
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const HEX_64 = /^[0-9a-f]{64}$/;
@@ -247,9 +261,22 @@ export function validateLedgerKey(rawKey: string | undefined, forbiddenKey?: str
  return bytes;
 }
 
-export function hasValidLedgerKey(rawKey: string | undefined, forbiddenKey?: string): boolean {
+function validateDataKeys(masterKey: string | undefined, options?: LedgerKeyOptions): Uint8Array[] {
+ const seen = new Set<string>();
+ return (options?.dataKeys?.split(',') ?? []).map(raw => {
+  const bytes = validateLedgerKey(raw, masterKey);
+  validateLedgerKey(raw, options?.forbiddenKey);
+  const encoded = toHex(bytes);
+  if (seen.has(encoded)) throw new DeletionLedgerError('LEDGER_KEY_REUSED', 'Deletion ledger data key is repeated.');
+  seen.add(encoded);
+  return bytes;
+ });
+}
+
+export function hasValidLedgerKey(rawKey: string | undefined, options?: LedgerKeyOptions): boolean {
  try {
-  validateLedgerKey(rawKey, forbiddenKey);
+  validateLedgerKey(rawKey, options?.forbiddenKey);
+  validateDataKeys(rawKey, options);
   return true;
  } catch {
   return false;
@@ -272,9 +299,10 @@ async function hkdfRaw(hkdfKey: CryptoKey, info: string): Promise<Uint8Array> {
 
 export async function deriveLedgerKeys(
  masterKey: string | undefined,
- forbiddenKey?: string
+ options?: LedgerKeyOptions
 ): Promise<DerivedLedgerKeys> {
- const masterBytes = validateLedgerKey(masterKey, forbiddenKey);
+ const masterBytes = validateLedgerKey(masterKey, options?.forbiddenKey);
+ const dataKeys = validateDataKeys(masterKey, options);
  const hkdfKey = await crypto.subtle.importKey('raw', masterBytes as BufferSource, 'HKDF', false, ['deriveBits']);
  const [encRaw, idRaw, macRaw, kidRaw] = await Promise.all([
   hkdfRaw(hkdfKey, 'roozama-deletion-ledger:v1:aes-256-gcm'),
@@ -287,7 +315,18 @@ export async function deriveLedgerKeys(
   crypto.subtle.importKey('raw', idRaw as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
   crypto.subtle.importKey('raw', macRaw as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
  ]);
- return { encKey, idKey, macKey, keyId: toHex(kidRaw).slice(0, 16) };
+ const keyId = toHex(kidRaw).slice(0, 16);
+ const rotated = await Promise.all(dataKeys.map(async bytes => {
+  const key = await crypto.subtle.importKey('raw', bytes as BufferSource, 'HKDF', false, ['deriveBits']);
+  const [enc, id] = await Promise.all([
+   hkdfRaw(key, 'roozama-deletion-ledger:v1:rotated-encryption'),
+   hkdfRaw(key, 'roozama-deletion-ledger:v1:rotated-key-id'),
+  ]);
+  const dataKey = await crypto.subtle.importKey('raw', enc as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return [toHex(id).slice(0, 16), dataKey] as const;
+ }));
+ const active = rotated[0] ?? [keyId, encKey];
+ return { encKey: active[1], encryptionKeyId: active[0], decryptionKeys: new Map([[keyId, encKey], ...rotated]), idKey, macKey, keyId };
 }
 
 export async function computeAccountToken(idKey: CryptoKey, userId: string): Promise<string> {
@@ -378,7 +417,7 @@ export async function encryptTombstone(
   );
   const envelope: TombstoneEnvelope = {
    v: 1,
-   kid: keys.keyId,
+   kid: keys.encryptionKeyId,
    accountToken: record.accountToken,
    iv: toBase64Url(iv),
    ct: toBase64Url(new Uint8Array(encrypted)),
@@ -416,8 +455,12 @@ export async function decryptTombstone(
   throw new DeletionLedgerError('LEDGER_RECORD_CORRUPTED', 'Tombstone envelope fields are invalid.');
  }
  const expectedKey = tombstoneObjectKey(env.accountToken);
- if (expectedKey !== expectedObjectKey) {
+ if (expectedKey !== expectedObjectKey && versionObjectKey(env.accountToken, await sha256Hex(rawJson)) !== expectedObjectKey) {
   throw new DeletionLedgerError('LEDGER_RECORD_TAMPERED', 'Tombstone object key does not match account token.');
+ }
+ const decryptionKey = keys.decryptionKeys.get(env.kid);
+ if (!decryptionKey) {
+  throw new DeletionLedgerError('LEDGER_DECRYPT_FAILED', 'Tombstone key ID does not match the configured key.');
  }
  let iv: Uint8Array;
  let ct: Uint8Array;
@@ -430,12 +473,12 @@ export async function decryptTombstone(
  if (iv.byteLength !== IV_BYTES || ct.byteLength <= 16) {
   throw new DeletionLedgerError('LEDGER_RECORD_CORRUPTED', 'Tombstone IV or ciphertext length is invalid.');
  }
- const aad = buildTombstoneAad(env.accountToken, expectedObjectKey);
+ const aad = buildTombstoneAad(env.accountToken, expectedKey);
  let plaintextBytes: ArrayBuffer;
  try {
   plaintextBytes = await crypto.subtle.decrypt(
    { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad as BufferSource, tagLength: 128 },
-   keys.encKey,
+   decryptionKey,
    ct as BufferSource
   );
  } catch {
@@ -492,7 +535,7 @@ async function parseAndVerifyManifest(
  const doc = parsed as Record<string, unknown>;
  if (
   doc.v !== 1 ||
-  typeof doc.kid !== 'string' ||
+  doc.kid !== keys.keyId ||
   !Number.isSafeInteger(doc.sequence) ||
   (doc.sequence as number) < 0 ||
   !Number.isSafeInteger(doc.updatedAt) ||
@@ -511,9 +554,9 @@ async function parseAndVerifyManifest(
   }
   const entry = value as Record<string, unknown>;
   if (
-   entry.key !== tombstoneObjectKey(token) ||
    typeof entry.sha256 !== 'string' ||
    !HEX_64.test(entry.sha256) ||
+   (entry.key !== tombstoneObjectKey(token) && entry.key !== versionObjectKey(token, entry.sha256)) ||
    typeof entry.state !== 'string' ||
    !COMMITTED_STATES.has(entry.state) ||
    !Number.isSafeInteger(entry.committedAt)
@@ -541,7 +584,11 @@ async function parseAndVerifyManifest(
  return { ...body, mac: doc.mac };
 }
 
-async function storeGet(store: DeletionLedgerStore, key: string): Promise<string | null> {
+function versionObjectKey(accountToken: string, hash: string): string {
+ return `${VERSION_PREFIX}${accountToken}/${hash}.json`;
+}
+
+async function storeGet(store: DeletionLedgerReader, key: string): Promise<LedgerObject | null> {
  try {
   return await store.get(key);
  } catch {
@@ -549,15 +596,15 @@ async function storeGet(store: DeletionLedgerStore, key: string): Promise<string
  }
 }
 
-async function storePut(store: DeletionLedgerStore, key: string, value: string): Promise<void> {
+async function storePut(store: DeletionLedgerStore, key: string, value: string, etag: string | null): Promise<boolean> {
  try {
-  await store.put(key, value);
+  return await store.put(key, value, etag);
  } catch {
   throw new DeletionLedgerError('LEDGER_STORAGE_UNAVAILABLE', 'Independent deletion ledger storage write failed.');
  }
 }
 
-async function storeList(store: DeletionLedgerStore, prefix: string): Promise<string[]> {
+async function storeList(store: DeletionLedgerReader, prefix: string): Promise<string[]> {
  try {
   return await store.list(prefix);
  } catch {
@@ -565,67 +612,93 @@ async function storeList(store: DeletionLedgerStore, prefix: string): Promise<st
  }
 }
 
-async function readOrInitManifest(
- store: DeletionLedgerStore,
- keys: DerivedLedgerKeys
-): Promise<ManifestDocument> {
- const raw = await storeGet(store, MANIFEST_KEY);
- if (raw === null) {
-  const existing = await storeList(store, TOMBSTONE_PREFIX);
-  if (existing.length > 0) {
-   throw new DeletionLedgerError(
-    'LEDGER_MANIFEST_MISSING',
-    'Ledger tombstones exist without an authenticated manifest.'
-   );
-  }
-  return { v: 1, kid: keys.keyId, sequence: 0, updatedAt: 0, entries: {}, mac: '' };
+async function serializeManifest(keys: DerivedLedgerKeys, body: Omit<ManifestDocument, 'mac'>): Promise<string> {
+ return JSON.stringify({ ...body, mac: await signManifest(keys.macKey, body) });
+}
+
+async function readIndexedRecord(
+ store: DeletionLedgerReader,
+ keys: DerivedLedgerKeys,
+ entry: ManifestEntry
+): Promise<DeletionTombstoneRecord> {
+ const object = await storeGet(store, entry.key);
+ if (!object) {
+  throw new DeletionLedgerError('LEDGER_RECORD_MISSING', 'Indexed deletion tombstone is missing.');
  }
- return parseAndVerifyManifest(keys, raw);
+ if (!constantTimeEqual(await sha256Hex(object.value), entry.sha256)) {
+  throw new DeletionLedgerError('LEDGER_RECORD_TAMPERED', 'Indexed deletion tombstone digest mismatch.');
+ }
+ const record = await decryptTombstone(keys, object.value, entry.key);
+ if (record.lifecycleState !== entry.state || record.committedAt !== entry.committedAt) {
+  throw new DeletionLedgerError('LEDGER_RECORD_TAMPERED', 'Deletion tombstone metadata diverged from manifest.');
+ }
+ return record;
+}
+
+async function readLegacyRecord(store: DeletionLedgerReader, keys: DerivedLedgerKeys, accountToken: string) {
+ const key = tombstoneObjectKey(accountToken);
+ const object = await storeGet(store, key);
+ return object ? decryptTombstone(keys, object.value, key) : null;
+}
+
+async function changeTombstone(
+ store: DeletionLedgerStore,
+ keys: DerivedLedgerKeys,
+ accountToken: string,
+ change: (existing: DeletionTombstoneRecord | null) => DeletionTombstoneRecord,
+ initialize: boolean
+) {
+ for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+  const head = await storeGet(store, MANIFEST_KEY);
+  if (!head) {
+   if (!initialize || (await storeList(store, TOMBSTONE_PREFIX)).length || (await storeList(store, VERSION_PREFIX)).length) {
+    // A concurrent initializer may already have published the manifest.
+    if (await storeGet(store, MANIFEST_KEY)) continue;
+    throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
+   }
+   const empty = await serializeManifest(keys, { v: 1, kid: keys.keyId, sequence: 0, updatedAt: 0, entries: {} });
+   await storePut(store, MANIFEST_KEY, empty, null);
+   continue;
+  }
+  const manifest = await parseAndVerifyManifest(keys, head.value);
+  const entry = manifest.entries[accountToken];
+  const existing = entry
+   ? await readIndexedRecord(store, keys, entry)
+   : await readLegacyRecord(store, keys, accountToken);
+  const record = change(existing);
+  if (entry && record === existing) return { record, created: false, sequence: manifest.sequence };
+
+  const ciphertext = await encryptTombstone(keys, record);
+  const sha256 = await sha256Hex(ciphertext);
+  const key = versionObjectKey(accountToken, sha256);
+  if (!await storePut(store, key, ciphertext, null)) continue;
+
+  const sequence = manifest.sequence + 1;
+  const next = await serializeManifest(keys, {
+   v: 1,
+   kid: keys.keyId,
+   sequence,
+   updatedAt: Math.max(manifest.updatedAt, record.updatedAt),
+   entries: {
+    ...manifest.entries,
+    [accountToken]: { key, sha256, state: record.lifecycleState, committedAt: record.committedAt },
+   },
+  });
+  // Only versions published by the manifest are committed. CAS losers leave harmless immutable objects.
+  if (await storePut(store, MANIFEST_KEY, next, head.etag)) return { record, created: !existing, sequence };
+ }
+ throw new DeletionLedgerError('LEDGER_WRITE_CONFLICT', 'Deletion ledger changed repeatedly. Retry the operation.');
 }
 
 export async function commitTombstone(
  store: DeletionLedgerStore,
  masterKey: string | undefined,
  input: CommitTombstoneInput,
- options?: { forbiddenKey?: string }
+ options?: LedgerKeyOptions
 ): Promise<{ record: DeletionTombstoneRecord; created: boolean; sequence: number }> {
- const keys = await deriveLedgerKeys(masterKey, options?.forbiddenKey);
+ const keys = await deriveLedgerKeys(masterKey, options);
  const accountToken = await computeAccountToken(keys.idKey, input.userId);
- const objectKey = tombstoneObjectKey(accountToken);
- const manifest = await readOrInitManifest(store, keys);
-
- const existingRaw = await storeGet(store, objectKey);
- if (existingRaw !== null) {
-  const existing = await decryptTombstone(keys, existingRaw, objectKey);
-  if (!manifest.entries[accountToken]) {
-   const nextEntries = {
-    ...manifest.entries,
-    [accountToken]: {
-     key: objectKey,
-     sha256: await sha256Hex(existingRaw),
-     state: existing.lifecycleState,
-     committedAt: existing.committedAt,
-    },
-   };
-   const nextBody: Omit<ManifestDocument, 'mac'> = {
-    v: 1,
-    kid: keys.keyId,
-    sequence: manifest.sequence + 1,
-    updatedAt: Math.max(manifest.updatedAt, input.committedAt),
-    entries: nextEntries,
-   };
-   const nextManifest: ManifestDocument = { ...nextBody, mac: await signManifest(keys.macKey, nextBody) };
-   await storePut(store, MANIFEST_KEY, JSON.stringify(nextManifest));
-   return { record: existing, created: false, sequence: nextManifest.sequence };
-  }
-  return { record: existing, created: false, sequence: manifest.sequence };
- }
-
- if (manifest.entries[accountToken]) {
-  throw new DeletionLedgerError('LEDGER_RECORD_MISSING', 'Manifest references a tombstone missing from storage.');
- }
-
- const record: DeletionTombstoneRecord = {
+ return changeTombstone(store, keys, accountToken, existing => existing ?? {
   version: 1,
   accountToken,
   receiptHash: input.receiptHash,
@@ -637,30 +710,7 @@ export async function commitTombstone(
   completedAt: null,
   externalCleanup: input.externalCleanup,
   recoveryMetadata: input.recoveryMetadata,
- };
- const ciphertext = await encryptTombstone(keys, record);
- // Write tombstone first so a crash before manifest update still preserves the committed tombstone.
- await storePut(store, objectKey, ciphertext);
-
- const nextEntries: Record<string, ManifestEntry> = {
-  ...manifest.entries,
-  [accountToken]: {
-   key: objectKey,
-   sha256: await sha256Hex(ciphertext),
-   state: record.lifecycleState,
-   committedAt: record.committedAt,
-  },
- };
- const nextBody: Omit<ManifestDocument, 'mac'> = {
-  v: 1,
-  kid: keys.keyId,
-  sequence: manifest.sequence + 1,
-  updatedAt: Math.max(manifest.updatedAt, input.committedAt),
-  entries: nextEntries,
- };
- const nextManifest: ManifestDocument = { ...nextBody, mac: await signManifest(keys.macKey, nextBody) };
- await storePut(store, MANIFEST_KEY, JSON.stringify(nextManifest));
- return { record, created: true, sequence: nextManifest.sequence };
+ }, true);
 }
 
 export async function advanceTombstoneState(
@@ -668,163 +718,111 @@ export async function advanceTombstoneState(
  masterKey: string | undefined,
  accountToken: string,
  update: AdvanceTombstoneInput,
- options?: { forbiddenKey?: string }
+ options?: LedgerKeyOptions
 ): Promise<DeletionTombstoneRecord> {
- const keys = await deriveLedgerKeys(masterKey, options?.forbiddenKey);
- const objectKey = tombstoneObjectKey(accountToken);
- const manifest = await readOrInitManifest(store, keys);
- const existingRaw = await storeGet(store, objectKey);
- if (existingRaw === null) {
-  throw new DeletionLedgerError('LEDGER_RECORD_MISSING', 'Cannot advance a missing tombstone.');
- }
- const existing = await decryptTombstone(keys, existingRaw, objectKey);
- assertValidLifecycleTransition(existing.lifecycleState, update.lifecycleState);
-
- const nextRecord: DeletionTombstoneRecord = {
-  ...existing,
-  lifecycleState: update.lifecycleState,
-  d1State: update.d1State,
-  updatedAt: Math.max(existing.updatedAt, update.updatedAt),
-  completedAt:
-   update.completedAt !== undefined
-    ? update.completedAt
-    : update.lifecycleState === 'deletion_completed'
-      ? Math.max(existing.updatedAt, update.updatedAt)
-      : existing.completedAt,
-  externalCleanup: {
-   ...existing.externalCleanup,
-   ...update.externalCleanup,
-  },
- };
- const ciphertext = await encryptTombstone(keys, nextRecord);
- await storePut(store, objectKey, ciphertext);
-
- const nextEntries: Record<string, ManifestEntry> = {
-  ...manifest.entries,
-  [accountToken]: {
-   key: objectKey,
-   sha256: await sha256Hex(ciphertext),
-   state: nextRecord.lifecycleState,
-   committedAt: nextRecord.committedAt,
-  },
- };
- const nextBody: Omit<ManifestDocument, 'mac'> = {
-  v: 1,
-  kid: keys.keyId,
-  sequence: manifest.sequence + 1,
-  updatedAt: Math.max(manifest.updatedAt, nextRecord.updatedAt),
-  entries: nextEntries,
- };
- const nextManifest: ManifestDocument = { ...nextBody, mac: await signManifest(keys.macKey, nextBody) };
- await storePut(store, MANIFEST_KEY, JSON.stringify(nextManifest));
- return nextRecord;
+ const keys = await deriveLedgerKeys(masterKey, options);
+ const { record } = await changeTombstone(store, keys, accountToken, existing => {
+  if (!existing) throw new DeletionLedgerError('LEDGER_RECORD_MISSING', 'Cannot advance a missing tombstone.');
+  assertValidLifecycleTransition(existing.lifecycleState, update.lifecycleState);
+  if (existing.lifecycleState === 'deletion_completed') {
+   if (existing.d1State !== update.d1State) {
+    throw new DeletionLedgerError('LEDGER_STATE_REGRESSION', 'Completed deletion outcome cannot change.');
+   }
+   return existing;
+  }
+  const updatedAt = Math.max(existing.updatedAt, update.updatedAt);
+  return {
+   ...existing,
+   lifecycleState: update.lifecycleState,
+   d1State: update.d1State,
+   updatedAt,
+   completedAt: update.lifecycleState === 'deletion_completed' ? update.completedAt ?? updatedAt : null,
+   externalCleanup: { ...existing.externalCleanup, ...update.externalCleanup },
+  };
+ }, false);
+ return record;
 }
 
 export async function readTombstoneForUser(
- store: DeletionLedgerStore,
+ store: DeletionLedgerReader,
  masterKey: string | undefined,
  userId: string,
- options?: { forbiddenKey?: string }
+ options?: LedgerKeyOptions
 ): Promise<DeletionTombstoneRecord | null> {
- const keys = await deriveLedgerKeys(masterKey, options?.forbiddenKey);
+ const keys = await deriveLedgerKeys(masterKey, options);
  const accountToken = await computeAccountToken(keys.idKey, userId);
- const objectKey = tombstoneObjectKey(accountToken);
- const raw = await storeGet(store, objectKey);
- if (raw === null) return null;
- return decryptTombstone(keys, raw, objectKey);
+ const head = await storeGet(store, MANIFEST_KEY);
+ if (!head) {
+  if ((await storeList(store, TOMBSTONE_PREFIX)).length || (await storeList(store, VERSION_PREFIX)).length) {
+   throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
+  }
+  return null;
+ }
+ const manifest = await parseAndVerifyManifest(keys, head.value);
+ const entry = manifest.entries[accountToken];
+ return entry ? readIndexedRecord(store, keys, entry) : readLegacyRecord(store, keys, accountToken);
 }
 
 export async function loadAndVerifyLedger(
- store: DeletionLedgerStore,
+ store: DeletionLedgerReader,
  masterKey: string | undefined,
- options?: { forbiddenKey?: string; allowUninitialized?: boolean }
+ options?: LedgerKeyOptions & { expectedManifestSha256?: string }
 ): Promise<VerifiedLedger> {
- const keys = await deriveLedgerKeys(masterKey, options?.forbiddenKey);
- const [rawManifest, listedKeys] = await Promise.all([
-  storeGet(store, MANIFEST_KEY),
-  storeList(store, TOMBSTONE_PREFIX),
- ]);
+ const keys = await deriveLedgerKeys(masterKey, options);
+ const head = await storeGet(store, MANIFEST_KEY);
+ if (!head) throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
 
- if (rawManifest === null) {
-  if (listedKeys.length > 0 || !options?.allowUninitialized) {
-   throw new DeletionLedgerError(
-    'LEDGER_MANIFEST_MISSING',
-    'Authenticated deletion ledger manifest is missing.'
-   );
-  }
-  return {
-   sequence: 0,
-   updatedAt: 0,
-   keyId: keys.keyId,
-   tombstones: new Map(),
-   unindexedValidTombstones: 0,
-  };
+ const manifestSha256 = await sha256Hex(head.value);
+ if (options?.expectedManifestSha256 !== undefined && !constantTimeEqual(manifestSha256, options.expectedManifestSha256)) {
+  throw new DeletionLedgerError('LEDGER_CHECKPOINT_MISMATCH', 'Ledger manifest does not match the independent restore checkpoint.');
  }
-
- const manifest = await parseAndVerifyManifest(keys, rawManifest);
+ const manifest = await parseAndVerifyManifest(keys, head.value);
  const tombstones = new Map<string, DeletionTombstoneRecord>();
- const indexedKeys = new Set<string>();
-
- for (const [accountToken, entry] of Object.entries(manifest.entries)) {
-  indexedKeys.add(entry.key);
-  const raw = await storeGet(store, entry.key);
-  if (raw === null) {
-   throw new DeletionLedgerError(
-    'LEDGER_RECORD_MISSING',
-    `Deletion tombstone missing for indexed entry ${accountToken.slice(0, 12)}.`
-   );
-  }
-  const actualHash = await sha256Hex(raw);
-  if (!constantTimeEqual(actualHash, entry.sha256)) {
-   throw new DeletionLedgerError(
-    'LEDGER_RECORD_TAMPERED',
-    `Deletion tombstone digest mismatch for ${accountToken.slice(0, 12)}.`
-   );
-  }
-  const decrypted = await decryptTombstone(keys, raw, entry.key);
-  if (decrypted.lifecycleState !== entry.state || decrypted.committedAt !== entry.committedAt) {
-   throw new DeletionLedgerError(
-    'LEDGER_RECORD_TAMPERED',
-    `Deletion tombstone metadata diverged from manifest for ${accountToken.slice(0, 12)}.`
-   );
-  }
-  tombstones.set(accountToken, decrypted);
+ for (const [token, entry] of Object.entries(manifest.entries)) {
+  tombstones.set(token, await readIndexedRecord(store, keys, entry));
  }
 
+ // Legacy ledger writes could leave a valid tombstone unindexed after an interruption.
  let unindexedValidTombstones = 0;
- for (const key of listedKeys) {
-  if (indexedKeys.has(key)) continue;
-  const raw = await storeGet(store, key);
-  if (raw === null) {
-   throw new DeletionLedgerError('LEDGER_RECORD_MISSING', `Listed tombstone disappeared during verification.`);
-  }
-  // Crash-recovery: accept only validly encrypted + AAD-bound tombstones committed right before a crash.
-  // Any corrupt or forged file fails closed.
-  const decrypted = await decryptTombstone(keys, raw, key);
-  tombstones.set(decrypted.accountToken, decrypted);
+ for (const key of await storeList(store, TOMBSTONE_PREFIX)) {
+  const token = key.slice(TOMBSTONE_PREFIX.length, -5);
+  if (tombstones.has(token) && key === tombstoneObjectKey(token)) continue;
+  const object = await storeGet(store, key);
+  if (!object) throw new DeletionLedgerError('LEDGER_RECORD_MISSING', 'Listed tombstone disappeared during verification.');
+  const record = await decryptTombstone(keys, object.value, key);
+  tombstones.set(record.accountToken, record);
   unindexedValidTombstones++;
  }
 
+ if ((await storeGet(store, MANIFEST_KEY))?.etag !== head.etag) {
+  throw new DeletionLedgerError('LEDGER_WRITE_CONFLICT', 'Ledger changed during verification. Retry with writers quiesced.');
+ }
  return {
   sequence: manifest.sequence,
   updatedAt: manifest.updatedAt,
   keyId: manifest.kid,
   tombstones,
   unindexedValidTombstones,
+  manifestSha256,
  };
 }
 
 export function createR2LedgerStore(bucket: R2Bucket): DeletionLedgerStore {
  return {
-  async get(key: string): Promise<string | null> {
+  async get(key: string): Promise<LedgerObject | null> {
    const object = await bucket.get(key);
    if (!object) return null;
-   return object.text();
+   return { value: await object.text(), etag: object.httpEtag };
   },
-  async put(key: string, value: string): Promise<void> {
-   await bucket.put(key, value, {
+  async put(key: string, value: string, expectedEtag: string | null): Promise<boolean> {
+   const onlyIf = expectedEtag === null
+    ? new Headers({ 'If-None-Match': '*' })
+    : new Headers({ 'If-Match': expectedEtag });
+   const result = await bucket.put(key, value, {
+    onlyIf,
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
    });
+   return result !== null;
   },
   async list(prefix: string): Promise<string[]> {
    const keys: string[] = [];
@@ -845,11 +843,14 @@ export function createMemoryLedgerStore(
  const rawMap = new Map<string, string>(Object.entries(initial));
  return {
   rawMap,
-  async get(key: string): Promise<string | null> {
-   return rawMap.has(key) ? rawMap.get(key)! : null;
+  async get(key: string): Promise<LedgerObject | null> {
+   const value = rawMap.get(key);
+   return value === undefined ? null : { value, etag: value };
   },
-  async put(key: string, value: string): Promise<void> {
+  async put(key: string, value: string, expectedEtag: string | null): Promise<boolean> {
+   if ((rawMap.get(key) ?? null) !== expectedEtag) return false;
    rawMap.set(key, value);
+   return true;
   },
   async list(prefix: string): Promise<string[]> {
    return Array.from(rawMap.keys())

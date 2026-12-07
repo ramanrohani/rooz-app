@@ -1,117 +1,37 @@
-# Roozama Staging — Account Deletion Recovery & Independent Ledger Runbook
+# Roozama staging account-deletion recovery
 
-This runbook documents the fail-closed D1 backup restoration procedure and the Cloudflare infrastructure required before enabling account deletion in Staging (`rooz-staging`).
+Account deletion defaults to disabled. This procedure applies to an isolated staging restore with migration 0011. Keep staging traffic and scheduled jobs quiesced throughout a restore.
 
-## Safety invariants
+## Commit and retry behavior
 
-- **Account deletion remains disabled by default** (`ACCOUNT_DELETION_ENABLED` must be omitted or `"false"` until the owner explicitly approves activation).
-- **Ledger-first commit**: `/api/account/delete` refuses to run unless `ACCOUNT_DELETION_ENABLED === "true"`, the independent encrypted ledger store (`DELETION_LEDGER_BUCKET`) is bound, and `DELETION_LEDGER_ENCRYPTION_KEY` is valid and distinct from `GOOGLE_TOKEN_ENCRYPTION_KEY`. If persisting the encrypted tombstone fails, D1 deletion does not proceed.
-- **No PII in the ledger**: tombstones use a non-reversible `accountToken = HMAC-SHA256(hkdf(masterKey, "account-token"), userId)` and AES-256-GCM encrypted minimal recovery metadata. No passwords, emails, OAuth tokens, or raw user IDs are stored in the ledger.
-- **Fail closed on restore**: if the ledger is unavailable, the key is wrong, a tombstone is missing, or the manifest/ciphertext fails authentication, restoration aborts and the database must stay offline.
+Password and session validation, confirmation, receipt reservation, session and reset-token invalidation, Couple Mode suspension, and pausing Telegram and Google Calendar share one D1 batch. A pending receipt with next_attempt=-1 identifies a confirmed request awaiting purge. Cron retries that work independently of the user's session. The D1 purge and transfer of encrypted Google cleanup material run together after the independent ledger accepts the tombstone. Pending Google cleanup is bounded. Terminal outcomes awaiting confirmation in the ledger have lease_until=-1 and are retried without repeating a provider action.
 
----
+The Worker writes a new ciphertext object under versions/ and conditionally publishes manifest.json using the ETag read with the manifest. A later writer can retry against the new ETag. An object written during an interrupted or losing write is outside the published manifest. Retain it under the same immutable prefix. Existing authenticated entries under tombstones/ remain readable.
 
-## Required Cloudflare Infrastructure (Not Yet Provisioned)
+## Storage and key custody
 
-Do not assume these resources exist. Provision them in the Staging Cloudflare account only with owner approval:
+Before activation, verify these controls in staging:
 
-### 1. Independent R2 Bucket for the Deletion Ledger
+- Keep the ledger bucket private and outside the D1 backup and rollback scope. Apply prefix retention locks to versions/ and any legacy tombstones/. Choose retention at least as long as the oldest D1 backup or export that could be restored. Keep manifest.json writable for conditional updates. Restrict bucket administration and access to lock and lifecycle rules. [Cloudflare R2 bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
+- Back up authenticated manifests and all referenced encrypted objects to a separately administered, write-protected destination. Keep a monotonic, authenticated record of the accepted manifest's exact SHA-256 digest outside both D1 and the source bucket. Coverage must extend through the last accepted deletion before any restore. Compare against that independent checkpoint before trusting a primary-bucket export. A periodic backup alone can leave a gap, and a manifest MAC proves integrity but cannot establish freshness.
+- Escrow DELETION_LEDGER_ENCRYPTION_KEY and all retained DELETION_LEDGER_DATA_KEYS under separate access controls from the bucket and D1 backups. Verify an escrow recovery by decrypting a copy of the ledger with provider traffic disabled.
+- DELETION_LEDGER_ENCRYPTION_KEY is the stable identity and manifest authentication root. To rotate data encryption, prepend a fresh, distinct 32-byte key to the comma-separated DELETION_LEDGER_DATA_KEYS Worker secret. Existing ciphertext keeps its original key ID. Retain previous keys for all current records and retained backups that reference them. Deploy readers with the full key ring before resuming writes. Changing the root changes account tokens, so root replacement requires a separately reviewed migration with the original root available.
+- If any required key is lost, recover the exact key from escrow and reverify the independent checkpoint and ciphertext. Keep the snapshot offline if escrow recovery fails. The ciphertext and pseudonymous account tokens cannot be recovered with replacement keys.
 
-Create a dedicated R2 bucket outside D1 and outside D1 backup/Time Travel rollback scope:
+## Offline restore
 
-```bash
-npx wrangler r2 bucket create rooz-staging-deletion-ledger
-```
+1. Quiesce all staging writers and provider jobs. Keep the restored database offline. Apply the expected schema to the isolated copy, including 0011.
+2. Select the latest trusted independent checkpoint covering every accepted deletion. Export manifest.json and its referenced versions/ and tombstones/ objects to a private local directory. Preserve the original bytes. Obtain the SHA-256 digest from the independent checkpoint record.
+3. Load the escrowed ledger keys into the recovery process's environment and run:
 
-Recommended bucket controls:
-- Keep the bucket private (no public access / no custom domain).
-- Restrict Worker IAM / API token permissions so normal application code only reads/writes tombstones and never deletes objects.
-- Enable R2 Object Lock / retention or periodic cross-account backup of the encrypted bucket if supported on the Cloudflare plan.
-
-### 2. Dedicated Encryption Key Secret
-
-Generate a 32-byte (256-bit) cryptographically random key **separate from `GOOGLE_TOKEN_ENCRYPTION_KEY`** and store it as a Cloudflare Worker secret (and in the owner's offline password manager / KMS for disaster recovery):
-
-```bash
-# Generate 32-byte hex key locally (do not commit or log):
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-
-# Set as Staging Worker secret:
-npx wrangler secret put DELETION_LEDGER_ENCRYPTION_KEY --config deployment/wrangler.staging.json
-```
-
-### 3. Wrangler Staging Configuration (After Bucket Provisioning & Owner Approval)
-
-Add the R2 binding to `deployment/wrangler.staging.json`:
-
-```json
-"r2_buckets": [
-  {
-    "binding": "DELETION_LEDGER_BUCKET",
-    "bucket_name": "rooz-staging-deletion-ledger"
-  }
-]
-```
-
-And add `"DELETION_LEDGER_ENCRYPTION_KEY"` to `secrets.required` in `deployment/wrangler.staging.json`, updating `deployment/check-staging.mjs` to require that exact bucket binding and secret.
-
-Keep `"ACCOUNT_DELETION_ENABLED": "false"` (or unset) until:
-1. Migration `0011_account_deletion.sql` has been explicitly approved and applied to `rooz-staging`.
-2. `rooz-staging-deletion-ledger` and `DELETION_LEDGER_ENCRYPTION_KEY` are provisioned and verified via `/health` (`deletionLedgerReady: true`).
-3. An isolated backup-and-restore drill has passed.
-4. The owner explicitly approves setting `ACCOUNT_DELETION_ENABLED = "true"`.
-
----
-
-## Documented D1 Backup Restoration Procedure (Fail-Closed)
-
-Never restore an older D1 backup directly onto a live Worker serving normal users.
-
-### Step 1: Keep the application unavailable to normal users
-
-Set `MAINTENANCE_MODE=true` on `rooz-staging` (which returns `503` with `Retry-After: 300` for all user/API routes, returns `503 STAGING_MAINTENANCE_MODE` on `/health`, and pauses all Cron jobs).
-
-### Step 2: Restore the selected D1 backup to an isolated offline copy
-
-Restore the chosen D1 Time Travel bookmark or SQLite backup into an isolated offline SQLite file (e.g. `restored-staging.sqlite`) without exposing it to live traffic. Ensure schema migration `0011_account_deletion.sql` is present on the restored snapshot.
-
-### Step 3: Load the independent encrypted deletion ledger
-
-Download the `manifest.json` and `tombstones/*.json` objects from `rooz-staging-deletion-ledger` into a local read-only directory (e.g. `./ledger-snapshot/`).
-
-### Step 4: Authenticate the ledger, reapply tombstones, and invalidate all sessions
-
-Run the recovery scrubber with `DELETION_LEDGER_ENCRYPTION_KEY` in the environment (never as a CLI argument):
-
-```bash
-DELETION_LEDGER_ENCRYPTION_KEY="<secret-from-kms>" \
+~~~bash
 node deployment/scrub-restored-staging-accounts.mjs \
   --isolated-staging-snapshot ./restored-staging.sqlite \
-  --encrypted-ledger-dir ./ledger-snapshot
-```
+  --encrypted-ledger-dir ./ledger-snapshot \
+  --checkpoint-sha256 "$TRUSTED_MANIFEST_SHA256"
+~~~
 
-What the scrubber enforces:
-1. Authenticates `manifest.json` HMAC-SHA256 using HKDF-derived `macKey`.
-2. Verifies every indexed tombstone exists, matches its SHA-256 digest, and decrypts with AES-256-GCM + AAD (`roozama-deletion-ledger:v1:<accountToken>:<objectKey>`).
-3. Recovers any validly encrypted & AAD-bound crash-orphaned tombstones; fails closed on any tampered, forged, corrupted, or missing object.
-4. Matches non-reversible `accountToken`s against all candidate user IDs in the restored database and replays full atomic account deletion (without calling Google or Telegram).
-5. **Invalidates all restored sessions** (`DELETE FROM mu_sessions`).
-6. Verifies `resurrectedAccounts === 0`, `remainingSessions === 0`, and `PRAGMA foreign_key_check === ok`.
+4. Require zero resurrected accounts, zero remaining sessions, and a passing SQLite foreign-key check. Verify the preserved active-user count. The scrubber replays each match in a D1-compatible transaction, strips pending provider cleanup credentials, and makes no Google or Telegram calls. If verification fails at any point, keep the snapshot offline. Resolve any legacy unindexed tombstones against the source ledger before trusting a checkpoint.
+5. Promote a verified snapshot only through the separately authorized staging release procedure.
 
-### Step 5: Verify before re-enabling access
-
-Before removing maintenance mode, confirm all of the following on the scrubbed snapshot:
-- Deleted accounts have zero rows in `mu_users`, `mu_sessions`, `mu_members`, `mu_records`, `mu_gcal_connections`, `mu_telegram` and cannot authenticate.
-- All restored sessions are invalidated (`SELECT count(*) FROM mu_sessions` = `0`).
-- Deleted accounts cannot access old personal data or Couple Mode data.
-- Active users and their independent/valid data remain intact (`preservedActiveUsers` matches expected count).
-- `PRAGMA foreign_key_check` returns zero violations.
-
-### Step 6: Re-enable application access
-
-Only after every verification above succeeds:
-1. Promote/import the verified scrubbed database into `rooz-staging`.
-2. Disable `MAINTENANCE_MODE` (`MAINTENANCE_MODE=false`).
-3. Verify `/health` returns `200`.
-
-If any step fails or the ledger cannot be verified, **abort and keep `MAINTENANCE_MODE=true`**.
+The legacy JSON export path is available for pre-ledger records. It requires an independently established SHA-256 digest of the exact export and the same completeness verification. An empty or unauthenticated primary bucket listing cannot establish a restore checkpoint.

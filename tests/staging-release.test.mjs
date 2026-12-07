@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -62,7 +63,8 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
    applyDeletion(sql);
   }finally{sql.close()}
   writeFileSync(ledger,JSON.stringify([{user_id:deleted,receipt_hash:'d'.repeat(64),deleted_at:1800000000000}]));
-  const scrub=spawnSync(process.execPath,['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',backup,ledger],{encoding:'utf8'});
+  const digest=createHash('sha256').update(readFileSync(ledger)).digest('hex');
+  const scrub=spawnSync(process.execPath,['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',backup,ledger,'--checkpoint-sha256',digest],{encoding:'utf8'});
   assert.equal(scrub.status,0,scrub.stderr);
   const result=new DatabaseSync(backup,{readOnly:true});
   try{

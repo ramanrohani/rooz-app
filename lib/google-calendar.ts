@@ -270,7 +270,7 @@ async function getValidAccessToken(
   const lockNow = Date.now();
   const claim = await db
    .prepare(
-    'UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<?'
+    "UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<? AND status<>'disconnected'"
    )
    .bind(lockOwner, lockNow + REFRESH_LEASE_MS, connectionId, lockNow)
    .run();
@@ -283,7 +283,7 @@ async function getValidAccessToken(
      .prepare('SELECT * FROM mu_gcal_connections WHERE id=?')
      .bind(connectionId)
      .first<any>();
-    if (!latest) throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل پیدا نشد.');
+    if (!latest || latest.status === 'disconnected') throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل پیدا نشد.');
     if (latest.status === 'reauth_required') {
      throw new GoogleApiError(401, 'REAUTH_REQUIRED', latest.last_error_message || 'نیاز به اتصال مجدد تقویم گوگل است.');
     }
@@ -1523,7 +1523,7 @@ export async function flushConnectionOutbox(
   const claimNow = Date.now();
   const claim = await db
    .prepare(
-    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<?"
+    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<? AND EXISTS(SELECT 1 FROM mu_gcal_connections c WHERE c.id=mu_gcal_outbox.connection_id AND c.status IN ('connected','error') AND c.sync_enabled=1)"
    )
    .bind(leaseOwner, claimNow + OUTBOX_LEASE_MS, claimNow, row.id, claimNow)
    .run();
@@ -1586,7 +1586,7 @@ export async function runConnectionSync(
  const lockOwner = randomToken().slice(0, 24);
  const now = Date.now();
  const claim = await db
-  .prepare('UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<?')
+  .prepare("UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<? AND status<>'disconnected' AND sync_enabled=1")
   .bind(lockOwner, now + SYNC_LEASE_MS, connectionId, now)
   .run();
  if (!claim.meta.changes) {
@@ -2550,8 +2550,11 @@ export async function googleCalendarRequest(
   const expiresInSec = Math.max(60, Number(tokenData.expires_in || 3600));
   const connId = existingConn?.id || crypto.randomUUID();
 
-  if (existingConn) {
-   await env.DB.prepare(
+  // A consumed OAuth state can outlive its session while Google responds.
+  const activeSession = 'EXISTS(SELECT 1 FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?)';
+  const sessionParams = [consumed.session_hash, user.id, now] as const;
+  const saved = existingConn
+   ? await env.DB.prepare(
     `UPDATE mu_gcal_connections SET
       google_account_email=CASE WHEN ?<>'' THEN ? ELSE google_account_email END,
       google_account_label=CASE WHEN ?<>'' THEN ? ELSE google_account_label END,
@@ -2565,7 +2568,7 @@ export async function googleCalendarRequest(
       last_error_message='',
       last_error_at=NULL,
       updated_at=?
-     WHERE id=? AND user_id=?`
+     WHERE id=? AND user_id=? AND ${activeSession}`
    )
     .bind(
      discoveredEmail,
@@ -2578,17 +2581,19 @@ export async function googleCalendarRequest(
      grantedScopeStr,
      now,
      connId,
-     user.id
+     user.id,
+     ...sessionParams
     )
-    .run();
-  } else {
-   // Initial safe defaults: sync_mode='import_only', sync_enabled=0, auto_sync=0, export_calendar_id=NULL.
-   await env.DB.prepare(
+    .run()
+   : await env.DB.prepare(
     `INSERT INTO mu_gcal_connections(id, user_id, google_account_email, google_account_label, access_token_enc, refresh_token_enc, token_expires_at, granted_scopes, status, status_reason, sync_mode, sync_enabled, auto_sync, export_calendar_id, export_goal_sessions, connected_at, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'connected', '', 'import_only', 0, 0, NULL, 0, ?, ?)`
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'connected', '', 'import_only', 0, 0, NULL, 0, ?, ? WHERE ${activeSession}`
    )
-    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now)
+    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now, ...sessionParams)
     .run();
+  if (!saved.meta.changes) {
+   await revokeGoogleTokenBestEffort(String(tokenData.access_token));
+   return safeSettingsRedirect(env, 'session_expired');
   }
 
   for (const item of calItems) {

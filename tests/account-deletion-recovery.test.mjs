@@ -127,7 +127,7 @@ test('ledger storage failure prevents account deletion from proceeding',async t=
  t.after(()=>sql.close());
  const cookies=await seedScenario(sql);
  const failingStore={
-  async get(){return null},
+  async get(){throw Error('simulated R2 outage')},
   async put(){throw Error('simulated R2 outage')},
   async list(){return []},
  };
@@ -155,7 +155,7 @@ test('encryption/decryption failures, tampering, missing records, and state regr
  // Weak all-zero key rejected
  await assert.rejects(api.deriveLedgerKeys('0'.repeat(64)),err=>err.code==='LEDGER_KEY_WEAK');
  // Reused key rejected
- await assert.rejects(api.deriveLedgerKeys(key1,key1),err=>err.code==='LEDGER_KEY_REUSED');
+ await assert.rejects(api.deriveLedgerKeys(key1,{forbiddenKey:key1}),err=>err.code==='LEDGER_KEY_REUSED');
 
  const committed=await api.commitTombstone(store,key1,{
   userId:'u-del',
@@ -197,7 +197,7 @@ test('encryption/decryption failures, tampering, missing records, and state regr
 
  // Tampered ciphertext detected
  const tamperedStore=api.createMemoryLedgerStore(store.dump());
- const objKey=api.tombstoneObjectKey(committed.record.accountToken);
+ const objKey=JSON.parse(store.rawMap.get('manifest.json')).entries[committed.record.accountToken].key;
  const parsed=JSON.parse(tamperedStore.rawMap.get(objKey));
  parsed.ct=parsed.ct.slice(0,-2)+(parsed.ct.endsWith('AA')?'BB':'AA');
  tamperedStore.rawMap.set(objKey,JSON.stringify(parsed));
@@ -220,7 +220,7 @@ test('encryption/decryption failures, tampering, missing records, and state regr
  // Missing manifest when tombstones exist detected
  const noManifestStore=api.createMemoryLedgerStore(store.dump());
  noManifestStore.rawMap.delete('manifest.json');
- await assert.rejects(api.loadAndVerifyLedger(noManifestStore,key1,{allowUninitialized:true}),err=>err.code==='LEDGER_MANIFEST_MISSING');
+ await assert.rejects(api.loadAndVerifyLedger(noManifestStore,key1),err=>err.code==='LEDGER_MANIFEST_MISSING');
 
  // Forged unindexed tombstone file fails closed
  const forgedStore=api.createMemoryLedgerStore(store.dump());
@@ -228,7 +228,7 @@ test('encryption/decryption failures, tampering, missing records, and state regr
  await assert.rejects(api.loadAndVerifyLedger(forgedStore,key1),err=>err.code==='LEDGER_DECRYPT_FAILED'||err.code==='LEDGER_RECORD_CORRUPTED');
 });
 
-test('interrupted deletion is recoverable, duplicate requests are idempotent, and tombstones block auth',async t=>{
+test('interrupted D1 purge fences the account, Telegram and Couple Mode until scheduled retry',async t=>{
  let failPurge=true;
  const {sql,db}=database({
   onWrite(query){
@@ -248,23 +248,16 @@ test('interrupted deletion is recoverable, duplicate requests are idempotent, an
  };
  const receipt=api.randomToken();
 
- // First attempt commits tombstone then fails mid-D1 purge
- await assert.rejects(
-  api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase,receipt}),env),
-  /simulated mid-transaction interruption/
- );
- const afterCrash=await api.readTombstoneForUser(ledgerStore,ledgerKey,'u-del');
- assert.ok(afterCrash);
- assert.equal(afterCrash.lifecycleState,'tombstone_committed');
+ const first=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase,receipt}),env);
+ assert.equal(first.status,202);
+ assert.equal((await first.json()).lifecycleState,'deletion_pending');
+ assert.equal(await api.currentUser(cookies['u-del'],env),null);
+ assert.equal(await api.coupleFor(env,'u-partner'),null);
+ assert.equal(sql.prepare("SELECT chat_id FROM mu_telegram WHERE user_id='u-del'").get().chat_id,null);
+ assert.equal((await api.readTombstoneForUser(ledgerStore,ledgerKey,'u-del')).lifecycleState,'tombstone_committed');
 
- // Retry succeeds idempotently using the same committed tombstone
  failPurge=false;
- const retry=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase,receipt}),env);
- assert.equal(retry.status,200);
- const retryBody=await retry.json();
- assert.equal(retryBody.state,'complete');
- assert.equal(retryBody.lifecycleState,'deletion_completed');
- assert.equal(retryBody.receipt,receipt);
+ await api.runAccountDeletionCleanup(env);
 
  // Duplicate request after completion cannot proceed (session invalidated -> 401)
  const dup=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase,receipt}),env);
@@ -326,10 +319,12 @@ test('full D1 backup restoration drill with CLI scrubber prevents resurrection, 
   assert.equal(beforeScrub.prepare('SELECT count(*) AS n FROM mu_sessions').get().n,3);
   beforeScrub.close();
 
+  const checkpoint=await api.digest(ledgerStore.rawMap.get('manifest.json'));
+
   // 5. Run the CLI recovery scrubber against the restored snapshot using the encrypted ledger
   const runScrub=()=>spawnSync(
    process.execPath,
-   ['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',restoredDbPath,'--encrypted-ledger-dir',ledgerDir],
+   ['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',restoredDbPath,'--encrypted-ledger-dir',ledgerDir,'--checkpoint-sha256',checkpoint],
    {encoding:'utf8',env:{...process.env,DELETION_LEDGER_ENCRYPTION_KEY:ledgerKey,GOOGLE_TOKEN_ENCRYPTION_KEY:gcalKey}}
   );
   const firstRun=runScrub();
@@ -408,7 +403,7 @@ test('full D1 backup restoration drill with CLI scrubber prevents resurrection, 
   // 8. Scrubber fails closed with wrong key
   const badKeyRun=spawnSync(
    process.execPath,
-   ['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',restoredDbPath,'--encrypted-ledger-dir',ledgerDir],
+   ['deployment/scrub-restored-staging-accounts.mjs','--isolated-staging-snapshot',restoredDbPath,'--encrypted-ledger-dir',ledgerDir,'--checkpoint-sha256',checkpoint],
    {encoding:'utf8',env:{...process.env,DELETION_LEDGER_ENCRYPTION_KEY:randomKey()}}
   );
   assert.notEqual(badKeyRun.status,0);
@@ -434,4 +429,177 @@ test('maintenance mode blocks user traffic and scheduled jobs during recovery',a
  t.mock.method(console,'info',event=>infoEvents.push(event));
  await api.worker.scheduled({},env,ctx);
  assert.equal(infoEvents.some(e=>e?.event==='scheduled_skipped_maintenance'),true);
+});
+
+
+function deletionInput(userId,receiptHash){
+ return {
+  userId,receiptHash,requestedAt:1,committedAt:2,d1State:'pending',
+  externalCleanup:{googleCalendar:'not_connected',telegram:'not_connected'},
+  recoveryMetadata:{schemaVersion:'0011',purgeVersion:'v1',hadCoupleSpace:false,hadGoogleCalendar:false,hadTelegram:false},
+ };
+}
+
+test('concurrent first commits and state advances preserve each account and the canonical receipt',async()=>{
+ const store=api.createMemoryLedgerStore();
+ const key=randomKey();
+ const [first,other,duplicate]=await Promise.all([
+  api.commitTombstone(store,key,deletionInput('first','1'.repeat(64))),
+  api.commitTombstone(store,key,deletionInput('other','2'.repeat(64))),
+  api.commitTombstone(store,key,deletionInput('first','3'.repeat(64))),
+ ]);
+ assert.equal(Number(first.created)+Number(duplicate.created),1);
+ assert.equal(first.record.receiptHash,duplicate.record.receiptHash);
+ const complete={lifecycleState:'deletion_completed',d1State:'complete',updatedAt:3};
+ await Promise.all([
+  api.advanceTombstoneState(store,key,first.record.accountToken,complete),
+  api.advanceTombstoneState(store,key,other.record.accountToken,complete),
+ ]);
+ const verified=await api.loadAndVerifyLedger(store,key);
+ assert.equal(verified.sequence,4);
+ assert.equal(verified.tombstones.size,2);
+ assert.ok([...verified.tombstones.values()].every(record=>record.lifecycleState==='deletion_completed'));
+ await assert.rejects(api.advanceTombstoneState(store,key,first.record.accountToken,{...complete,d1State:'manual_revoke'}),
+  {code:'LEDGER_STATE_REGRESSION'});
+});
+
+test('failed conditional publication leaves the last committed record usable and staged writes invisible',async t=>{
+ const store=api.createMemoryLedgerStore();
+ const key=randomKey();
+ const input=deletionInput('first','1'.repeat(64));
+ const {record}=await api.commitTombstone(store,key,input);
+ const original=store.put;
+ const put=t.mock.method(store,'put',async(key,value,etag)=>{
+  if(key==='manifest.json')throw Error('lost connection before publication');
+  return original(key,value,etag);
+ });
+ await assert.rejects(api.advanceTombstoneState(store,key,record.accountToken,{
+  lifecycleState:'deletion_completed',d1State:'complete',updatedAt:3,
+ }),{code:'LEDGER_STORAGE_UNAVAILABLE'});
+ assert.equal((await api.loadAndVerifyLedger(store,key)).tombstones.get(record.accountToken).lifecycleState,'tombstone_committed');
+ put.mock.restore();
+ await api.advanceTombstoneState(store,key,record.accountToken,{lifecycleState:'deletion_completed',d1State:'complete',updatedAt:4});
+ assert.equal((await api.loadAndVerifyLedger(store,key)).sequence,2);
+});
+
+test('restore rejects a correctly authenticated older manifest before mutating SQLite',async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ await seedScenario(sql);
+ const key=randomKey();
+ const store=api.createMemoryLedgerStore();
+ await api.commitTombstone(store,key,deletionInput('u-active','1'.repeat(64)));
+ const stale=api.createMemoryLedgerStore(store.dump());
+ await api.commitTombstone(store,key,deletionInput('u-del','2'.repeat(64)));
+ const {manifestSha256}=await api.loadAndVerifyLedger(store,key);
+ assert.equal((await api.loadAndVerifyLedger(stale,key)).tombstones.size,1);
+ await assert.rejects(api.replayLedgerDeletions(db,stale,key,{expectedManifestSha256:manifestSha256}),{code:'LEDGER_CHECKPOINT_MISMATCH'});
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM mu_users').get().n,3);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM mu_sessions').get().n,3);
+});
+
+test('R2 adapter forwards atomic conditions, handles rejected writes and follows list cursors',async()=>{
+ const objects=new Map();
+ const checks=[];
+ const store=api.createR2LedgerStore({
+  async get(key){return objects.get(key)??null},
+  async put(key,value,{onlyIf}){
+   const existing=objects.get(key);
+   checks.push([onlyIf.get('If-None-Match'),onlyIf.get('If-Match')]);
+   if(existing ? onlyIf.get('If-Match')!==existing.httpEtag : onlyIf.get('If-None-Match')!=='*')return null;
+   const object={httpEtag:'"'+value+'"',text:async()=>value};
+   objects.set(key,object);
+   return object;
+  },
+  async list({prefix,cursor}){
+   assert.equal(prefix,'versions/');
+   return cursor?{objects:[{key:'versions/2'}],truncated:false}
+    :{objects:[{key:'versions/1'}],truncated:true,cursor:'opaque'};
+  },
+ });
+ assert.equal(await store.get('manifest.json'),null);
+ assert.equal(await store.put('manifest.json','first',null),true);
+ assert.equal(await store.put('manifest.json','ignored',null),false);
+ const {etag}=await store.get('manifest.json');
+ assert.equal(await store.put('manifest.json','second',etag),true);
+ assert.equal(await store.put('manifest.json','ignored',etag),false);
+ assert.deepEqual(checks,[['*',null],['*',null],[null,'"first"'],[null,'"first"']]);
+ assert.deepEqual(await store.list('versions/'),['versions/1','versions/2']);
+});
+
+test('data key rotation preserves identity and verifies mixed generations with escrowed keys',async()=>{
+ const store=api.createMemoryLedgerStore();
+ const root=randomKey(),previous=randomKey(),active=randomKey();
+ const initial=await api.commitTombstone(store,root,deletionInput('legacy','1'.repeat(64)));
+ const first=await api.commitTombstone(store,root,deletionInput('first','2'.repeat(64)),{dataKeys:previous});
+ const options={dataKeys:active+','+previous};
+ const completed=await api.advanceTombstoneState(store,root,first.record.accountToken,{
+  lifecycleState:'deletion_completed',d1State:'complete',updatedAt:3,
+ },options);
+ assert.equal(completed.accountToken,first.record.accountToken);
+ const second=await api.commitTombstone(store,root,deletionInput('second','3'.repeat(64)),options);
+ const verified=await api.loadAndVerifyLedger(store,root,options);
+ assert.equal(verified.tombstones.get(initial.record.accountToken).receiptHash,'1'.repeat(64));
+ assert.equal(verified.tombstones.get(second.record.accountToken).receiptHash,'3'.repeat(64));
+ await assert.rejects(api.loadAndVerifyLedger(store,root,{dataKeys:previous}),{code:'LEDGER_DECRYPT_FAILED'});
+ await assert.rejects(api.loadAndVerifyLedger(store,randomKey(),options),{code:'LEDGER_MANIFEST_TAMPERED'});
+ await assert.rejects(api.loadAndVerifyLedger(store,root,{dataKeys:root}),{code:'LEDGER_KEY_REUSED'});
+ await assert.rejects(api.loadAndVerifyLedger(store,root,{dataKeys:active+','+active}),{code:'LEDGER_KEY_REUSED'});
+});
+
+
+test('Cron retries publication and the terminal ledger update without reopening the account',async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const cookies=await seedScenario(sql);
+ const store=api.createMemoryLedgerStore();
+ const original=store.put;
+ let stage='initial';
+ t.mock.method(store,'put',async(key,value,etag)=>{
+  if(key==='manifest.json'&&(stage==='initial'||(stage==='terminal'&&value.includes('deletion_completed')))){
+   throw Error('ledger publication unavailable');
+  }
+  return original(key,value,etag);
+ });
+ const key=randomKey();
+ const env={DB:db,ACCOUNT_DELETION_ENABLED:'true',DELETION_LEDGER_STORE:store,DELETION_LEDGER_ENCRYPTION_KEY:key};
+ const receipt=api.randomToken();
+ const response=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase,receipt}),env);
+ assert.equal(response.status,202);
+ assert.equal((await response.json()).receipt,receipt);
+ assert.equal(await api.currentUser(cookies['u-del'],env),null);
+ assert.equal(await api.readTombstoneForUser(store,key,'u-del'),null);
+ const status=await api.accountDataRequest(new Request(origin+'/api/account/deletion-status',{
+  method:'POST',headers:{Origin:origin},body:JSON.stringify({receipt}),
+ }),env);
+ assert.deepEqual(await status.json(),{state:'pending',lifecycleState:'deletion_pending'});
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_users WHERE id='u-del'").get().n,1);
+
+ stage='terminal';
+ await api.runAccountDeletionCleanup(env);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_users WHERE id='u-del'").get().n,0);
+ assert.equal(sql.prepare("SELECT lease_until FROM mu_account_deletions WHERE user_id='u-del'").get().lease_until,-1);
+ assert.equal((await api.readTombstoneForUser(store,key,'u-del')).lifecycleState,'tombstone_committed');
+
+ stage='ready';
+ await api.runAccountDeletionCleanup(env);
+ assert.equal(sql.prepare("SELECT lease_until FROM mu_account_deletions WHERE user_id='u-del'").get().lease_until,0);
+ assert.equal((await api.readTombstoneForUser(store,key,'u-del')).lifecycleState,'deletion_completed');
+});
+
+test('conditional write conflicts are bounded and never report a commit',async()=>{
+ const store=api.createMemoryLedgerStore();
+ const original=store.put;
+ let rejected=0;
+ store.put=async(key,value,etag)=>{
+  if(key==='manifest.json'&&etag!==null){
+   rejected++;
+   return false;
+  }
+  return original(key,value,etag);
+ };
+ const key=randomKey();
+ await assert.rejects(api.commitTombstone(store,key,deletionInput('first','1'.repeat(64))),{code:'LEDGER_WRITE_CONFLICT'});
+ assert.ok(rejected>1&&rejected<=8);
+ assert.equal((await api.loadAndVerifyLedger(store,key)).tombstones.size,0);
 });

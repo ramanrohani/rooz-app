@@ -1,9 +1,8 @@
-import {currentUser,digest,passwordValid,randomToken,rateLimit,readBody,reply,sessionCookie,type MultiEnv} from './multiuser-auth';
+import {currentUser,digest,passwordValid,randomToken,rateLimit,readBody,reply,sessionCookie,sessionToken,type MultiEnv} from './multiuser-auth';
 import {cleanupDeletedGoogleAccount} from './google-calendar';
 import {recordStagingFailure} from './staging-monitoring';
- import {
+import {
  advanceTombstoneState,
- assertValidLifecycleTransition,
  commitTombstone,
  computeAccountToken,
  createR2LedgerStore,
@@ -11,10 +10,12 @@ import {recordStagingFailure} from './staging-monitoring';
  deriveLedgerKeys,
  hasValidLedgerKey,
  loadAndVerifyLedger,
+ readTombstoneForUser,
  type CommittedLifecycleState,
  type D1DeletionState,
  type DeletionLedgerStore,
- type DeletionLifecycleState,
+ type DeletionLedgerReader,
+ type LedgerKeyOptions,
 } from './account-deletion-ledger';
 
 const confirmation='حذف حساب';
@@ -26,8 +27,12 @@ export function resolveDeletionLedgerStore(env:MultiEnv):DeletionLedgerStore|nul
  return null;
 }
 
+function ledgerKeyOptions(env:MultiEnv):LedgerKeyOptions{
+ return {forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY,dataKeys:env.DELETION_LEDGER_DATA_KEYS};
+}
+
 export function isDeletionLedgerConfigured(env:MultiEnv):boolean{
- return Boolean(resolveDeletionLedgerStore(env))&&hasValidLedgerKey(env.DELETION_LEDGER_ENCRYPTION_KEY,env.GOOGLE_TOKEN_ENCRYPTION_KEY);
+ return Boolean(resolveDeletionLedgerStore(env))&&hasValidLedgerKey(env.DELETION_LEDGER_ENCRYPTION_KEY,ledgerKeyOptions(env));
 }
 
 export function checkAccountDeletionReadiness(env:MultiEnv):{
@@ -86,7 +91,7 @@ async function personalExport(db:D1Database,userId:string){
 // Run only after inserting the matching receipt, in the same transaction.
 function purgeStatements(db:D1Database,userId:string,receiptHash:string){
  const make=(sql:string)=>db.prepare(sql).bind(userId,receiptHash);
- const gate='EXISTS(SELECT 1 FROM mu_account_deletions WHERE user_id=?1 AND receipt_hash=?2)';
+ const gate='EXISTS(SELECT 1 FROM mu_account_deletions WHERE user_id=?1 AND receipt_hash=?2 AND next_attempt>=0)';
  const pairs="SELECT space_id FROM mu_members WHERE user_id=?1 AND kind='couple'";
  const solo="SELECT space_id FROM mu_members WHERE user_id=?1 AND kind='solo'";
  return [
@@ -124,42 +129,53 @@ function purgeStatements(db:D1Database,userId:string,receiptHash:string){
  ];
 }
 
-async function inspectDeletionContext(db:D1Database,userId:string,userPassword:string,sessionHash:string,now:number){
- const row=await db.prepare(`SELECT
-  EXISTS(SELECT 1 FROM mu_users u WHERE u.id=?1 AND u.password=?2 AND u.verified=1) AS user_valid,
-  EXISTS(SELECT 1 FROM mu_sessions s WHERE s.user_id=?1 AND s.hash=?3 AND s.expires>?4) AS session_valid,
-  EXISTS(SELECT 1 FROM mu_gcal_connections active WHERE active.user_id=?1 AND (active.sync_lock_until>?4 OR active.refresh_lock_until>?4)) AS gcal_locked,
-  EXISTS(SELECT 1 FROM mu_gcal_outbox active WHERE active.user_id=?1 AND active.status='processing' AND active.lease_until>?4) AS outbox_locked,
-  EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=?1 AND m.kind='couple') AS had_couple,
-  EXISTS(SELECT 1 FROM mu_gcal_connections c WHERE c.user_id=?1) AS had_gcal,
-  EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=?1 AND t.chat_id IS NOT NULL) AS had_telegram`).bind(userId,userPassword,sessionHash,now).first<{
-  user_valid:number;
-  session_valid:number;
-  gcal_locked:number;
-  outbox_locked:number;
-  had_couple:number;
-  had_gcal:number;
-  had_telegram:number;
- }>();
- return row;
+// A pending receipt with next_attempt=-1 records confirmation before the ledger and purge.
+const CONFIRMED_INTENT = -1;
+const googleIdle = ` NOT EXISTS(SELECT 1 FROM mu_gcal_connections active
+ WHERE active.user_id=u.id AND (active.sync_lock_until>?3 OR active.refresh_lock_until>?3))
+ AND NOT EXISTS(SELECT 1 FROM mu_gcal_outbox active
+ WHERE active.user_id=u.id AND active.status='processing' AND active.lease_until>?3)`;
+
+type ConfirmedIntent={user_id:string;receipt_hash:string;deleted_at:number};
+
+async function reserveDeletion(db:D1Database,user:{id:string;password:string},sessionHash:string,receiptHash:string){
+ const now=Date.now();
+ const reserve=db.prepare(` INSERT INTO mu_account_deletions(user_id,receipt_hash,deleted_at,state,next_attempt,channels)
+  SELECT u.id,?2,?3,'pending',?6,
+   json_object('hadTelegram',EXISTS(SELECT 1 FROM mu_telegram WHERE user_id=u.id AND chat_id IS NOT NULL))
+  FROM mu_users u
+  WHERE u.id=?1 AND u.password=?4 AND u.verified=1 AND ${googleIdle}
+   AND EXISTS(SELECT 1 FROM mu_sessions WHERE user_id=u.id AND hash=?5 AND expires>?3)
+  ON CONFLICT DO NOTHING`).bind(user.id,receiptHash,now,user.password,sessionHash,CONFIRMED_INTENT);
+ const confirmed='EXISTS(SELECT 1 FROM mu_account_deletions WHERE user_id=?1 AND receipt_hash=?2 AND next_attempt=?3)';
+ const pause=(sql:string)=>db.prepare(sql).bind(user.id,receiptHash,CONFIRMED_INTENT);
+ const [result]=await db.batch([
+  reserve,
+  pause(` UPDATE mu_gcal_connections SET status='disconnected',sync_enabled=0,auto_sync=0 WHERE user_id=?1 AND ${confirmed}`),
+  pause(` UPDATE mu_telegram SET chat_id=NULL,link_hash=NULL,link_expires=NULL WHERE user_id=?1 AND ${confirmed}`),
+  pause(` UPDATE mu_spaces SET active=0 WHERE id IN (SELECT space_id FROM mu_members WHERE user_id=?1 AND kind='couple') AND ${confirmed}`),
+  pause(` DELETE FROM mu_gcal_oauth_states WHERE user_id=?1 AND ${confirmed}`),
+  pause(` DELETE FROM mu_tokens WHERE user_id=?1 AND ${confirmed}`),
+  pause(` DELETE FROM mu_sessions WHERE user_id=?1 AND ${confirmed}`),
+ ]);
+ return result.meta.changes?{user_id:user.id,receipt_hash:receiptHash,deleted_at:now}:null;
 }
 
-async function deleteAccount(db:D1Database, user:{id:string;password:string}, sessionHash:string,receiptHash:string,now=Date.now()){
- const first=db.prepare(`INSERT INTO mu_account_deletions(user_id,receipt_hash,deleted_at,state,access_token_enc,refresh_token_enc,channels,next_attempt)
-  SELECT u.id,?2,?3,CASE WHEN c.id IS NULL THEN 'complete' ELSE 'pending' END,
-   COALESCE(c.access_token_enc,''),COALESCE(c.refresh_token_enc,''),
-   COALESCE((SELECT json_group_array(json_object('id',channel_id,'resourceId',resource_id))
-    FROM mu_gcal_watch_channels WHERE user_id=u.id AND status='active' AND expiration>?3),'[]'),?3
-  FROM mu_users u LEFT JOIN mu_gcal_connections c ON c.user_id=u.id
-  WHERE u.id=?1 AND u.password=?4 AND u.verified=1
-   AND EXISTS(SELECT 1 FROM mu_sessions WHERE user_id=u.id AND hash=?5 AND expires>?3)
-   AND NOT EXISTS(SELECT 1 FROM mu_gcal_connections active
-    WHERE active.user_id=u.id AND (active.sync_lock_until>?3 OR active.refresh_lock_until>?3))
-   AND NOT EXISTS(SELECT 1 FROM mu_gcal_outbox active
-    WHERE active.user_id=u.id AND active.status='processing' AND active.lease_until>?3)
-  ON CONFLICT(user_id) DO NOTHING`).bind(user.id,receiptHash,now,user.password,sessionHash);
- const results=await db.batch([first,...purgeStatements(db,user.id,receiptHash)]);
- return !!results[0].meta.changes;
+async function purgeConfirmedDeletion(db:D1Database,intent:ConfirmedIntent,now:number){
+ const finalize=db.prepare(` UPDATE mu_account_deletions AS d SET
+  state=CASE WHEN EXISTS(SELECT 1 FROM mu_gcal_connections WHERE user_id=d.user_id) THEN 'pending' ELSE 'complete' END,
+  access_token_enc=COALESCE((SELECT access_token_enc FROM mu_gcal_connections WHERE user_id=d.user_id),''),
+  refresh_token_enc=COALESCE((SELECT refresh_token_enc FROM mu_gcal_connections WHERE user_id=d.user_id),''),
+  channels=(SELECT json_group_array(json_object('id',channel_id,'resourceId',resource_id))
+   FROM mu_gcal_watch_channels WHERE user_id=d.user_id AND status='active' AND expiration>?3),
+  deleted_at=?3,next_attempt=?3,
+  lease_until=CASE WHEN EXISTS(SELECT 1 FROM mu_gcal_connections WHERE user_id=d.user_id) THEN 0 ELSE -1 END
+  WHERE user_id=?1 AND receipt_hash=?2 AND next_attempt=${CONFIRMED_INTENT}
+   AND EXISTS(SELECT 1 FROM mu_users u WHERE u.id=d.user_id AND ${googleIdle})`)
+  .bind(intent.user_id,intent.receipt_hash,now);
+ await db.batch([finalize,...purgeStatements(db,intent.user_id,intent.receipt_hash)]);
+ return db.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
+  .bind(intent.user_id,intent.receipt_hash).first<{state:D1DeletionState;next_attempt:number}>();
 }
 
 // For an isolated restore snapshot only. It never uses restored provider secrets.
@@ -167,7 +183,7 @@ export async function replayAccountDeletion(db:D1Database,row:{user_id:string;re
  const first=db.prepare(`INSERT INTO mu_account_deletions(user_id,receipt_hash,deleted_at,state)
   VALUES(?,?,?,'manual_revoke') ON CONFLICT(user_id) DO UPDATE SET
   receipt_hash=excluded.receipt_hash,deleted_at=excluded.deleted_at,state='manual_revoke',
-  access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0`)
+  access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0,next_attempt=0`)
   .bind(row.user_id,row.receipt_hash,row.deleted_at);
  await db.batch([first,...purgeStatements(db,row.user_id,row.receipt_hash)]);
 }
@@ -188,6 +204,11 @@ const RESTORE_CANDIDATE_QUERIES=[
  'SELECT DISTINCT user_id AS uid FROM mu_gcal_connections',
  'SELECT DISTINCT user_id AS uid FROM mu_tokens',
  'SELECT DISTINCT owner AS uid FROM mu_invites',
+ 'SELECT DISTINCT accepted_by AS uid FROM mu_invites',
+ 'SELECT user_id AS uid FROM mu_account_deletions',
+ 'SELECT DISTINCT created_by AS uid FROM mu_goal_sessions',
+ 'SELECT DISTINCT user_id AS uid FROM mu_goal_notifications',
+ 'SELECT DISTINCT user_id AS uid FROM mu_goal_rejections',
 ] as const;
 
 export type LedgerRestoreReport={
@@ -206,12 +227,18 @@ export type LedgerRestoreReport={
 // snapshot, invalidates all restored sessions, and verifies zero resurrected accounts remain.
 export async function replayLedgerDeletions(
  db:D1Database,
- store:DeletionLedgerStore,
+ store:DeletionLedgerReader,
  masterKey:string|undefined,
- options?:{forbiddenKey?:string;allowUninitialized?:boolean}
+ options:LedgerKeyOptions & {expectedManifestSha256:string}
 ):Promise<LedgerRestoreReport>{
+ if(!/^[a-f0-9]{64}$/.test(options?.expectedManifestSha256)){
+  throw new DeletionLedgerError('LEDGER_CHECKPOINT_MISMATCH','An independent manifest digest is required for restore.');
+ }
  const verified=await loadAndVerifyLedger(store,masterKey,options);
- const keys=await deriveLedgerKeys(masterKey,options?.forbiddenKey);
+ if(verified.unindexedValidTombstones){
+  throw new DeletionLedgerError('LEDGER_CHECKPOINT_MISMATCH','Reconcile legacy unindexed tombstones before restoring.');
+ }
+ const keys=await deriveLedgerKeys(masterKey,options);
  const candidates=new Set<string>();
  for(const query of RESTORE_CANDIDATE_QUERIES){
   const rows=await db.prepare(query).all<{uid:string|null}>();
@@ -231,7 +258,11 @@ export async function replayLedgerDeletions(
   await replayAccountDeletion(db,{user_id:item.userId,receipt_hash:item.receiptHash,deleted_at:item.committedAt});
  }
  // Requirement 3.6: revoke or invalidate all restored sessions during recovery.
- const sessionSweep=await db.prepare('DELETE FROM mu_sessions').run();
+ const [sessionSweep]=await db.batch([
+  db.prepare('DELETE FROM mu_sessions'),
+  db.prepare(`UPDATE mu_account_deletions SET state=CASE WHEN state='pending' THEN 'manual_revoke' ELSE state END,
+   access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE next_attempt>=0`),
+ ]);
  const invalidatedSessions=Number(sessionSweep.meta.changes||0);
 
  // Post-restore verification: ensure zero deleted accounts or sessions remain.
@@ -265,33 +296,87 @@ export async function replayLedgerDeletions(
  };
 }
 
-async function advanceLedgerForCompletedCleanup(env:MultiEnv,userId:string,finalD1State:'complete'|'manual_revoke'){
+async function advanceLedgerFromD1(env:MultiEnv,userId:string,state:D1DeletionState,googleCalendar?:'revoked'|'manual_revoke'){
  const store=resolveDeletionLedgerStore(env);
- if(!store||!hasValidLedgerKey(env.DELETION_LEDGER_ENCRYPTION_KEY,env.GOOGLE_TOKEN_ENCRYPTION_KEY))return;
+ if(!store||!hasValidLedgerKey(env.DELETION_LEDGER_ENCRYPTION_KEY,ledgerKeyOptions(env)))return false;
  try{
-  const keys=await deriveLedgerKeys(env.DELETION_LEDGER_ENCRYPTION_KEY,env.GOOGLE_TOKEN_ENCRYPTION_KEY);
+  const keys=await deriveLedgerKeys(env.DELETION_LEDGER_ENCRYPTION_KEY,ledgerKeyOptions(env));
   const accountToken=await computeAccountToken(keys.idKey,userId);
   await advanceTombstoneState(store,env.DELETION_LEDGER_ENCRYPTION_KEY,accountToken,{
-   lifecycleState:'deletion_completed',
-   d1State:finalD1State,
-   updatedAt:Date.now(),
-   completedAt:Date.now(),
-   externalCleanup:{googleCalendar:finalD1State==='complete'?'revoked':'manual_revoke'},
-  },{forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY});
+   lifecycleState:lifecycleForD1State(state),d1State:state,updatedAt:Date.now(),
+   externalCleanup:googleCalendar?{googleCalendar}:undefined,
+  },ledgerKeyOptions(env));
+  return true;
  }catch{
   recordStagingFailure('account_deletion_ledger_advance_failed');
+  return false;
  }
+}
+
+async function completeConfirmedDeletion(env:MultiEnv,store:DeletionLedgerStore,intent:ConfirmedIntent){
+ const ctx=await env.DB.prepare(` SELECT
+  EXISTS(SELECT 1 FROM mu_members WHERE user_id=?1 AND kind='couple') AS had_couple,
+  EXISTS(SELECT 1 FROM mu_gcal_connections WHERE user_id=?1) AS had_gcal,
+  COALESCE((SELECT json_extract(channels,'$.hadTelegram') FROM mu_account_deletions WHERE user_id=?1),0) AS had_telegram`)
+  .bind(intent.user_id).first<{had_couple:number;had_gcal:number;had_telegram:number}>();
+ if(!ctx)throw new Error('Deletion context unavailable.');
+ const {record}=await commitTombstone(store,env.DELETION_LEDGER_ENCRYPTION_KEY,{
+  userId:intent.user_id,receiptHash:intent.receipt_hash,
+  requestedAt:intent.deleted_at,committedAt:Date.now(),d1State:'pending',
+  externalCleanup:{googleCalendar:ctx.had_gcal?'pending':'not_connected',telegram:ctx.had_telegram?'disconnected':'not_connected'},
+  recoveryMetadata:{
+   schemaVersion:'0011',purgeVersion:'v1',
+   hadCoupleSpace:Boolean(ctx.had_couple),hadGoogleCalendar:Boolean(ctx.had_gcal),hadTelegram:Boolean(ctx.had_telegram),
+  },
+ },ledgerKeyOptions(env));
+ if(record.receiptHash!==intent.receipt_hash){
+  throw new DeletionLedgerError('LEDGER_RECORD_TAMPERED','Confirmed receipt differs from the committed deletion receipt.');
+ }
+ const row=await purgeConfirmedDeletion(env.DB,intent,Date.now());
+ if(!row||row.next_attempt===CONFIRMED_INTENT)return null;
+ const advanced=row.state==='pending'
+  ? await advanceLedgerFromD1(env,intent.user_id,row.state)
+  : await reconcileTerminalDeletion(env,{user_id:intent.user_id,state:row.state,attempts:0});
+ return {state:row.state,lifecycleState:advanced?lifecycleForD1State(row.state):'tombstone_committed'};
+}
+
+async function resumeConfirmedDeletions(env:MultiEnv){
+ const store=resolveDeletionLedgerStore(env);
+ if(!store||!hasValidLedgerKey(env.DELETION_LEDGER_ENCRYPTION_KEY,ledgerKeyOptions(env)))return;
+ const intents=await env.DB.prepare(` SELECT user_id,receipt_hash,deleted_at FROM mu_account_deletions
+  WHERE next_attempt=${CONFIRMED_INTENT} ORDER BY lease_until,user_id LIMIT 10`).all<ConfirmedIntent>();
+ for(const intent of intents.results){
+  try{
+   await completeConfirmedDeletion(env,store,intent);
+  }catch{
+   recordStagingFailure('account_deletion_ledger_failed');
+  }
+  await env.DB.prepare('UPDATE mu_account_deletions SET lease_until=? WHERE user_id=? AND next_attempt=?')
+   .bind(Date.now(),intent.user_id,CONFIRMED_INTENT).run();
+ }
+}
+
+type TerminalDeletion={user_id:string;state:'complete'|'manual_revoke';attempts:number};
+async function reconcileTerminalDeletion(env:MultiEnv,row:TerminalDeletion){
+ const google=row.state==='manual_revoke'?'manual_revoke':row.attempts>0?'revoked':undefined;
+ if(!await advanceLedgerFromD1(env,row.user_id,row.state,google))return false;
+ await env.DB.prepare('UPDATE mu_account_deletions SET lease_until=0 WHERE user_id=? AND lease_until=-1 AND state=?')
+  .bind(row.user_id,row.state).run();
+ return true;
 }
 
 type CleanupJob={user_id:string;access_token_enc:string;refresh_token_enc:string;channels:string;attempts:number;deleted_at:number};
 export async function runAccountDeletionCleanup(env:MultiEnv){
+ await resumeConfirmedDeletions(env);
  const db=env.DB,now=Date.now();
- const expired=await db.prepare("UPDATE mu_account_deletions SET state='manual_revoke',access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE state='pending' AND deleted_at<=? AND lease_until<=? RETURNING user_id").bind(now-3600000,now).all<{user_id:string}>();
- for(const row of expired.results)await advanceLedgerForCompletedCleanup(env,row.user_id,'manual_revoke');
+ await db.prepare("UPDATE mu_account_deletions SET state='manual_revoke',access_token_enc='',refresh_token_enc='',channels='[]',lease_until=-1 WHERE state='pending' AND next_attempt>=0 AND deleted_at<=? AND lease_until<=?")
+  .bind(now-3600000,now).run();
+ const terminal=await db.prepare("SELECT user_id,state,attempts FROM mu_account_deletions WHERE state IN ('complete','manual_revoke') AND lease_until=-1 ORDER BY deleted_at,user_id LIMIT 10").all<TerminalDeletion>();
+ for(const row of terminal.results)await reconcileTerminalDeletion(env,row);
  for(let i=0;i<2;i++){
   const lease=Date.now()+120000;
   const job=await db.prepare(`UPDATE mu_account_deletions SET lease_until=?,attempts=attempts+1 WHERE user_id=(
-   SELECT user_id FROM mu_account_deletions WHERE state='pending' AND next_attempt<=? AND lease_until<=? ORDER BY next_attempt LIMIT 1
+   SELECT user_id FROM mu_account_deletions WHERE state='pending' AND next_attempt>=0 AND next_attempt<=? AND lease_until<=? ORDER BY next_attempt LIMIT 1
   ) RETURNING user_id,access_token_enc,refresh_token_enc,channels,attempts,deleted_at`).bind(lease,now,now).first<CleanupJob>();
   if(!job)break;
   const done=await cleanupDeletedGoogleAccount(env,job).catch(()=>false);
@@ -299,8 +384,8 @@ export async function runAccountDeletionCleanup(env:MultiEnv){
   const finished=done||job.attempts>=3||job.deleted_at<=Date.now()-3600000;
   if(finished){
    const finalState:'complete'|'manual_revoke'=done?'complete':'manual_revoke';
-   await db.prepare("UPDATE mu_account_deletions SET state=?,access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE user_id=? AND lease_until=?").bind(finalState,job.user_id,lease).run();
-   await advanceLedgerForCompletedCleanup(env,job.user_id,finalState);
+   const result=await db.prepare("UPDATE mu_account_deletions SET state=?,access_token_enc='',refresh_token_enc='',channels='[]',lease_until=-1 WHERE user_id=? AND lease_until=?").bind(finalState,job.user_id,lease).run();
+   if(result.meta.changes)await reconcileTerminalDeletion(env,{...job,state:finalState});
   }
   else await db.prepare('UPDATE mu_account_deletions SET lease_until=0,next_attempt=? WHERE user_id=? AND lease_until=?').bind(Date.now()+job.attempts*60000,job.user_id,lease).run();
  }
@@ -312,8 +397,8 @@ export async function accountDataRequest(req:Request,env:MultiEnv,background?:{w
  const body=await readBody(req,2048);
  if(url.pathname==='/api/account/deletion-status'){
   if(typeof body?.receipt!=='string'||!/^[a-f0-9]{64}$/.test(body.receipt))return reply({error:'رسید نامعتبر است.'},400);
-  const result=await env.DB.prepare('SELECT state FROM mu_account_deletions WHERE receipt_hash=?').bind(await digest(body.receipt)).first<{state:D1DeletionState}>();
-  return result?reply({state:result.state,lifecycleState:lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
+  const result=await env.DB.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE receipt_hash=?').bind(await digest(body.receipt)).first<{state:D1DeletionState;next_attempt:number}>();
+  return result?reply({state:result.state,lifecycleState:result.next_attempt===CONFIRMED_INTENT?'deletion_pending':lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
  }
  if(!['/api/account/export','/api/account/delete'].includes(url.pathname))return reply({error:'مسیر پیدا نشد.'},404);
  if(url.pathname.endsWith('/delete')){
@@ -331,10 +416,6 @@ export async function accountDataRequest(req:Request,env:MultiEnv,background?:{w
  if(!user)return reply({error:'دوباره وارد حساب شو.'},401);
  if(!await rateLimit(env,'account-data:'+user.id,5,900000))return reply({error:'تعداد تلاش‌ها زیاد است. کمی بعد دوباره امتحان کن.'},429);
 
- // Enforce lifecycle progression: requested -> awaiting_confirmation
- let lifecycle:DeletionLifecycleState='requested';
- assertValidLifecycleTransition(null,lifecycle);
-
  if(url.pathname.endsWith('/export')){
   if(typeof body?.password!=='string'||!body.password||body.password.length>128||!await passwordValid(body.password,user.password)){
    return reply({error:'رمز عبور درست نیست.'},403);
@@ -345,94 +426,34 @@ export async function accountDataRequest(req:Request,env:MultiEnv,background?:{w
   return reply(data,200,{'Content-Disposition':'attachment; filename="roozama-data.json"','X-Content-Type-Options':'nosniff'});
  }
 
- assertValidLifecycleTransition(lifecycle,'awaiting_confirmation');
- lifecycle='awaiting_confirmation';
  if(body?.confirmation!==confirmation)return reply({error:'عبارت تأیید حذف را دقیق وارد کن.'},400);
  if(typeof body?.password!=='string'||!body.password||body.password.length>128||!await passwordValid(body.password,user.password)){
   return reply({error:'رمز عبور درست نیست.'},403);
  }
 
- const token=cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1)||'';
+ const token=sessionToken(cookie)??'';
  if(body?.receipt!==undefined&&(typeof body.receipt!=='string'||!/^[a-f0-9]{64}$/.test(body.receipt)))return reply({error:'رسید نامعتبر است.'},400);
  const receipt:string=body?.receipt||randomToken(),receiptHash=await digest(receipt);
  const sessionHash=await digest(token);
- const requestedAt=Date.now();
-
- // Lifecycle: deletion_pending (pre-flight lock and context validation)
- assertValidLifecycleTransition(lifecycle,'deletion_pending');
- lifecycle='deletion_pending';
- const ctx=await inspectDeletionContext(env.DB,user.id,user.password,sessionHash,requestedAt);
- if(!ctx||!ctx.user_valid||!ctx.session_valid||ctx.gcal_locked||ctx.outbox_locked){
-  return reply({error:'حذف شروع نشد. اگر همگام‌سازی در جریان است، کمی بعد دوباره تلاش کن.'},409);
- }
-
- // Lifecycle: tombstone_committed (independent encrypted ledger MUST succeed before D1 deletion proceeds)
- assertValidLifecycleTransition(lifecycle,'tombstone_committed');
  const ledgerStore=resolveDeletionLedgerStore(env);
- if(!ledgerStore){
-  recordStagingFailure('account_deletion_ledger_unavailable');
-  return reply({error:'دفتر مستقل حذف حساب آماده نیست. حذف حساب انجام نشد.',code:'DELETION_LEDGER_UNAVAILABLE'},503);
- }
- let committed;
+ if(!ledgerStore)return reply({error:'دفتر مستقل حذف حساب آماده نیست.',code:'DELETION_LEDGER_UNAVAILABLE'},503);
  try{
-  committed=await commitTombstone(
-   ledgerStore,
-   env.DELETION_LEDGER_ENCRYPTION_KEY,
-   {
-    userId:user.id,
-    receiptHash,
-    requestedAt,
-    committedAt:Date.now(),
-    d1State:ctx.had_gcal?'pending':'complete',
-    externalCleanup:{
-     googleCalendar:ctx.had_gcal?'pending':'not_connected',
-     telegram:ctx.had_telegram?'disconnected':'not_connected',
-    },
-    recoveryMetadata:{
-     schemaVersion:'0011',
-     purgeVersion:'v1',
-     hadCoupleSpace:Boolean(ctx.had_couple),
-     hadGoogleCalendar:Boolean(ctx.had_gcal),
-     hadTelegram:Boolean(ctx.had_telegram),
-    },
-   },
-   {forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY}
-  );
-  lifecycle='tombstone_committed';
+  const existing=await readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,user.id,ledgerKeyOptions(env));
+  if(existing&&existing.receiptHash!==receiptHash)return reply({error:'رسید نامعتبر است.'},409);
  }catch(error){
   recordStagingFailure('account_deletion_ledger_failed');
   const code=error instanceof DeletionLedgerError?error.code:'LEDGER_STORAGE_UNAVAILABLE';
-  return reply({error:'ثبت حذف در دفتر مستقل انجام نشد. حساب شما تغییر نکرد.',code},503);
+  return reply({error:'دفتر مستقل حذف حساب آماده نیست.',code},503);
  }
-
- const canonicalReceiptHash=committed.record.receiptHash;
- const purged=await deleteAccount(env.DB,user,sessionHash,canonicalReceiptHash,committed.record.committedAt);
- if(!purged){
-  return reply({error:'حذف شروع نشد. اگر همگام‌سازی در جریان است، کمی بعد دوباره تلاش کن.'},409);
- }
-
- const result=await env.DB.prepare('SELECT state FROM mu_account_deletions WHERE receipt_hash=?').bind(canonicalReceiptHash).first<{state:D1DeletionState}>();
- const finalD1State:D1DeletionState=result?.state||'pending';
- const nextLifecycle=lifecycleForD1State(finalD1State);
- assertValidLifecycleTransition(lifecycle,nextLifecycle);
+ const intent=await reserveDeletion(env.DB,user,sessionHash,receiptHash);
+ if(!intent)return reply({error:'حذف شروع نشد. اگر همگام‌سازی در جریان است، کمی بعد دوباره تلاش کن.'},409);
+ let result;
  try{
-  await advanceTombstoneState(
-   ledgerStore,
-   env.DELETION_LEDGER_ENCRYPTION_KEY,
-   committed.record.accountToken,
-   {
-    lifecycleState:nextLifecycle,
-    d1State:finalD1State,
-    updatedAt:Date.now(),
-    completedAt:nextLifecycle==='deletion_completed'?Date.now():null,
-   },
-   {forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY}
-  );
-  lifecycle=nextLifecycle;
+  result=await completeConfirmedDeletion(env,ledgerStore,intent);
  }catch{
-  recordStagingFailure('account_deletion_ledger_advance_failed');
+  recordStagingFailure('account_deletion_ledger_failed');
  }
-
- if(finalD1State==='pending')background?.waitUntil(runAccountDeletionCleanup(env).catch(()=>console.warn('Account cleanup will retry')));
- return reply({state:finalD1State,lifecycleState:lifecycle,receipt},finalD1State==='complete'?200:202,{'Set-Cookie':cookieCleared});
+ if(!result||result.state==='pending')background?.waitUntil(runAccountDeletionCleanup(env).catch(()=>recordStagingFailure('account_cleanup_retry')));
+ return reply({receipt,...(result??{state:'pending',lifecycleState:'deletion_pending'})},
+  result?.state==='complete'?200:202,{'Set-Cookie':cookieCleared});
 }

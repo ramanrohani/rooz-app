@@ -1,17 +1,21 @@
 import {existsSync,readdirSync,readFileSync,statSync} from 'node:fs';
 import {dirname,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHash,timingSafeEqual} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {build} from 'esbuild';
 
 const args=process.argv.slice(2);
-const usage='Usage: node deployment/scrub-restored-staging-accounts.mjs --isolated-staging-snapshot SNAPSHOT.sqlite (--encrypted-ledger-dir LEDGER_DIR | LEDGER.json) [--allow-empty-ledger]';
+const usage='Usage: node deployment/scrub-restored-staging-accounts.mjs --isolated-staging-snapshot SNAPSHOT.sqlite (--encrypted-ledger-dir LEDGER_DIR | LEDGER.json) --checkpoint-sha256 SHA256';
 
 if(args[0]!=='--isolated-staging-snapshot'||!args[1]||!statSync(args[1]).isFile()){
  throw Error(usage);
 }
 const snapshot=args[1];
-const allowEmpty=args.includes('--allow-empty-ledger');
+const checkpointIndex=args.indexOf('--checkpoint-sha256');
+const expectedManifestSha256=checkpointIndex>=0?args[checkpointIndex+1]:'';
+if(!/^[a-f0-9]{64}$/.test(expectedManifestSha256))throw Error(usage);
+const sha256=value=>createHash('sha256').update(value).digest('hex');
 const encryptedFlagIndex=args.indexOf('--encrypted-ledger-dir');
 const encryptedLedgerDir=encryptedFlagIndex!==-1?args[encryptedFlagIndex+1]:null;
 const legacyLedgerPath=encryptedFlagIndex===-1?args[2]:null;
@@ -56,10 +60,8 @@ function createReadOnlyDirectoryLedgerStore(baseDir){
   async get(key){
    const target=safePath(key);
    if(!existsSync(target)||!statSync(target).isFile())return null;
-   return readFileSync(target,'utf8');
-  },
-  async put(){
-   throw Error('Recovery CLI opens the independent deletion ledger in read-only mode.');
+   const value=readFileSync(target,'utf8');
+   return {value,etag:sha256(value)};
   },
   async list(prefix){
    return walk(resolvedBase,prefix);
@@ -104,7 +106,8 @@ try{
   const store=createReadOnlyDirectoryLedgerStore(encryptedLedgerDir);
   const report=await replayLedgerDeletions(db,store,masterKey,{
    forbiddenKey:process.env.GOOGLE_TOKEN_ENCRYPTION_KEY,
-   allowUninitialized:allowEmpty,
+   expectedManifestSha256,
+   dataKeys:process.env.DELETION_LEDGER_DATA_KEYS,
   });
   if(sql.prepare('PRAGMA foreign_key_check').get()){
    throw Error('Restore foreign_key_check failed. Keep the snapshot offline.');
@@ -116,7 +119,11 @@ try{
    foreignKeyCheck:'ok',
   }));
  }else{
-  const input=JSON.parse(readFileSync(legacyLedgerPath,'utf8'));
+  const legacy=readFileSync(legacyLedgerPath);
+  if(!timingSafeEqual(Buffer.from(sha256(legacy)),Buffer.from(expectedManifestSha256))){
+   throw Error('Legacy export does not match the independent restore checkpoint.');
+  }
+  const input=JSON.parse(legacy.toString('utf8'));
   const rows=Array.isArray(input)&&Array.isArray(input[0]?.results)?input[0].results:input;
   if(!Array.isArray(rows)||!rows.every(r=>/^[0-9a-f-]{36}$/i.test(r?.user_id)&&/^[0-9a-f]{64}$/.test(r?.receipt_hash)&&Number.isSafeInteger(r?.deleted_at))){
    throw Error('Invalid independent deletion ledger.');

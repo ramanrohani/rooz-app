@@ -116,10 +116,10 @@ for(const owner of ['a','b'])test('atomic deletion preserves the remaining partn
 
 test('transaction failure rolls back D1 while preserving committed independent tombstone for recovery',async t=>{
  const {sql,env,ledgerStore,call}=await fixture(t,{onWrite(query){if(query.startsWith('DELETE FROM mu_users'))throw Error('synthetic transaction failure')}});
- await assert.rejects(call('delete','a',{password,confirmation:phrase}),/synthetic transaction failure/);
- assert.equal(sql.prepare('SELECT count(*) n FROM mu_account_deletions').get().n,0);
+ assert.equal((await call('delete','a',{password,confirmation:phrase})).status,202);
+ assert.equal(sql.prepare('SELECT next_attempt FROM mu_account_deletions').get().next_attempt,-1);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_users').get().n,3);
- assert.equal(sql.prepare("SELECT count(*) n FROM mu_sessions WHERE user_id='a'").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_sessions WHERE user_id='a'").get().n,0);
  const tombstone=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a',{forbiddenKey:env.GOOGLE_TOKEN_ENCRYPTION_KEY});
  assert.ok(tombstone);
  assert.equal(tombstone.lifecycleState,'tombstone_committed');
