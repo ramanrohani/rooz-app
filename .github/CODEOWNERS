@@ -1,0 +1,12 @@
+# Default owners. Adjust to real maintainers/teams when available.
+* @ramanrohani
+
+# Sensitive paths require explicit owner review.
+/.github/workflows/ @ramanrohani
+/deployment/ @ramanrohani
+/drizzle/ @ramanrohani
+/staging-migrations/ @ramanrohani
+/lib/multiuser-auth.ts @ramanrohani
+/lib/multiuser-data.ts @ramanrohani
+/lib/telegram-webhook.ts @ramanrohani
+/lib/google-calendar.ts @ramanrohani
