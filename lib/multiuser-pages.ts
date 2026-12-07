@@ -127,32 +127,36 @@ export function accountPage(mode='login'){
 @property --glass-edge-angle{syntax:"<angle>";inherits:false;initial-value:0deg}
 :root{
  color-scheme:dark;
- --bg:#111513;
- --panel:#191e1b;
- --elevated:#202722;
- --line:#2b332d;
- --muted:#8e9c91;
- --ink:#edf2e9;
- --accent:#c4e6a1;
- --lavender:#baa6da;
- --amber:#d8b578;
- --error:#f3b5a4;
- --glass-surface:color-mix(in srgb,color-mix(in srgb,var(--panel) 84%,var(--bg)) 64%,transparent);
- --glass-surface-subtle:color-mix(in srgb,color-mix(in srgb,var(--panel) 74%,var(--bg)) 50%,transparent);
- --glass-well:color-mix(in srgb,var(--bg) 56%,color-mix(in srgb,var(--panel) 34%,transparent));
- --glass-edge-outer:color-mix(in srgb,var(--ink) 10%,transparent);
- --glass-edge-top:color-mix(in srgb,white 22%,color-mix(in srgb,var(--accent) 18%,transparent));
- --glass-edge-side:color-mix(in srgb,white 11%,color-mix(in srgb,var(--ink) 7%,transparent));
- --glass-edge-bottom:color-mix(in srgb,var(--bg) 38%,color-mix(in srgb,var(--ink) 6%,transparent));
- --glass-rim-top:color-mix(in srgb,white 26%,transparent);
- --glass-rim-side:color-mix(in srgb,white 10%,transparent);
- --glass-rim-bottom:rgba(0,0,0,.32);
- --glass-sheen:linear-gradient(142deg,rgba(255,255,255,.085) 0%,rgba(255,255,255,.02) 32%,transparent 58%,color-mix(in srgb,var(--accent) 5.5%,transparent) 100%);
- --glass-spec-a:color-mix(in srgb,var(--accent) 46%,transparent);
- --glass-spec-peak:color-mix(in srgb,white 76%,var(--accent));
- --glass-spec-b:color-mix(in srgb,var(--lavender) 32%,transparent);
- --glass-shadow-card:0 2px 6px rgba(0,0,0,.24),0 24px 64px -18px rgba(0,0,0,.62);
- --glass-shadow-tile:0 2px 6px rgba(0,0,0,.18),0 14px 36px -12px rgba(0,0,0,.48);
+ --bg:#0B100D;
+ --bg-secondary:#101B14;
+ --panel:#17251C;
+ --elevated:#1A2B20;
+ --forest-shadow:#294D35;
+ --ambient-green:#639B70;
+ --line:rgba(156,174,160,.14);
+ --muted:#9CAEA0;
+ --ink:#EDF2E9;
+ --accent:#C4E6A1;
+ --lavender:#BAA6DA;
+ --amber:#D8B578;
+ --error:#F3B5A4;
+ --glass-surface:rgba(23,37,28,.36);
+ --glass-surface-subtle:rgba(23,37,28,.28);
+ --glass-well:rgba(11,16,13,.58);
+ --glass-edge-outer:rgba(156,174,160,.12);
+ --glass-edge-top:rgba(196,230,161,.26);
+ --glass-edge-side:rgba(196,230,161,.12);
+ --glass-edge-bottom:rgba(6,11,8,.72);
+ --glass-rim-top:rgba(237,242,233,.18);
+ --glass-rim-side:rgba(196,230,161,.08);
+ --glass-rim-bottom:rgba(4,8,6,.56);
+ --glass-sheen:linear-gradient(150deg,rgba(196,230,161,.055) 0%,rgba(237,242,233,.024) 26%,rgba(16,27,20,.10) 56%,rgba(11,16,13,.24) 100%);
+ --glass-spec-a:rgba(99,155,112,.38);
+ --glass-spec-peak:rgba(237,242,233,.66);
+ --glass-spec-b:rgba(196,230,161,.34);
+ --glass-shadow-card:0 2px 6px rgba(2,6,4,.46),0 28px 70px -18px rgba(2,6,4,.86);
+ --glass-shadow-tile:0 2px 5px rgba(2,6,4,.38),0 20px 48px -16px rgba(2,6,4,.78);
+ --glass-shadow-tile-deep:0 3px 8px rgba(2,6,4,.44),0 26px 58px -18px rgba(2,6,4,.84);
 }
 :root[data-theme=light]{
  color-scheme:light;
@@ -190,9 +194,10 @@ body{
  margin:0;min-height:100dvh;
  background-color:var(--bg);
  background-image:
-  radial-gradient(ellipse 68% 52% at 86% 14%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 62%),
-  radial-gradient(ellipse 60% 52% at 12% 82%,color-mix(in srgb,var(--lavender) 12%,transparent),transparent 64%),
-  radial-gradient(ellipse 52% 40% at 48% 46%,color-mix(in srgb,var(--panel) 44%,transparent),transparent 72%);
+  radial-gradient(ellipse 84% 84% at 50% 50%,transparent 48%,rgba(4,7,5,.72) 100%),
+  radial-gradient(ellipse 52% 42% at 80% 18%,rgba(99,155,112,.15),transparent 62%),
+  radial-gradient(ellipse 56% 48% at 18% 76%,rgba(41,77,53,.34),transparent 66%),
+  radial-gradient(ellipse 46% 38% at 48% 42%,rgba(16,27,20,.62),transparent 74%);
  color:var(--ink);
  font:14px/1.75 'Vazirmatn',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
  -webkit-font-smoothing:antialiased;
@@ -203,10 +208,11 @@ body.auth-exiting{opacity:0;transform:scale(.992);transition:opacity .28s ease,t
 .auth-ambient{
  position:fixed;inset:-8%;z-index:0;pointer-events:none;
  background:
-  radial-gradient(ellipse 46% 38% at 76% 22%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 66%),
-  radial-gradient(ellipse 42% 36% at 20% 74%,color-mix(in srgb,var(--lavender) 11%,transparent),transparent 68%);
- opacity:.65;will-change:transform;
- animation:auth-ambient-drift 32s ease-in-out infinite alternate;
+  radial-gradient(ellipse 40% 34% at 74% 24%,rgba(99,155,112,.14),transparent 64%),
+  radial-gradient(ellipse 44% 38% at 24% 68%,rgba(41,77,53,.32),transparent 66%),
+  radial-gradient(ellipse 30% 26% at 54% 82%,rgba(196,230,161,.05),transparent 68%);
+ opacity:.82;will-change:transform;
+ animation:auth-ambient-drift 30s ease-in-out infinite alternate;
 }
 main.auth-shell{
  position:relative;z-index:1;
@@ -238,8 +244,10 @@ main.auth-shell{
 }
 .auth-card::before{
  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
- background:radial-gradient(ellipse 84% 40% at 24% 0%,var(--glass-rim-side),transparent 68%);
- opacity:.78;
+ background:
+  radial-gradient(ellipse 76% 32% at 26% 0%,rgba(196,230,161,.11),transparent 64%),
+  linear-gradient(180deg,rgba(237,242,233,.04) 0%,transparent 22%);
+ opacity:.9;
 }
 .auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
 .auth-brand{display:inline-flex;align-items:center;gap:11px;color:var(--ink);text-decoration:none}
@@ -248,10 +256,10 @@ main.auth-shell{
  width:42px;height:42px;border-radius:13px;flex-shrink:0;
  display:grid;place-items:center;
  background-color:var(--accent);
- background-image:linear-gradient(150deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.04) 48%,rgba(0,0,0,.10) 100%);
+ background-image:linear-gradient(155deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.04) 46%,rgba(16,27,20,.14) 100%);
  color:var(--bg);
- border:1px solid color-mix(in srgb,white 34%,var(--accent));
- box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 18px -6px color-mix(in srgb,var(--accent) 40%,transparent);
+ border:1px solid rgba(237,242,233,.36);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.48),0 6px 16px -8px rgba(4,10,6,.7);
 }
 :root[data-theme=light] .brand-mark{color:#fff}
 .brand-text{display:flex;flex-direction:column;line-height:1.1}
@@ -280,8 +288,9 @@ main.auth-shell{
 .mode-tabs a:hover{color:var(--ink);text-decoration:none}
 .mode-tabs a[aria-current=page]{
  color:var(--ink);
- background:color-mix(in srgb,var(--accent) 18%,color-mix(in srgb,white 8%,transparent));
- box-shadow:inset 0 1px 0 var(--glass-rim-top),0 2px 10px -4px rgba(0,0,0,.28);
+ background:rgba(41,77,53,.48);
+ border:1px solid rgba(196,230,161,.22);
+ box-shadow:inset 0 1px 0 rgba(237,242,233,.16),0 4px 12px -6px rgba(2,6,4,.65);
 }
 :root[data-theme=light] .mode-tabs a[aria-current=page]{color:var(--accent);background:rgba(255,255,255,.86)}
 h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height:1.4;letter-spacing:-.02em}
@@ -302,14 +311,15 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 .field-shell{
  position:relative;display:flex;align-items:center;gap:8px;
  background:var(--glass-well);
- border:1px solid var(--glass-edge-outer);
+ border:1px solid rgba(156,174,160,.15);
  border-radius:13px;padding:0 12px;min-height:48px;
- box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 -1px 0 var(--glass-rim-side);
+ box-shadow:inset 0 2px 4px rgba(3,7,5,.48),inset 0 -1px 0 rgba(196,230,161,.08);
  transition:border-color .2s ease,box-shadow .2s ease,background-color .2s ease;
 }
 .field-shell:focus-within{
- border-color:color-mix(in srgb,var(--accent) 56%,var(--glass-edge-top));
- box-shadow:inset 0 1px 2px rgba(0,0,0,.12),0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent);
+ background:rgba(16,27,20,.76);
+ border-color:rgba(196,230,161,.54);
+ box-shadow:inset 0 2px 4px rgba(3,7,5,.36),0 0 0 3px rgba(196,230,161,.12);
 }
 .field-icon{color:var(--muted);flex-shrink:0;transition:color .2s ease}
 .field-shell:focus-within .field-icon{color:var(--accent)}
@@ -334,12 +344,12 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
  position:relative;width:100%;min-height:48px;
  display:inline-flex;align-items:center;justify-content:center;gap:9px;
  padding:12px 18px;margin-top:4px;border-radius:14px;
- border:1px solid color-mix(in srgb,white 34%,var(--accent));
- border-bottom-color:color-mix(in srgb,black 18%,var(--accent));
- background-color:var(--accent);
- background-image:linear-gradient(152deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.05) 45%,rgba(0,0,0,.08) 100%);
- color:var(--bg);font:inherit;font-size:14px;font-weight:700;
- box-shadow:inset 0 1px 0 rgba(255,255,255,.58),inset 0 -1px 0 rgba(0,0,0,.16),0 10px 26px -10px color-mix(in srgb,var(--accent) 45%,transparent);
+ border:1px solid rgba(237,242,233,.36);
+ border-bottom-color:rgba(41,77,53,.55);
+ background-color:rgba(196,230,161,.94);
+ background-image:linear-gradient(162deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.03) 44%,rgba(16,27,20,.12) 100%);
+ color:#0B100D;font:inherit;font-size:14px;font-weight:750;letter-spacing:-.01em;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.52),inset 0 -1px 0 rgba(16,27,20,.18),0 10px 24px -12px rgba(2,6,4,.78);
  cursor:pointer;touch-action:manipulation;
  transition:transform .22s cubic-bezier(.2,1.25,.35,1),filter .18s,box-shadow .22s,opacity .18s;
 }
@@ -426,9 +436,16 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 }
 .showcase-pill i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 .showcase-lead{margin:12px 0 0;font-size:14px;line-height:1.9;color:var(--muted)}
-.showcase-stage{position:relative;display:grid;gap:14px}
+.showcase-stage{position:relative;display:grid;gap:18px;padding-inline:4px}
+.showcase-stage::before{
+ content:"";position:absolute;inset:8% 6% 4% 6%;z-index:0;pointer-events:none;border-radius:36px;
+ background:
+  radial-gradient(ellipse 68% 54% at 62% 28%,rgba(99,155,112,.16),transparent 68%),
+  radial-gradient(ellipse 64% 52% at 32% 76%,rgba(41,77,53,.34),transparent 70%);
+ filter:blur(18px);
+}
 .glass-tile{
- position:relative;
+ position:relative;z-index:1;
  background-color:var(--glass-surface-subtle);
  background-image:var(--glass-sheen);
  border:1px solid var(--glass-edge-outer);
@@ -439,10 +456,10 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
  box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile);
  will-change:transform;
 }
-.sc-week{animation:sc-float-a 11s ease-in-out infinite alternate}
-.sc-timeline{animation:sc-float-b 13s ease-in-out infinite alternate}
-.sc-events{animation:sc-float-c 12s ease-in-out infinite alternate}
-.sc-goal{animation:sc-float-d 14s ease-in-out infinite alternate}
+.sc-week{animation:sc-float-a 11s ease-in-out infinite alternate;box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile-deep)}
+.sc-timeline{animation:sc-float-b 13s ease-in-out infinite alternate;margin-inline-start:12px}
+.sc-events{animation:sc-float-c 12s ease-in-out infinite alternate;box-shadow:inset 0 1px 0 var(--glass-rim-top),inset 0 -1px 0 var(--glass-rim-bottom),var(--glass-shadow-tile-deep)}
+.sc-goal{animation:sc-float-d 14s ease-in-out infinite alternate;margin-top:8px}
 .sc-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px;font-size:12px}
 .sc-card-top strong{font-size:13px;font-weight:700;color:var(--ink)}
 .sc-card-top span{font-size:11px;color:var(--muted)}
@@ -460,11 +477,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .sc-day i.dot-a{background:var(--amber)}
 .sc-day i.dot-dark{background:var(--bg)}
 .sc-day.is-selected{
- background-color:var(--accent);
- background-image:linear-gradient(155deg,rgba(255,255,255,.32),transparent 62%);
- border-color:color-mix(in srgb,white 34%,var(--accent));
- color:var(--bg);
- box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px -8px color-mix(in srgb,var(--accent) 48%,transparent);
+ background-color:rgba(196,230,161,.94);
+ background-image:linear-gradient(155deg,rgba(255,255,255,.28),transparent 62%);
+ border-color:rgba(237,242,233,.36);
+ color:#0B100D;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px -10px rgba(2,6,4,.75);
 }
 :root[data-theme=light] .sc-day.is-selected{color:#fff}
 .sc-day.is-selected span{color:inherit;opacity:.85}
@@ -517,15 +534,15 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .sc-bar{height:7px;border-radius:999px;background:var(--glass-well);margin-top:14px;overflow:hidden;border:1px solid var(--glass-edge-outer)}
 .sc-bar span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 68%,white))}
 
-/* GPU-friendly backdrop refraction (guarded) */
+/* GPU-friendly backdrop refraction (guarded — clearer, thinner glass) */
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
  :root:not([data-glass-lite=true]) .auth-card{
-  backdrop-filter:blur(22px) saturate(165%);
-  -webkit-backdrop-filter:blur(22px) saturate(165%);
+  backdrop-filter:blur(16px) saturate(145%);
+  -webkit-backdrop-filter:blur(16px) saturate(145%);
  }
  :root:not([data-glass-lite=true]) .glass-tile{
-  backdrop-filter:blur(16px) saturate(155%);
-  -webkit-backdrop-filter:blur(16px) saturate(155%);
+  backdrop-filter:blur(14px) saturate(140%);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
  }
 }
 /* Seamless autonomous rotating specular edge highlight (zero pointer dependency) */
@@ -594,7 +611,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 }
 `;
 
- return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111513"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a><button id="lang-toggle" class="auth-lang" type="button" aria-label="Switch language">EN</button></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a><button id="lang-toggle" class="auth-lang" type="button" aria-label="Switch language">EN</button></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
 }
 
 export const accountScript=`
