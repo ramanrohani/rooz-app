@@ -7,15 +7,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {importTestBundle} from './helpers/coverage.mjs';
-import {assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
 import {database} from './helpers/d1.mjs';
 
 const migrations='staging-migrations';
 const deletionMigration='0011_account_deletion.sql';
+const feedbackMigration='0012_feedback_system.sql';
 const oldSchema=(sql)=>{
  sql.exec('CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
- const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
+ const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,feedbackMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
  for(const file of files){
   sql.exec(readFileSync(join(migrations,file),'utf8'));
   sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(file);
@@ -40,6 +41,13 @@ test('release readiness accepts additive 0011 with 0009 deferred and rejects an 
   applyDeletion(sql);
   assert.throws(()=>assertMigrationPending(sql.prepare(readinessQuery).get()));
   assert.doesNotThrow(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
+  assert.throws(()=>assertFeedbackReadiness(sql.prepare(readinessQuery).get()));
+  sql.exec(readFileSync(join(migrations,feedbackMigration),'utf8'));
+  sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(feedbackMigration);
+  assert.doesNotThrow(()=>assertFeedbackReadiness(sql.prepare(readinessQuery).get()));
+  assert.equal(sql.prepare(readinessQuery).get().deferred_migration,0);
+  assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
+
   assert.equal(sql.prepare('SELECT email FROM mu_users').get().email,'old@example.test');
   assert.deepEqual({...sql.prepare('SELECT hash,user_id,expires FROM mu_sessions').get()},{hash:'existing-session',user_id:'synthetic',expires:1800000000000});
   assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,0);
@@ -156,7 +164,7 @@ test('staging Worker routes account requests and keeps exceptions and scheduled 
  await Promise.all(pending);
  assert.ok(events.some(event=>event?.event==='application_exception'));
  assert.deepEqual(events.filter(event=>event?.event==='scheduled_complete').map(event=>event.job).sort((a,b)=>a.localeCompare(b)),
-  ['account_deletion','google_calendar','telegram']);
+  ['account_deletion','feedback_retention','google_calendar','telegram']);
 });
 
 test('local deployment is rejected before Wrangler can run',()=>{

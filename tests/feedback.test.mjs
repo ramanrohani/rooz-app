@@ -293,7 +293,7 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
  assert.equal(dupGh.status,409);
 });
 
-test('feedback integrates with export, account deletion, restore replay, retention cleanup, and sessions API',async t=>{
+test('feedback integrates with export, account deletion, retention cleanup, and sessions API',async t=>{
  const {sql,env,cookies}=await setupFixture(t);
  await api.feedbackRequest(new Request(origin+'/api/feedback',{
   method:'POST',
@@ -337,4 +337,70 @@ test('feedback integrates with export, account deletion, restore replay, retenti
  const revokeOthers=await (await api.authRequest(new Request(origin+'/api/auth/sessions',{method:'POST',headers:{Origin:origin,Cookie:cookies['user-b']}}),env)).json();
  assert.equal(revokeOthers.revoked,1);
  assert.equal((await api.currentUser(cookies['user-b'],env)).id,'user-b');
+});
+
+
+test('private feedback attachments lose their decryption key on deletion and cleanup retries without losing work',async t=>{
+ const objects=new Map();
+ let deletionFails=true;
+ const bucket={
+  async put(key,ciphertext){objects.set(key,Uint8Array.from(ciphertext))},
+  async get(key){return objects.has(key)?new Response(objects.get(key)):null},
+  async delete(key){if(deletionFails)throw Error('synthetic storage failure');objects.delete(key)},
+ };
+ const {sql,env,cookies}=await setupFixture(t,{FEEDBACK_ATTACHMENTS_BUCKET:bucket});
+ const form=new FormData();
+ form.set('category','bug');
+ form.set('title','Private attachment recovery test');
+ form.set('description','This synthetic report tests the recovery boundary for private screenshots.');
+ form.set('idempotencyKey','idem-r2-delete-1');
+ const image=buildSyntheticPngWithTextChunk();
+ form.set('screenshot',new File([image],'test.png',{type:'image/png'}));
+ const submit=await api.feedbackRequest(new Request(origin+'/api/feedback',{
+  method:'POST',headers:{Origin:origin,Cookie:cookies['user-a']},body:form,
+ }),env);
+ assert.equal(submit.status,201);
+ const row=sql.prepare('SELECT * FROM mu_feedback_attachments').get();
+ assert.equal(row.blob_data,null);
+ assert.equal(row.encryption_key.length,32);
+ assert.equal(objects.size,1);
+ assert.notDeepEqual(objects.get(row.storage_key).slice(0,8),image.slice(0,8));
+ const requestAttachment=(cookie,targetEnv=env)=>api.feedbackRequest(new Request(origin+'/api/feedback/attachments/'+row.id,{headers:{Cookie:cookie}}),targetEnv);
+ const download=await requestAttachment(cookies['user-a']);
+ const sanitized=await api.validateAndStripImage(image,'image/png');
+ assert.deepEqual(new Uint8Array(await download.arrayBuffer()),sanitized.cleanBytes);
+ assert.equal((await requestAttachment(cookies['user-b'])).status,403);
+
+ const snapshot=await setupFixture(t,{DELETION_LEDGER_STORE:env.DELETION_LEDGER_STORE,DELETION_LEDGER_ENCRYPTION_KEY:env.DELETION_LEDGER_ENCRYPTION_KEY,FEEDBACK_ATTACHMENTS_BUCKET:bucket});
+ const duplicateRow=table=>{
+  const original=sql.prepare('SELECT * FROM '+table).get();
+  const names=Object.keys(original);
+  snapshot.sql.prepare('INSERT INTO '+table+' ('+names.join(',')+') VALUES('+names.map(()=>'?').join(',')+')').run(...Object.values(original));
+ };
+ duplicateRow('mu_feedback_reports');
+ duplicateRow('mu_feedback_attachments');
+ const deletion=await api.accountDataRequest(new Request(origin+'/api/account/delete',{
+  method:'POST',headers:{Origin:origin,Cookie:cookies['user-a'],'Content-Type':'application/json'},
+  body:JSON.stringify({password,confirmation:'حذف حساب'}),
+ }),env);
+ assert.equal(deletion.status,200);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_attachments').get().n,0);
+ assert.equal((await requestAttachment(cookies['admin-1'])).status,404);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
+
+ const expectedManifestSha256=await api.digest(env.DELETION_LEDGER_STORE.rawMap.get('manifest.json'));
+ const recovered=await api.replayLedgerDeletions(snapshot.env.DB,env.DELETION_LEDGER_STORE,env.DELETION_LEDGER_ENCRYPTION_KEY,{expectedManifestSha256});
+ assert.equal(recovered.resurrectedAccounts,0);
+ assert.equal(recovered.remainingSessions,0);
+ assert.equal(recovered.preservedActiveUsers,2);
+ assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_attachments').get().n,0);
+ assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
+ await assert.rejects(api.runFeedbackRetentionCleanup(env),/will retry/);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,1);
+ deletionFails=false;
+ await api.runFeedbackRetentionCleanup(env);
+ await api.runFeedbackRetentionCleanup(snapshot.env);
+ assert.equal(objects.size,0);
+ assert.equal(sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,0);
+ assert.equal(snapshot.sql.prepare('SELECT count(*) n FROM mu_feedback_object_cleanup').get().n,0);
 });
