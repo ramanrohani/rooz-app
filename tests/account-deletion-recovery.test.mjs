@@ -14,6 +14,8 @@ const api=await importTestBundle(`
  export * from './lib/multiuser-auth';
  export * from './lib/multiuser-data';
  export * from './lib/google-calendar-crypto';
+ export {googleCalendarRequest,GOOGLE_REQUIRED_SCOPES} from './lib/google-calendar';
+ export {telegramRequestMulti} from './lib/multiuser-telegram';
  export {default as worker} from './worker/index';
 `,{
  define:{'import.meta.env.DEV':'false'},
@@ -602,4 +604,98 @@ test('conditional write conflicts are bounded and never report a commit',async()
  await assert.rejects(api.commitTombstone(store,key,deletionInput('first','1'.repeat(64))),{code:'LEDGER_WRITE_CONFLICT'});
  assert.ok(rejected>1&&rejected<=8);
  assert.equal((await api.loadAndVerifyLedger(store,key)).tombstones.size,0);
+});
+
+
+test('a Google OAuth exchange already in flight cannot reconnect a deleted account',{timeout:10000},async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const cookies=await seedScenario(sql);
+ const env={
+  DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,ACCOUNT_DELETION_ENABLED:'true',
+  DELETION_LEDGER_STORE:api.createMemoryLedgerStore(),DELETION_LEDGER_ENCRYPTION_KEY:randomKey(),
+  GOOGLE_CLIENT_ID:'synthetic',GOOGLE_CLIENT_SECRET:'synthetic',GOOGLE_TOKEN_ENCRYPTION_KEY:randomKey(),
+  GOOGLE_REDIRECT_URI:origin+'/api/google-calendar/callback',
+ };
+ const headers={Origin:origin,Cookie:cookies['u-del'],'Content-Type':'application/json'};
+ const start=new Request(origin+'/api/google-calendar/connect',{method:'POST',headers,body:'{}'});
+ const auth=new URL((await (await api.googleCalendarRequest(start,env)).json()).url);
+ const tokenRequest=Promise.withResolvers(),exchange=Promise.withResolvers();
+ const revoked=[];
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const url=new URL(input);
+  switch(url.pathname){
+   case '/token':
+    tokenRequest.resolve();
+    await exchange.promise;
+    return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',scope:api.GOOGLE_REQUIRED_SCOPES.join(' ')});
+   case '/calendar/v3/users/me/calendarList':
+    return Response.json({items:[]});
+   case '/revoke':
+    revoked.push(new URLSearchParams(init.body).get('token'));
+    return new Response(null,{status:204});
+   default:
+    assert.fail('Unexpected Google request '+url.pathname);
+  }
+ });
+ const callback=new URL(env.GOOGLE_REDIRECT_URI);
+ callback.searchParams.set('state',auth.searchParams.get('state'));
+ callback.searchParams.set('code','synthetic-code');
+ const result=api.googleCalendarRequest(new Request(callback,{headers}),env);
+ await tokenRequest.promise;
+ try{
+  assert.equal((await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase}),env)).status,200);
+ }finally{
+  exchange.resolve();
+ }
+ assert.equal(new URL((await result).headers.get('location')).searchParams.get('gcal'),'session_expired');
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_gcal_connections WHERE user_id='u-del'").get().n,0);
+ assert.deepEqual(revoked,['synthetic-access']);
+});
+
+test('a Telegram link request already in flight cannot issue a link after confirmation',{timeout:10000},async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const cookies=await seedScenario(sql);
+ const env={
+  DB:db,APP_ORIGIN:origin,ACCOUNT_DELETION_ENABLED:'true',TELEGRAM_BOT_TOKEN:'synthetic',
+  DELETION_LEDGER_STORE:api.createMemoryLedgerStore(),DELETION_LEDGER_ENCRYPTION_KEY:randomKey(),
+ };
+ const botLookup=Promise.withResolvers(),lookup=Promise.withResolvers();
+ t.mock.method(globalThis,'fetch',async input=>{
+  if(new URL(input).pathname.endsWith('/getWebhookInfo'))return Response.json({ok:true,result:{}});
+  botLookup.resolve();
+  await lookup.promise;
+  return Response.json({ok:true,result:{username:'synthetic_bot'}});
+ });
+ const request=new Request(origin+'/api/telegram',{
+  method:'POST',headers:{Origin:origin,Cookie:cookies['u-del'],'Content-Type':'application/json'},body:'{"action":"connect"}',
+ });
+ const result=api.telegramRequestMulti(request,env);
+ await botLookup.promise;
+ try{
+  assert.equal((await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase}),env)).status,200);
+ }finally{
+  lookup.resolve();
+ }
+ assert.equal((await result).status,401);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_telegram WHERE user_id='u-del'").get().n,0);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_telegram WHERE user_id='u-active'").get().n,1);
+});
+
+
+test('migration 0011 remains additive and auth only tolerates the known missing table while disabled',async t=>{
+ const {sql,db}=database();
+ t.after(()=>sql.close());
+ const cookies=await seedScenario(sql);
+ sql.exec('DROP TABLE mu_account_deletions');
+ const env={DB:db};
+ assert.equal((await api.currentUser(cookies['u-active'],env)).id,'u-active');
+ assert.equal(await api.currentUser(cookies['u-active'],{...env,ACCOUNT_DELETION_ENABLED:'true'}),null);
+ const prepare=db.prepare;
+ t.mock.method(db,'prepare',query=>{
+  if(query.includes('mu_account_deletions'))throw Error('synthetic D1 failure');
+  return prepare(query);
+ });
+ assert.equal(await api.currentUser(cookies['u-active'],env),null);
 });

@@ -641,6 +641,18 @@ async function readLegacyRecord(store: DeletionLedgerReader, keys: DerivedLedger
  return object ? decryptTombstone(keys, object.value, key) : null;
 }
 
+async function initializeManifest(store: DeletionLedgerStore, keys: DerivedLedgerKeys, initialize: boolean) {
+ const prefixes = [TOMBSTONE_PREFIX, VERSION_PREFIX];
+ const existing = await Promise.all(prefixes.map(prefix => storeList(store, prefix)));
+ if (!initialize || existing.some(objects => objects.length > 0)) {
+  // A concurrent initializer may already have published the manifest.
+  if (await storeGet(store, MANIFEST_KEY)) return;
+  throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
+ }
+ const empty = await serializeManifest(keys, { v: 1, kid: keys.keyId, sequence: 0, updatedAt: 0, entries: {} });
+ await storePut(store, MANIFEST_KEY, empty, null);
+}
+
 async function changeTombstone(
  store: DeletionLedgerStore,
  keys: DerivedLedgerKeys,
@@ -651,13 +663,7 @@ async function changeTombstone(
  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
   const head = await storeGet(store, MANIFEST_KEY);
   if (!head) {
-   if (!initialize || (await storeList(store, TOMBSTONE_PREFIX)).length || (await storeList(store, VERSION_PREFIX)).length) {
-    // A concurrent initializer may already have published the manifest.
-    if (await storeGet(store, MANIFEST_KEY)) continue;
-    throw new DeletionLedgerError('LEDGER_MANIFEST_MISSING', 'Authenticated deletion ledger manifest is missing.');
-   }
-   const empty = await serializeManifest(keys, { v: 1, kid: keys.keyId, sequence: 0, updatedAt: 0, entries: {} });
-   await storePut(store, MANIFEST_KEY, empty, null);
+   await initializeManifest(store, keys, initialize);
    continue;
   }
   const manifest = await parseAndVerifyManifest(keys, head.value);

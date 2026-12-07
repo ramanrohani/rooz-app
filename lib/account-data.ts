@@ -359,7 +359,11 @@ async function resumeConfirmedDeletions(env:MultiEnv){
 type TerminalDeletion={user_id:string;state:'complete'|'manual_revoke';attempts:number};
 async function reconcileTerminalDeletion(env:MultiEnv,row:TerminalDeletion){
  const google=row.state==='manual_revoke'?'manual_revoke':row.attempts>0?'revoked':undefined;
- if(!await advanceLedgerFromD1(env,row.user_id,row.state,google))return false;
+ if(!await advanceLedgerFromD1(env,row.user_id,row.state,google)){
+  await env.DB.prepare('UPDATE mu_account_deletions SET next_attempt=? WHERE user_id=? AND lease_until=-1 AND state=?')
+   .bind(Date.now(),row.user_id,row.state).run();
+  return false;
+ }
  await env.DB.prepare('UPDATE mu_account_deletions SET lease_until=0 WHERE user_id=? AND lease_until=-1 AND state=?')
   .bind(row.user_id,row.state).run();
  return true;
@@ -371,7 +375,7 @@ export async function runAccountDeletionCleanup(env:MultiEnv){
  const db=env.DB,now=Date.now();
  await db.prepare("UPDATE mu_account_deletions SET state='manual_revoke',access_token_enc='',refresh_token_enc='',channels='[]',lease_until=-1 WHERE state='pending' AND next_attempt>=0 AND deleted_at<=? AND lease_until<=?")
   .bind(now-3600000,now).run();
- const terminal=await db.prepare("SELECT user_id,state,attempts FROM mu_account_deletions WHERE state IN ('complete','manual_revoke') AND lease_until=-1 ORDER BY deleted_at,user_id LIMIT 10").all<TerminalDeletion>();
+ const terminal=await db.prepare("SELECT user_id,state,attempts FROM mu_account_deletions WHERE state IN ('complete','manual_revoke') AND lease_until=-1 ORDER BY next_attempt,user_id LIMIT 10").all<TerminalDeletion>();
  for(const row of terminal.results)await reconcileTerminalDeletion(env,row);
  for(let i=0;i<2;i++){
   const lease=Date.now()+120000;
@@ -391,43 +395,16 @@ export async function runAccountDeletionCleanup(env:MultiEnv){
  }
 }
 
-export async function accountDataRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
- const url=new URL(req.url);
- if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر است.'},403);
- const body=await readBody(req,2048);
- if(url.pathname==='/api/account/deletion-status'){
-  if(typeof body?.receipt!=='string'||!/^[a-f0-9]{64}$/.test(body.receipt))return reply({error:'رسید نامعتبر است.'},400);
-  const result=await env.DB.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE receipt_hash=?').bind(await digest(body.receipt)).first<{state:D1DeletionState;next_attempt:number}>();
-  return result?reply({state:result.state,lifecycleState:result.next_attempt===CONFIRMED_INTENT?'deletion_pending':lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
- }
- if(!['/api/account/export','/api/account/delete'].includes(url.pathname))return reply({error:'مسیر پیدا نشد.'},404);
- if(url.pathname.endsWith('/delete')){
-  const readiness=checkAccountDeletionReadiness(env);
-  if(!readiness.enabled){
-   return reply({error:'حذف حساب در حال حاضر غیرفعال است.',code:'ACCOUNT_DELETION_DISABLED'},503);
-  }
-  if(!readiness.ledgerConfigured){
-   recordStagingFailure('account_deletion_ledger_unavailable');
-   return reply({error:'دفتر مستقل حذف حساب آماده نیست. حذف حساب انجام نشد.',code:'DELETION_LEDGER_UNAVAILABLE'},503);
-  }
- }
- const cookie=req.headers.get('cookie')||'';
- const user=await currentUser(cookie,env);
- if(!user)return reply({error:'دوباره وارد حساب شو.'},401);
- if(!await rateLimit(env,'account-data:'+user.id,5,900000))return reply({error:'تعداد تلاش‌ها زیاد است. کمی بعد دوباره امتحان کن.'},429);
+function validCurrentPassword(candidate:unknown,password:string){
+ return typeof candidate==='string'&&candidate.length>0&&candidate.length<=128&&passwordValid(candidate,password);
+}
 
- if(url.pathname.endsWith('/export')){
-  if(typeof body?.password!=='string'||!body.password||body.password.length>128||!await passwordValid(body.password,user.password)){
-   return reply({error:'رمز عبور درست نیست.'},403);
-  }
-  const data=await personalExport(env.DB,user.id);
-  const active=await currentUser(cookie,env);
-  if(active?.id!==user.id||active.password!==user.password)return reply({error:'نشست معتبر نیست.'},401);
-  return reply(data,200,{'Content-Disposition':'attachment; filename="roozama-data.json"','X-Content-Type-Options':'nosniff'});
- }
-
+async function confirmAccountDeletion(
+ env:MultiEnv,user:{id:string;password:string},cookie:string,body:Awaited<ReturnType<typeof readBody>>,
+ background?:{waitUntil(work:Promise<unknown>):void}
+){
  if(body?.confirmation!==confirmation)return reply({error:'عبارت تأیید حذف را دقیق وارد کن.'},400);
- if(typeof body?.password!=='string'||!body.password||body.password.length>128||!await passwordValid(body.password,user.password)){
+ if(!await validCurrentPassword(body?.password,user.password)){
   return reply({error:'رمز عبور درست نیست.'},403);
  }
 
@@ -456,4 +433,36 @@ export async function accountDataRequest(req:Request,env:MultiEnv,background?:{w
  if(!result||result.state==='pending')background?.waitUntil(runAccountDeletionCleanup(env).catch(()=>recordStagingFailure('account_cleanup_retry')));
  return reply({receipt,...(result??{state:'pending',lifecycleState:'deletion_pending'})},
   result?.state==='complete'?200:202,{'Set-Cookie':cookieCleared});
+}
+
+export async function accountDataRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
+ const url=new URL(req.url);
+ if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'درخواست نامعتبر است.'},403);
+ const body=await readBody(req,2048);
+ if(url.pathname==='/api/account/deletion-status'){
+  if(typeof body?.receipt!=='string'||!/^[a-f0-9]{64}$/.test(body.receipt))return reply({error:'رسید نامعتبر است.'},400);
+  const result=await env.DB.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE receipt_hash=?').bind(await digest(body.receipt)).first<{state:D1DeletionState;next_attempt:number}>();
+  return result?reply({state:result.state,lifecycleState:result.next_attempt===CONFIRMED_INTENT?'deletion_pending':lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
+ }
+ if(!['/api/account/export','/api/account/delete'].includes(url.pathname))return reply({error:'مسیر پیدا نشد.'},404);
+ if(url.pathname.endsWith('/delete')){
+  const readiness=checkAccountDeletionReadiness(env);
+  if(!readiness.enabled){
+   return reply({error:'حذف حساب در حال حاضر غیرفعال است.',code:'ACCOUNT_DELETION_DISABLED'},503);
+  }
+  if(!readiness.ledgerConfigured){
+   recordStagingFailure('account_deletion_ledger_unavailable');
+   return reply({error:'دفتر مستقل حذف حساب آماده نیست. حذف حساب انجام نشد.',code:'DELETION_LEDGER_UNAVAILABLE'},503);
+  }
+ }
+ const cookie=req.headers.get('cookie')||'';
+ const user=await currentUser(cookie,env);
+ if(!user)return reply({error:'دوباره وارد حساب شو.'},401);
+ if(!await rateLimit(env,'account-data:'+user.id,5,900000))return reply({error:'تعداد تلاش‌ها زیاد است. کمی بعد دوباره امتحان کن.'},429);
+ if(url.pathname.endsWith('/delete'))return confirmAccountDeletion(env,user,cookie,body,background);
+ if(!await validCurrentPassword(body?.password,user.password))return reply({error:'رمز عبور درست نیست.'},403);
+ const data=await personalExport(env.DB,user.id);
+ const active=await currentUser(cookie,env);
+ if(active?.id!==user.id||active.password!==user.password)return reply({error:'نشست معتبر نیست.'},401);
+ return reply(data,200,{'Content-Disposition':'attachment; filename="roozama-data.json"','X-Content-Type-Options':'nosniff'});
 }

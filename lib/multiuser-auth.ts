@@ -25,9 +25,10 @@ async function hasDeletionTombstone(env:MultiEnv,userId:string){
  try{
   const row=await env.DB.prepare('SELECT 1 AS blocked FROM mu_account_deletions WHERE user_id=?').bind(userId).first<{blocked:number}>();
   return !!row;
- }catch{
-  // Fail closed if account deletion is enabled; tolerate pre-0011 schema only while deletion is disabled.
-  return env.ACCOUNT_DELETION_ENABLED==='true';
+ }catch(error){
+  // The 0010 schema remains usable while deletion is disabled.
+  const missingTable=error instanceof Error&&error.message.includes('no such table: mu_account_deletions');
+  return env.ACCOUNT_DELETION_ENABLED==='true'||!missingTable;
  }
 }
 export function sessionToken(cookie:string){
