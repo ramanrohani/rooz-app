@@ -24,14 +24,12 @@ if(mode==='register'){
 }else{
 const modeFields={login:['email','password'],register:['email','password'],forgot:['email'],resend:['email'],reset:['password']};
 const visible=new Set(modeFields[mode]||[]);
-const needEmail=visible.has('email');
-const needSecret=visible.has('password');
-get('email-label').hidden=!needEmail;
-get('password-label').hidden=!needSecret;
-get('email').required=needEmail;
-get('password').required=needSecret;
+get('email-label').hidden=!visible.has('email');
+get('password-label').hidden=!visible.has('password');
+get('email').required=visible.has('email');
+get('password').required=visible.has('password');
 const toggle=get('toggle-password');
-if(!needSecret){toggle.disabled=true;toggle.hidden=true;}
+if(!visible.has('password')){toggle.disabled=true;toggle.hidden=true;}
 toggle.onclick=()=>{const input=get('password');const shown=input.type==='password';input.type=shown?'text':'password';toggle.setAttribute('aria-pressed',String(shown));toggle.setAttribute('aria-label',shown?'پنهان‌کردن رمز':'نمایش رمز');toggle.innerHTML=shown?eyeOff:eyeOpen};
 
 get('explain').textContent=mode==='invite'?'با پذیرش، فضای مشترک با فرستنده ساخته می‌شود. کارهای شخصی خصوصی می‌مانند.':mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
@@ -44,8 +42,8 @@ if(mode==='partner'){
 }
 get('form').onsubmit=async event=>{
  event.preventDefault();setStatus('');
- if(needEmail&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
- if(needSecret&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
+ if(visible.has('email')&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
+ if(visible.has('password')&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
  if(mode==='reset'&&get('password').value.length<12){setStatus('رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.',true);get('password').focus();return}
  get('submit').disabled=true;
  try{
