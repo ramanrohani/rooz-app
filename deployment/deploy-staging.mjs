@@ -40,18 +40,22 @@ if(row.deferred_migration!==0)throw Error('Migration 0009 must remain deferred.'
 const current=execFileSync('gh',['api','repos/ramanrohani/rooz-app/git/ref/heads/feature/multiuser-staging','--jq','.object.sha'],{env:workerEnv,encoding:'utf8'}).trim();
 if(current!==sha)throw Error('Staging HEAD changed before publication.');
 if(!rootKey||!dataKeys)throw Error('Staging escrowed ledger keys are required for publication.');
+const deletionEnabled=process.env.ROOZ_ENABLE_ACCOUNT_DELETION==='true';
+if(deletionEnabled&&process.env.ROOZ_DELETION_RECOVERY_APPROVED_SHA!==sha){
+ throw Error('Account deletion activation requires an exact-revision recovery approval in the protected Staging environment.');
+}
 const secretDir=mkdtempSync(join(tmpdir(),'rooz-staging-worker-secrets-'));
 try{
  const secretFile=join(secretDir,'keys.json');
  writeFileSync(secretFile,JSON.stringify({DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys}),{mode:0o600});
- wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`,'--secrets-file',secretFile],{env:workerEnv,publish:true});
+ wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`,'--var',`ACCOUNT_DELETION_ENABLED:${deletionEnabled}`,'--secrets-file',secretFile],{env:workerEnv,publish:true});
 }finally{rmSync(secretDir,{recursive:true,force:true})}
 for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   const body=await response.json();
   if(response.ok&&body.environment==='staging'&&body.revision===sha&&
-   body.accountDeletion===true&&body.accountDeletionEnabled===false&&body.feedback===true&&body.feedbackStorage===true&&body.deletionLedgerReady===true&&body.cycleJournal===true&&body.googleCalendar===true){
+   body.accountDeletion===true&&body.accountDeletionEnabled===deletionEnabled&&body.feedback===true&&body.feedbackStorage===true&&body.deletionLedgerReady===true&&body.cycleJournal===true&&body.googleCalendar===true){
    const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
    await landing.body?.cancel();
    if(landing.ok){
