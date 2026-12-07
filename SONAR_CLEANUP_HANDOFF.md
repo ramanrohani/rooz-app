@@ -11,13 +11,13 @@ Tracking issue: #27. Branch: `fix/sonar-security-reliability-cleanup`. Base: sta
 | A | `AaIsbrzw44peyagzDWXF` at L104 | Blocked |
 | A | `AaIsbrzw44peyagzDWXG` at L189 | Blocked |
 | A | `AaIsbrzw44peyagzDWXJ` at L190 | Blocked |
-| B | `app/calendar-app.tsx` L154 button type | Pending |
-| B | `app/couple-settings.tsx` L21 floating promise | Pending |
-| B | `app/day-timeline.tsx` L19 `Number.parseInt` | Pending |
-| B | `app/feature-panels.tsx` L18 button type | Pending |
-| B | `app/feature-panels.tsx` L30 button type | Pending |
-| B | `app/personal-tasks.tsx` L43 button type | Pending |
-| B | `app/telegram-settings.tsx` L7 floating promise | Pending |
+| B | `app/calendar-app.tsx` L154 button type | Fixed locally |
+| B | `app/couple-settings.tsx` L21 floating promise | Fixed locally |
+| B | `app/day-timeline.tsx` L19 `Number.parseInt` | Fixed locally |
+| B | `app/feature-panels.tsx` L18 button type | Fixed locally |
+| B | `app/feature-panels.tsx` L30 button type | Fixed locally |
+| B | `app/personal-tasks.tsx` L43 button type | Fixed locally |
+| B | `app/telegram-settings.tsx` L7 floating promise | Fixed locally |
 | C | `lib/features.ts` L102 first regex performance finding | Pending |
 | C | `lib/features.ts` L102 second regex performance finding | Pending |
 | C | `lib/multiuser-auth.ts` L77 regex performance | Pending |
@@ -28,9 +28,15 @@ Tracking issue: #27. Branch: `fix/sonar-security-reliability-cleanup`. Base: sta
 
 The unauthenticated SonarCloud issue API returned HTTP 200 with zero records for the five exact keys. The project branches API returned HTTP 404 for `ramanrohani_rooz-app`. The reports' filenames, rule IDs and data flows remain unverified. Each issue requires an authorized SonarCloud issue record or export before it can be classified or tested. No Group A code was edited and no test applies to this documentation checkpoint.
 
-Modified files: this handoff. Checkpoint commits can be identified by their `Checkpoint A`, `Checkpoint B`, and `Checkpoint C` subjects in the dedicated branch history.
+Modified files: this handoff. Pushed as `0234408`.
 
-Next action: implement and test Group B while authorized issue records are unavailable.
+## Checkpoint B
+
+Modified `app/calendar-app.tsx`, `app/couple-settings.tsx`, `app/day-timeline.tsx`, `app/feature-panels.tsx`, and `app/personal-tasks.tsx`, and `app/telegram-settings.tsx`. Form actions remain submit controls and the planner result remains a standalone action. Invitation acceptance awaits its existing error-handling and loading path. Initial, focus, poll, and manual Telegram checks route rejections to the existing Persian status message. Hex parsing retains radix 16.
+
+Targeted checks passed: `mobile-layout`, `solo-ui`, and `ui-browser` (70 rendered page and viewport combinations). The browser test used locally installed Chrome with mocked API routes.
+
+Next action: implement Group C and run its targeted tests. SonarCloud issue-level verification is pending for all changes.
 
 ## Release restrictions
 

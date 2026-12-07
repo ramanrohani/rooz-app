@@ -14,12 +14,14 @@ export default function CoupleSettings({partner,ready,act,toast}:{partner?:Membe
  }
  async function copy(){try{await navigator.clipboard.writeText(invite);toast('لینک کپی شد.')}catch{toast('لینک را از کادر انتخاب و کپی کن.')}}
  async function share(){try{if(navigator.share)await navigator.share({title:'دعوت به روز',url:invite});else await copy()}catch{/* Sharing was cancelled. */}}
- function accept(){
+ async function accept(){
+  let token: string;
   try{
    const url=new URL(received);
    if(url.origin!==location.origin||url.pathname!=='/account'||url.searchParams.get('mode')!=='invite'||!/^#[a-f0-9]{64}$/.test(url.hash))throw Error();
-   perform({action:'accept',token:url.hash.slice(1)});
-  }catch{toast('لینک دعوت معتبر همین سایت را وارد کن.')}
+   token=url.hash.slice(1);
+  }catch{toast('لینک دعوت معتبر همین سایت را وارد کن.');return}
+  await perform({action:'accept',token});
  }
  return <section className="settings-card couple-settings"><h2>ارتباط دونفره</h2><p className="helper" role="status">{!ready?'در حال بررسی اتصال…':partner?'متصل به '+partner.name:'هنوز پارتنری متصل نیست.'}</p>
  {partner?<><p className="helper">با قطع ارتباط، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. اطلاعات شخصی باقی می‌ماند.</p><button type="button" className="outline-button" disabled={busy} onClick={()=>setConfirmDisconnect(true)}>قطع ارتباط</button>{confirmDisconnect&&<ModalDialog role="alertdialog" label="قطع ارتباط" className="compact-dialog" onClose={()=>setConfirmDisconnect(false)}><div className="section-heading"><h2>قطع ارتباط با {partner.name}</h2><button type="button" onClick={()=>setConfirmDisconnect(false)} aria-label="بستن">×</button></div><p className="helper">ارتباط با {partner.name} قطع شود؟ فضای مشترک بایگانی می‌شود و اطلاعات شخصی هر دو نفر باقی می‌ماند.</p><div className="modal-actions"><button type="button" className="danger-button" disabled={busy} onClick={async()=>{setConfirmDisconnect(false);await perform({action:'disconnect',confirm:true})}}>تأیید قطع ارتباط</button><button type="button" className="outline-button compact-btn" onClick={()=>setConfirmDisconnect(false)}>انصراف</button></div></ModalDialog>}</>:<>
