@@ -10,7 +10,7 @@
 - **Production domain**: `raman.life`
 - **Current fix branch**: `fix/staging-sonar-quality-gate`
 - **Base commit SHA**: `3f400e421d2701ea2da5898cc9835d7fe954c4b2`
-- **Latest commit SHA**: `364cea038e7f052abd6918c2ee5c97e71259f023` (Checkpoint A)
+- **Latest commit SHA**: `e5cd8ff9fe1d07cc4f501d40e54e4e240b1aa6e4` (Checkpoint B)
 - **Objective**: Resolve all 23 SonarCloud Quality Gate findings on `feature/multiuser-staging` (currently Security rating C, Reliability rating D -> required A for both), verify locally and via CI/PR without regressions, and leave a recoverable persistent handoff.
 
 ## 2. Mandatory Release Safety Restrictions
@@ -41,25 +41,25 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
 | F02 | A | `lib/google-calendar-events.ts` | 267 | Reliability High: Explicit `String.localeCompare` comparator | COMMITTED | `364cea0` — `.sort((a, b) => a.localeCompare(b, 'en'))` |
 | F03 | A | `lib/google-calendar-events.ts` | 509 | Reliability High: Explicit `String.localeCompare` comparator | COMMITTED | `364cea0` — `.sort((a, b) => a.localeCompare(b, 'en'))` |
 | F04 | A | `lib/google-calendar.ts` | 838 | Reliability High: Explicit `String.localeCompare` comparator | COMMITTED | `364cea0` — `.sort((a, b) => a.localeCompare(b, 'en'))` |
-| F05 | B | `app/calendar-app.tsx` | 172 | Handle floating Promise correctly | TESTED | `.catch(...)` error handling on `saveEvent(e)` and `remove()` |
-| F06 | B | `app/period-tracker.tsx` | 31 | Handle floating Promise correctly | TESTED | `.catch(...)` error handling on `post({action:'setup',...})` |
-| F07 | B | `lib/goal-scheduler.ts` | 43 | Remove unnecessary assignment to `at` preserving behavior | TESTED | Replaced `for` loop with `while` loop; `at` updated only if continuing |
-| F08 | B | `lib/google-calendar-crypto.ts` | 13 | Eliminate super-linear regex backtracking | TESTED | Linear backward index scan trims trailing `'='` instead of `/=+$/g` |
-| F09 | B | `lib/google-calendar-crypto.ts` | 34 | Replace `parseInt` with `Number.parseInt` | TESTED | `Number.parseInt(..., 16)` |
-| F10 | B | `lib/google-calendar-events.ts` | 94 | Replace `NaN` with `Number.NaN` | TESTED | `Number.NaN` |
-| F11 | C | `app/couple-settings.tsx` | 24 | Replace non-native interactive element with accessible control | PENDING | |
-| F12 | C | `app/feature-panels.tsx` | 46 | Missing explicit button `type` attribute (1/2) | PENDING | |
-| F13 | C | `app/feature-panels.tsx` | 46 | Missing explicit button `type` attribute (2/2) | PENDING | |
-| F14 | C | `app/feature-panels.tsx` | 46 | Non-native interactive element accessibility issue | PENDING | |
-| F15 | C | `app/goals.tsx` | 26 | Add explicit button `type` attribute | PENDING | |
-| F16 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (1/3) | PENDING | |
-| F17 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (2/3) | PENDING | |
-| F18 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (3/3) | PENDING | |
-| F19 | C | `app/goals.tsx` | 84 | Missing explicit button `type` attribute | PENDING | |
-| F20 | C | `app/google-calendar-settings.tsx` | 509 | Provide accessible text for form label | PENDING | |
-| F21 | C | `app/google-calendar-settings.tsx` | 635 | Resolve non-native interactive element accessibility issue | PENDING | |
-| F22 | C | `app/period-tracker.tsx` | 43 | Resolve non-native interactive element accessibility issue | PENDING | |
-| F23 | C | `app/personal-tasks.tsx` | 47 | Resolve non-native interactive element accessibility issue | PENDING | |
+| F05 | B | `app/calendar-app.tsx` | 172 | Handle floating Promise correctly | COMMITTED | `e5cd8ff` — `.catch(...)` error handling on `saveEvent(e)` and `remove()` |
+| F06 | B | `app/period-tracker.tsx` | 31 | Handle floating Promise correctly | COMMITTED | `e5cd8ff` — `.catch(...)` error handling on `post({action:'setup',...})` |
+| F07 | B | `lib/goal-scheduler.ts` | 43 | Remove unnecessary assignment to `at` preserving behavior | COMMITTED | `e5cd8ff` — Replaced `for` loop with `while` loop; `at` updated only if continuing |
+| F08 | B | `lib/google-calendar-crypto.ts` | 13 | Eliminate super-linear regex backtracking | COMMITTED | `e5cd8ff` — Linear backward index scan trims trailing `'='` instead of `/=+$/g` |
+| F09 | B | `lib/google-calendar-crypto.ts` | 34 | Replace `parseInt` with `Number.parseInt` | COMMITTED | `e5cd8ff` — `Number.parseInt(..., 16)` |
+| F10 | B | `lib/google-calendar-events.ts` | 94 | Replace `NaN` with `Number.NaN` | COMMITTED | `e5cd8ff` — `Number.NaN` |
+| F11 | C | `app/couple-settings.tsx` | 24 | Replace non-native interactive element with accessible control | TESTED | Replaced backdrop/dialog click divs with `ModalDialog` + `type="button"` on disconnect trigger |
+| F12 | C | `app/feature-panels.tsx` | 46 | Missing explicit button `type` attribute (1/2) | TESTED | Added `type="submit"` on `ذخیره کار` and `type="button"` on non-submit buttons |
+| F13 | C | `app/feature-panels.tsx` | 46 | Missing explicit button `type` attribute (2/2) | TESTED | Added `type="submit"` on `ثبت مناسبت` and `type="button"` on non-submit buttons |
+| F14 | C | `app/feature-panels.tsx` | 46 | Non-native interactive element accessibility issue | TESTED | Replaced `confirmItem` backdrop/dialog click divs with `ModalDialog` |
+| F15 | C | `app/goals.tsx` | 26 | Add explicit button `type` attribute | TESTED | Added `type="submit"` on `ثبت جلسه` in `ManualSession` |
+| F16 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (1/3) | TESTED | Replaced `progressGoal` backdrop/dialog click divs with `ModalDialog` |
+| F17 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (2/3) | TESTED | Replaced `deleteGoal` backdrop/dialog click divs with `ModalDialog` |
+| F18 | C | `app/goals.tsx` | 84 | Non-native interactive element accessibility issue (3/3) | TESTED | Replaced `form` backdrop/dialog click divs with `ModalDialog` |
+| F19 | C | `app/goals.tsx` | 84 | Missing explicit button `type` attribute | TESTED | Added `type="submit"` on `ذخیره هدف` and `type="button"` on non-form buttons |
+| F20 | C | `app/google-calendar-settings.tsx` | 509 | Provide accessible text for form label | TESTED | Explicit `htmlFor`/`id` (`useId()`), `aria-hidden="true"` on dot, removed nested `<strong>` (depth 1 text) |
+| F21 | C | `app/google-calendar-settings.tsx` | 635 | Resolve non-native interactive element accessibility issue | TESTED | Replaced `disconnectOpen` backdrop/dialog click divs with `ModalDialog` |
+| F22 | C | `app/period-tracker.tsx` | 43 | Resolve non-native interactive element accessibility issue | TESTED | Replaced `confirmDeleteId` backdrop/dialog click divs with `ModalDialog` |
+| F23 | C | `app/personal-tasks.tsx` | 47 | Resolve non-native interactive element accessibility issue | TESTED | Replaced `confirmDelete` backdrop/dialog click divs with `ModalDialog` |
 
 ## 4. Modified Files & Checkpoints
 
@@ -69,7 +69,7 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
   - `lib/google-calendar.ts` (F04)
   - `tests/multiuser.test.mjs` (unit coverage for `lib/multiuser-pages.ts`)
   - `SONAR_FIX_HANDOFF.md`
-- **Group B (in progress checkpoint commit)**:
+- **Checkpoint B (`e5cd8ff9fe1d07cc4f501d40e54e4e240b1aa6e4`)** — pushed to `origin/fix/staging-sonar-quality-gate`:
   - `app/calendar-app.tsx` (F05)
   - `app/period-tracker.tsx` (F06)
   - `lib/goal-scheduler.ts` (F07)
@@ -77,6 +77,17 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
   - `lib/google-calendar-events.ts` (F10)
   - `tests/google-calendar.test.mjs` (F08/F09 regression tests incl. 50k `'='` input & hex key)
   - `tests/goals.test.mjs` (F07 multi-session + break interval regression test)
+  - `SONAR_FIX_HANDOFF.md`
+- **Group C (in progress checkpoint commit)**:
+  - `app/modal-dialog.tsx` (shared accessible `ModalDialog` component)
+  - `app/globals.css` (`.goal-dialog-scrim`, `.goal-dialog` z-index, `.gcal-cal-info` typography preservation)
+  - `app/couple-settings.tsx` (F11)
+  - `app/feature-panels.tsx` (F12–F14)
+  - `app/goals.tsx` (F15–F19)
+  - `app/google-calendar-settings.tsx` (F20–F21)
+  - `app/period-tracker.tsx` (F22)
+  - `app/personal-tasks.tsx` (F23)
+  - `tests/ui-browser.test.mjs` (`ModalDialog` keyboard Escape, scrim button dismissal, and 375/390/430px overflow assertions)
 
 ## 5. Technical Decisions & Reasoning
 
@@ -87,6 +98,9 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
 - **F07 (`lib/goal-scheduler.ts`)**: Converted the slot-scanning `for` loop to a `while` loop that advances `at += 15` on skip branches and checks `daily >= Math.min(...) || remaining <= 0` before setting `at = finish + goal.break_minutes`, eliminating both loop-counter mutation and dead assignment before `break` with identical scheduling output.
 - **F08, F09 (`lib/google-calendar-crypto.ts`)**: Replaced `.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')` with `.replaceAll('+', '-').replaceAll('/', '_')` + O(n) trailing `'='` index trim (`charCodeAt(end - 1) === 61`), eliminating super-linear regex backtracking while preserving base64url & AES-GCM v1 compatibility; replaced `parseInt(..., 16)` with `Number.parseInt(..., 16)`.
 - **F10 (`lib/google-calendar-events.ts`)**: Replaced `NaN` with `Number.NaN`.
+- **F11, F14, F16–F18, F21–F23 (`app/modal-dialog.tsx`, `app/globals.css`, modal dialogs across 6 components)**: Kept native `<dialog>` reserved for the main event modal in `app/calendar-app.tsx` because `app/globals.css` applies event-modal-specific geometry and `useDialogMotion` animations to the bare `dialog` selector. Created `ModalDialog` (`app/modal-dialog.tsx`) with a non-interactive `.goal-dialog-backdrop` container, a sibling native `<button type="button" className="goal-dialog-scrim" aria-label="بستن پنجره">` backdrop dismiss control (zero nested interactive elements), a focusable `role="dialog" | "alertdialog"` `aria-modal="true"` panel, `Escape` key handler via `closeRef`, and focus restoration on unmount.
+- **F12, F13, F15, F19 (`app/feature-panels.tsx`, `app/goals.tsx`)**: Added explicit `type="submit"` on form submission buttons and `type="button"` on all non-submit buttons in the flagged regions.
+- **F20 (`app/google-calendar-settings.tsx`)**: Added explicit `htmlFor`/`id` association via React `useId()`, marked `.gcal-cal-dot` `aria-hidden="true"`, and moved `cal.summary` directly under `<span className="gcal-cal-info">` (removing the extra `<strong>` nesting) while moving `font-size: 12px; font-weight: 500` to `.gcal-cal-info` and `font-weight: 400` to `.gcal-cal-info small` in `app/globals.css` to preserve identical styling.
 
 ## 6. Commands Executed & Test Results
 
@@ -97,7 +111,11 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
 - `CHROMIUM_PATH="C:\Program Files\Google\Chrome\Application\chrome.exe" node --test tests/registration-journey-browser.test.mjs` -> 1/1 passed (full registration, verification, onboarding, login/logout browser flow).
 - Checkpoint A committed & pushed: `364cea038e7f052abd6918c2ee5c97e71259f023`.
 - Group B `npm run typecheck` -> exited 0.
-- `node --test tests/google-calendar.test.mjs tests/goals.test.mjs tests/period-cycle.test.mjs` -> 5/5 tests passed (including base64url edge lengths, 50k `'='` input rejection, hex key compatibility, and 25-min + 10-min break goal scheduling).
+- Checkpoint B committed & pushed: `e5cd8ff9fe1d07cc4f501d40e54e4e240b1aa6e4`.
+- `npx eslint app/modal-dialog.tsx` -> exited 0 (0 errors/warnings).
+- Group C `npm run typecheck` -> exited 0.
+- `npm run lint` -> exited 0 (`Lint: 0 new errors; 179 existing errors allowed by PR #2 baseline; 39 warnings.`).
+- `CHROMIUM_PATH="C:\Program Files\Google\Chrome\Application\chrome.exe" node --test tests/google-calendar-browser.test.mjs tests/goals-browser.test.mjs tests/ui-browser.test.mjs` -> 3/3 passed (initial parallel run had a timing flake in `cycle-ui-browser.test.mjs` line 131 `exit retains native dialog` due to 340ms CSS exit timeout under contention; `cycle-ui-browser.test.mjs` re-run standalone exited 0 with all 32 checks passing).
 
 ## 7. Failed Attempts & Unresolved Blockers
 
@@ -107,8 +125,7 @@ Allowed statuses: `PENDING` | `IN PROGRESS` | `FIXED LOCALLY` | `TESTED` | `COMM
 
 ## 8. Exact Next Steps
 
-1. Commit and push **Checkpoint B** to `origin fix/staging-sonar-quality-gate`, then record Checkpoint B SHA.
-2. Execute **Group C** (`F11`–`F23`):
-   - Create `app/modal-dialog.tsx` (non-interactive backdrop container + sibling native `<button type="button" className="goal-dialog-scrim">` + `role="dialog"|"alertdialog"` panel with `Escape` handling and focus restoration) and add `.goal-dialog-scrim` + `.gcal-cal-info` typography styles in `app/globals.css`.
-   - Apply `F11` (`app/couple-settings.tsx`), `F12`–`F14` (`app/feature-panels.tsx`), `F15`–`F19` (`app/goals.tsx`), `F20`–`F21` (`app/google-calendar-settings.tsx`), `F22` (`app/period-tracker.tsx`), `F23` (`app/personal-tasks.tsx`).
-   - Add dialog keyboard/backdrop/focus accessibility assertions to `tests/ui-browser.test.mjs`.
+1. Commit and push **Checkpoint C** to `origin fix/staging-sonar-quality-gate`, then record Checkpoint C SHA.
+2. Run **Step 4 — Final Full Validation Suite** (`typecheck`, `lint`, `build`, `test`, `test:browser`, `test:coverage`) and inspect `coverage/lcov.info` for all modified files.
+3. Update `SONAR_FIX_HANDOFF.md` with full validation & coverage results and commit/push validation checkpoint.
+4. Check `gh auth status` / create or document PR targeting `feature/multiuser-staging` (#27) and verify CI checks.

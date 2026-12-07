@@ -888,9 +888,10 @@ dialog[data-motion=closed]{pointer-events:none}
 .gcal-calendar-option{display:flex!important;align-items:center;gap:10px;margin:0!important;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:var(--elevated);color:var(--ink)!important;cursor:pointer;min-width:0;min-height:46px}
 .gcal-calendar-option input[type=checkbox]{width:18px!important;height:18px!important;margin:0!important;flex-shrink:0}
 .gcal-cal-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
-.gcal-cal-info{display:grid;gap:2px;min-width:0;flex:1}
-.gcal-cal-info strong{font-size:12px;font-weight:500;overflow-wrap:anywhere;line-height:1.5}
-.gcal-cal-info small{font-size:10px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.gcal-cal-info{display:grid;gap:2px;min-width:0;flex:1;font-size:12px;font-weight:500;overflow-wrap:anywhere;line-height:1.5}
+.gcal-cal-info small{font-size:10px;font-weight:400;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.goal-dialog-scrim{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;min-height:0;min-width:0;cursor:default;z-index:0}
+.goal-dialog{position:relative;z-index:1}
 .gcal-switch{margin:12px 0!important;color:var(--ink)!important;font-size:12px!important;min-height:44px}
 .gcal-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
 .gcal-actions>button{flex:1 1 calc(50% - 6px);min-height:44px;min-width:128px;margin-top:0!important}
