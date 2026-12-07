@@ -174,8 +174,8 @@ async function purgeConfirmedDeletion(db:D1Database,intent:ConfirmedIntent,now:n
    AND EXISTS(SELECT 1 FROM mu_users u WHERE u.id=d.user_id AND ${googleIdle})`)
   .bind(intent.user_id,intent.receipt_hash,now);
  await db.batch([finalize,...purgeStatements(db,intent.user_id,intent.receipt_hash)]);
- return db.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
-  .bind(intent.user_id,intent.receipt_hash).first<{state:D1DeletionState;next_attempt:number}>();
+ return db.prepare('SELECT state,next_attempt,attempts FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
+  .bind(intent.user_id,intent.receipt_hash).first<{state:D1DeletionState;next_attempt:number;attempts:number}>();
 }
 
 // For an isolated restore snapshot only. It never uses restored provider secrets.
@@ -223,6 +223,16 @@ export type LedgerRestoreReport={
  resurrectedAccounts:number;
 };
 
+// Treat restored session and provider credentials as unusable, including rows outside the replay matches.
+export async function invalidateRestoredCredentials(db:D1Database){
+ const [sessionSweep]=await db.batch([
+  db.prepare('DELETE FROM mu_sessions'),
+  db.prepare(`UPDATE mu_account_deletions SET state=CASE WHEN state='pending' THEN 'manual_revoke' ELSE state END,
+   access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE next_attempt>=0`),
+ ]);
+ return Number(sessionSweep.meta.changes||0);
+}
+
 // Authenticates the independent encrypted ledger, replays every matching tombstone on the restored D1
 // snapshot, invalidates all restored sessions, and verifies zero resurrected accounts remain.
 export async function replayLedgerDeletions(
@@ -257,13 +267,7 @@ export async function replayLedgerDeletions(
  for(const item of matched){
   await replayAccountDeletion(db,{user_id:item.userId,receipt_hash:item.receiptHash,deleted_at:item.committedAt});
  }
- // Requirement 3.6: revoke or invalidate all restored sessions during recovery.
- const [sessionSweep]=await db.batch([
-  db.prepare('DELETE FROM mu_sessions'),
-  db.prepare(`UPDATE mu_account_deletions SET state=CASE WHEN state='pending' THEN 'manual_revoke' ELSE state END,
-   access_token_enc='',refresh_token_enc='',channels='[]',lease_until=0 WHERE next_attempt>=0`),
- ]);
- const invalidatedSessions=Number(sessionSweep.meta.changes||0);
+ const invalidatedSessions=await invalidateRestoredCredentials(db);
 
  // Post-restore verification: ensure zero deleted accounts or sessions remain.
  let resurrectedAccounts=0;
@@ -336,7 +340,7 @@ async function completeConfirmedDeletion(env:MultiEnv,store:DeletionLedgerStore,
  if(!row||row.next_attempt===CONFIRMED_INTENT)return null;
  const advanced=row.state==='pending'
   ? await advanceLedgerFromD1(env,intent.user_id,row.state)
-  : await reconcileTerminalDeletion(env,{user_id:intent.user_id,state:row.state,attempts:0});
+  : await reconcileTerminalDeletion(env,{user_id:intent.user_id,state:row.state,attempts:row.attempts});
  return {state:row.state,lifecycleState:advanced?lifecycleForD1State(row.state):'tombstone_committed'};
 }
 

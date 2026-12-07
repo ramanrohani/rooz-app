@@ -170,3 +170,20 @@ test('Google jobs survive local deletion, retry briefly, and never write origina
  assert.equal((await (await call('deletion-status','guest',{receipt})).json()).state,'complete');
  assert.deepEqual({...sql.prepare('SELECT access_token_enc,refresh_token_enc,channels FROM mu_account_deletions').get()},{access_token_enc:'',refresh_token_enc:'',channels:'[]'});
 });
+
+
+test('a concurrent Google cleanup completion is recorded using its persisted outcome',async t=>{
+ const {sql,call,env,ledgerStore}=await fixture(t);
+ sql.exec("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES('gcal','a','','',0,'',0,0)");
+ const prepare=env.DB.prepare;
+ t.mock.method(env.DB,'prepare',query=>{
+  if(query.startsWith('SELECT state,next_attempt,attempts')){
+   sql.exec("UPDATE mu_account_deletions SET state='complete',attempts=1,lease_until=-1 WHERE user_id='a'");
+  }
+  return prepare(query);
+ });
+ assert.equal((await call('delete','a',{password,confirmation:phrase})).status,200);
+ const record=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a');
+ assert.equal(record.lifecycleState,'deletion_completed');
+ assert.equal(record.externalCleanup.googleCalendar,'revoked');
+});

@@ -61,6 +61,8 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
     sql.prepare('INSERT INTO mu_sessions(hash,user_id,expires) VALUES(?,?,1)').run(id,id);
    }
    applyDeletion(sql);
+   sql.prepare("INSERT INTO mu_account_deletions(user_id,receipt_hash,deleted_at,state,access_token_enc,refresh_token_enc) VALUES('prior',?,1,'pending','synthetic-access','synthetic-refresh')")
+    .run('e'.repeat(64));
   }finally{sql.close()}
   writeFileSync(ledger,JSON.stringify([{user_id:deleted,receipt_hash:'d'.repeat(64),deleted_at:1800000000000}]));
   const digest=createHash('sha256').update(readFileSync(ledger)).digest('hex');
@@ -70,7 +72,9 @@ test('recovery CLI scrubs a file-backed isolated backup from an independent ledg
   try{
    assert.deepEqual(result.prepare('SELECT id FROM mu_users').all().map(x=>x.id),['partner']);
    assert.deepEqual(result.prepare('SELECT user_id FROM mu_sessions').all().map(x=>x.user_id),[]);
-   assert.equal(result.prepare('SELECT state FROM mu_account_deletions').get().state,'manual_revoke');
+   const receipts=result.prepare('SELECT state,access_token_enc,refresh_token_enc FROM mu_account_deletions').all();
+   assert.equal(receipts.length,2);
+   for(const row of receipts)assert.deepEqual({...row},{state:'manual_revoke',access_token_enc:'',refresh_token_enc:''});
    assert.equal(result.prepare('PRAGMA foreign_key_check').all().length,0);
   }finally{result.close()}
  }finally{rmSync(dir,{recursive:true,force:true})}

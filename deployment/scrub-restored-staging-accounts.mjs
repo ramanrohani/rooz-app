@@ -26,7 +26,7 @@ if(!encryptedLedgerDir&&!legacyLedgerPath){
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const {outputFiles}=await build({entryPoints:[resolve(root,'lib/account-data.ts')],platform:'node',bundle:true,format:'esm',write:false});
-const {replayAccountDeletion,replayLedgerDeletions}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+const {replayAccountDeletion,replayLedgerDeletions,invalidateRestoredCredentials}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 
 function createReadOnlyDirectoryLedgerStore(baseDir){
  const resolvedBase=resolve(baseDir);
@@ -129,7 +129,7 @@ try{
    throw Error('Invalid independent deletion ledger.');
   }
   for(const row of rows)await replayAccountDeletion(db,row);
-  const sessionSweep=sql.prepare('DELETE FROM mu_sessions').run();
+  const invalidatedSessions=await invalidateRestoredCredentials(db);
   const lookup=sql.prepare('SELECT 1 FROM mu_users WHERE id=? UNION ALL SELECT 1 FROM mu_sessions WHERE user_id=?');
   if(rows.some(row=>lookup.get(row.user_id,row.user_id))||sql.prepare('SELECT 1 FROM mu_sessions').get()||sql.prepare('PRAGMA foreign_key_check').get()){
    throw Error('Restore checks failed. Keep the snapshot offline.');
@@ -137,7 +137,7 @@ try{
   console.log(JSON.stringify({
    mode:'legacy_json',
    replayed:rows.length,
-   invalidatedSessions:Number(sessionSweep.changes),
+   invalidatedSessions,
    restoredAccountsWithDeletionRecords:0,
    foreignKeyCheck:'ok',
   }));
