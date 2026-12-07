@@ -8,6 +8,7 @@ const api=await importTestBundle(`
  export * from './lib/feedback-validation';
  export * from './lib/feedback-auth';
  export * from './lib/account-data';
+ export * from './lib/account-deletion-ledger';
  export * from './lib/multiuser-auth';
 `);
 
@@ -85,6 +86,8 @@ async function setupFixture(t,extraEnv={}){
   AUTH_MODE:'multiuser',
   APP_ORIGIN:origin,
   ACCOUNT_DELETION_ENABLED:'true',
+  DELETION_LEDGER_STORE:api.createMemoryLedgerStore(),
+  DELETION_LEDGER_ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'),
   FEEDBACK_ADMIN_EMAILS:'admin@example.test',
   ...extraEnv,
  };

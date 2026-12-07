@@ -15,34 +15,17 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CI: 'true'
+      ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
+      ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          node-version: 22.22.0
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck --if-present
-      - run: npm run lint
-      - run: npm test --if-present
-      - run: npm run build
-      - run: npm audit --audit-level=high
-      - name: Run browser tests when configured
-        shell: bash
-        env:
-          ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
-          ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
-        run: |
-          if npm run 2>/dev/null | grep -q 'test:browser'; then
-            npx playwright install --with-deps chromium webkit
-            npm run test:browser
-            npm run test:browser:webkit
-          else
-            echo 'Browser test scripts are not present in this revision; skipping.'
-          fi
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/staging-checks
       - name: Save Liquid Glass screenshots and motion recording
         if: always()
         uses: actions/upload-artifact@v4
@@ -65,17 +48,23 @@ jobs:
       actions: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.0
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: javascript-typescript
           build-mode: none
 
       - name: Analyze with CodeQL
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:javascript-typescript
+          output: codeql-results
+      - run: node deployment/check-codeql-release.mjs

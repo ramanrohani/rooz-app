@@ -25,6 +25,19 @@ const bindings=config.d1_databases||[];
 if(bindings.length!==1||bindings[0].binding!=='DB'||bindings[0].database_name!=='rooz-staging')failures.push('Only the staging DB binding is allowed');
 if(bindings[0]?.database_id!=='025e94e3-8371-4dd3-8d61-b5f32070f355')failures.push('D1 must match the approved staging database ID');
 if(bindings[0]?.migrations_dir!=='../staging-migrations')failures.push('Only staging migrations are allowed');
-if(config.r2_buckets?.length)failures.push('R2 is not configured for this staging release');
+const approvedBuckets={
+ DELETION_LEDGER_BUCKET:'rooz-staging-deletion-ledger',
+ FEEDBACK_ATTACHMENTS_BUCKET:'rooz-staging-feedback-attachments',
+};
+const r2=config.r2_buckets||[];
+if(r2.length!==Object.keys(approvedBuckets).length||Object.entries(approvedBuckets).some(([binding,bucket])=>
+ !r2.some(row=>row.binding===binding&&row.bucket_name===bucket&&Object.keys(row).length===2))){
+ failures.push('Only the pinned private Staging R2 bindings are allowed');
+}
+if(config.vars?.ACCOUNT_DELETION_ENABLED!=='false')failures.push('Account deletion requires a separately verified and approved activation release');
+if(['DELETION_LEDGER_ENCRYPTION_KEY','DELETION_LEDGER_DATA_KEYS','GITHUB_FEEDBACK_TOKEN','FEEDBACK_ADMIN_EMAILS',
+ 'FEEDBACK_ADMIN_USER_IDS','FEEDBACK_ADMIN_TELEGRAM_CHAT_ID'].some(key=>Object.hasOwn(config.vars||{},key))){
+ failures.push('Recovery keys and private feedback credentials belong in Worker secrets');
+}
 if(failures.length){console.error(failures.join('\n'));process.exit(1)}
 console.log('Staging Worker, approved domain, origin, pinned D1 ID and migration directory passed static checks.');

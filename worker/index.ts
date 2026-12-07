@@ -28,7 +28,8 @@ const worker = {
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
-    ctx.waitUntil(monitorStagingJob('account_deletion',async()=>{await runAccountDeletionCleanup(multi);await runFeedbackRetentionCleanup(multi).catch(()=>undefined)}));
+    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
+    ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi)));
    }else{
     ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    }

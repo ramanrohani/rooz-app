@@ -1,7 +1,9 @@
 // Roozama bug reporting, feature requests, private screenshot handling,
 // report tracking, and protected administrator triage API.
 
-import { currentUser, digest, rateLimit, readBody, reply } from './multiuser-auth';
+import { appOrigin, currentUser, digest, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply } from './multiuser-auth';
+import { encryptFeedbackAttachment, decryptFeedbackAttachment } from './feedback-attachment-crypto';
+import { recordStagingFailure } from './staging-monitoring';
 import { isFeedbackAdminUser, type FeedbackAdminEnv } from './feedback-auth';
 import { createGitHubIssue, isGitHubFeedbackConfigured, notifyAdminTelegramNewReport } from './feedback-integrations';
 import {
@@ -93,13 +95,14 @@ function isSameOriginPost(req: Request, url: URL): boolean {
 }
 
 async function parseSubmissionBody(req: Request): Promise<ParsedSubmission> {
- const contentType = (req.headers.get('content-type') || '').toLowerCase();
- if (contentType.startsWith('multipart/form-data')) {
+ const contentType = req.headers.get('content-type') || '';
+ if (contentType.toLowerCase().startsWith('multipart/form-data')) {
   const contentLength = Number(req.headers.get('content-length') || 0);
   if (contentLength > MAX_MULTIPART_BYTES) {
    throw new FeedbackValidationError('ATTACHMENT_TOO_LARGE', 'حجم درخواست از حد مجاز بیشتر است.');
   }
-  const form = await req.formData();
+  const bytes = await readBodyBytes(req, MAX_MULTIPART_BYTES);
+  const form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData();
   const diagRaw = form.get('diagnostics');
   const file = form.get('screenshot');
   let attachment: ValidatedAttachment | null = null;
@@ -138,14 +141,15 @@ async function storeAttachmentBytes(
  env: FeedbackAdminEnv,
  storageKey: string,
  attachment: ValidatedAttachment
-): Promise<Uint8Array | null> {
- if (env.FEEDBACK_ATTACHMENTS_BUCKET) {
-  await env.FEEDBACK_ATTACHMENTS_BUCKET.put(storageKey, attachment.cleanBytes, {
-   httpMetadata: { contentType: attachment.mimeType },
-  });
-  return null;
- }
- return attachment.cleanBytes;
+) {
+ const bucket = env.FEEDBACK_ATTACHMENTS_BUCKET;
+ if (!bucket) return { inlineBlob: attachment.cleanBytes, encryptionKey: null };
+ const now = Date.now();
+ await env.DB.prepare('INSERT INTO mu_feedback_object_cleanup(storage_key, due_at) VALUES(?, ?)')
+  .bind(storageKey, now + 3_600_000).run();
+ const { key, ciphertext } = await encryptFeedbackAttachment(storageKey, attachment.cleanBytes);
+ await bucket.put(storageKey, ciphertext);
+ return { inlineBlob: null, encryptionKey: key };
 }
 
 async function handleSubmitReport(
@@ -167,6 +171,7 @@ async function handleSubmitReport(
   parsed = await parseSubmissionBody(req);
   validated = validateReportInput(parsed);
  } catch (error) {
+  if (error instanceof RequestTooLarge) return reply({ error: error.message }, 413);
   if (error instanceof FeedbackValidationError) {
    return reply({ error: error.message, code: error.code }, 400);
   }
@@ -218,12 +223,12 @@ async function handleSubmitReport(
  if (parsed.attachment) {
   const attachmentId = crypto.randomUUID();
   const storageKey = `feedback/${reportId}/${attachmentId}.${parsed.attachment.extension}`;
-  const inlineBlob = await storeAttachmentBytes(env, storageKey, parsed.attachment);
+  const { inlineBlob, encryptionKey } = await storeAttachmentBytes(env, storageKey, parsed.attachment);
   statements.push(
    env.DB.prepare(
     `INSERT INTO mu_feedback_attachments(
-     id, report_id, user_id, mime_type, byte_size, sha256, storage_key, blob_data, created_at, expires_at
-    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     id, report_id, user_id, mime_type, byte_size, sha256, storage_key, blob_data, encryption_key, created_at, expires_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
    ).bind(
     attachmentId,
     reportId,
@@ -233,10 +238,14 @@ async function handleSubmitReport(
     parsed.attachment.sha256,
     storageKey,
     inlineBlob,
+    encryptionKey,
     now,
     now + ATTACHMENT_RETENTION_MS
    )
   );
+  if (encryptionKey) {
+   statements.push(env.DB.prepare('DELETE FROM mu_feedback_object_cleanup WHERE storage_key=?').bind(storageKey));
+  }
  }
 
  await env.DB.batch(statements);
@@ -245,7 +254,7 @@ async function handleSubmitReport(
   reference,
   category: validated.category,
   createdAt: now,
- }).catch(() => false);
+ }).catch(() => { recordStagingFailure('feedback_admin_delivery_failed'); });
  if (background) background.waitUntil(alertWork);
  else await alertWork;
 
@@ -301,19 +310,19 @@ async function handleGetAttachment(req: Request, attachmentId: string, env: Feed
  if (!user) return reply({ error: 'دوباره وارد حساب شو.' }, 401);
 
  const row = await env.DB.prepare(
-  'SELECT id, user_id, mime_type, storage_key, blob_data FROM mu_feedback_attachments WHERE id=?'
+  'SELECT id, user_id, mime_type, storage_key, blob_data, encryption_key FROM mu_feedback_attachments WHERE id=? AND expires_at>?'
  )
-  .bind(attachmentId)
-  .first<{ id: string; user_id: string; mime_type: string; storage_key: string; blob_data: Uint8Array | ArrayBuffer | null }>();
+  .bind(attachmentId, Date.now())
+  .first<{ id: string; user_id: string; mime_type: string; storage_key: string; blob_data: ArrayBuffer | null; encryption_key: ArrayBuffer | null }>();
  if (!row) return reply({ error: 'پیوست پیدا نشد.' }, 404);
 
  const allowed = row.user_id === user.id || isFeedbackAdminUser(user, env);
  if (!allowed) return reply({ error: 'دسترسی مجاز نیست.' }, 403);
 
  let bytes: ArrayBuffer | Uint8Array | null = null;
- if (env.FEEDBACK_ATTACHMENTS_BUCKET) {
+ if (env.FEEDBACK_ATTACHMENTS_BUCKET && row.encryption_key) {
   const object = await env.FEEDBACK_ATTACHMENTS_BUCKET.get(row.storage_key);
-  if (object) bytes = await object.arrayBuffer();
+  if (object) bytes = await decryptFeedbackAttachment(row.storage_key, new Uint8Array(row.encryption_key), await object.arrayBuffer());
  }
  if (!bytes && row.blob_data) {
   bytes = row.blob_data instanceof Uint8Array ? row.blob_data : new Uint8Array(row.blob_data);
@@ -503,25 +512,10 @@ async function handleAdminUpdate(
 
 async function loadReportForGitHub(reportId: string, env: FeedbackAdminEnv) {
  return env.DB.prepare(
-  `SELECT r.id, r.reference, r.category, r.priority, r.title, r.description,
-    r.reproduction_steps, r.diagnostics_json, r.github_issue_number, r.github_issue_url,
-    EXISTS(SELECT 1 FROM mu_feedback_attachments a WHERE a.report_id=r.id) AS has_attachment
-   FROM mu_feedback_reports r WHERE r.id=?`
+  'SELECT reference, category, priority, github_issue_number, github_issue_url FROM mu_feedback_reports WHERE id=?'
  )
   .bind(reportId)
-  .first<{
-   id: string;
-   reference: string;
-   category: FeedbackCategory;
-   priority: FeedbackPriority;
-   title: string;
-   description: string;
-   reproduction_steps: string;
-   diagnostics_json: string | null;
-   github_issue_number: number | null;
-   github_issue_url: string;
-   has_attachment: number;
-  }>();
+  .first<Pick<ReportRow, 'reference' | 'category' | 'priority' | 'github_issue_number' | 'github_issue_url'>>();
 }
 
 async function handleAdminGitHub(
@@ -539,16 +533,7 @@ async function handleAdminGitHub(
  const row = await loadReportForGitHub(reportId, env);
  if (!row) return reply({ error: 'گزارش پیدا نشد.' }, 404);
 
- const draft = buildSanitizedGitHubIssueDraft({
-  reference: row.reference,
-  category: row.category,
-  priority: row.priority,
-  title: row.title,
-  description: row.description,
-  reproductionSteps: row.reproduction_steps,
-  diagnostics: parseJsonSafe<AllowedDiagnostics>(row.diagnostics_json),
-  hasAttachment: Boolean(row.has_attachment),
- });
+ const draft = buildSanitizedGitHubIssueDraft(row);
 
  if (mode === 'preview') {
   return reply({
@@ -560,8 +545,8 @@ async function handleAdminGitHub(
   });
  }
 
- const body = (await readBody(req, 2048)) as Record<string, unknown>;
- if (body.approved !== true) {
+ const body = (await readBody(req, 2048)) as Record<string, unknown> | null;
+ if (body?.approved !== true) {
   return reply({ error: 'تأیید صریح مدیر برای ساخت Issue الزامی است.' }, 400);
  }
  if (row.github_issue_number) {
@@ -574,6 +559,12 @@ async function handleAdminGitHub(
  if (!isGitHubFeedbackConfigured(env)) {
   return reply({ error: 'اتصال GitHub در سرور تنظیم نشده است.' }, 503);
  }
+
+ // GitHub does not accept idempotency keys. Keep the claim if delivery is ambiguous.
+ const claim = await env.DB.prepare(
+  'UPDATE mu_feedback_reports SET github_issue_claimed_at=? WHERE id=? AND github_issue_number IS NULL AND github_issue_claimed_at IS NULL RETURNING id'
+ ).bind(Date.now(), reportId).first<{ id: string }>();
+ if (!claim) return reply({ error: 'درخواست ساخت Issue قبلاً ثبت شده است.' }, 409);
 
  try {
   const created = await createGitHubIssue(env, draft);
@@ -602,19 +593,25 @@ async function handleAdminGitHub(
 
 export async function runFeedbackRetentionCleanup(env: FeedbackAdminEnv): Promise<void> {
  const now = Date.now();
- const expiredAttachments = await env.DB.prepare(
-  'SELECT id, storage_key FROM mu_feedback_attachments WHERE expires_at<=? LIMIT 50'
- )
-  .bind(now)
-  .all<{ id: string; storage_key: string }>();
-
- for (const item of expiredAttachments.results) {
-  if (env.FEEDBACK_ATTACHMENTS_BUCKET) {
-   await env.FEEDBACK_ATTACHMENTS_BUCKET.delete(item.storage_key).catch(() => undefined);
+ await env.DB.batch([
+  env.DB.prepare('DELETE FROM mu_feedback_attachments WHERE expires_at<=?').bind(now),
+  env.DB.prepare('DELETE FROM mu_feedback_reports WHERE expires_at<=?').bind(now),
+ ]);
+ const pending = await env.DB.prepare('SELECT storage_key FROM mu_feedback_object_cleanup WHERE due_at<=? ORDER BY due_at LIMIT 50')
+  .bind(now).all<{ storage_key: string }>();
+ if (!pending.results.length) return;
+ const bucket = env.FEEDBACK_ATTACHMENTS_BUCKET;
+ if (!bucket) throw new Error('Feedback attachment storage is unavailable');
+ let failed = false;
+ for (const { storage_key } of pending.results) {
+  try {
+   await bucket.delete(storage_key);
+   await env.DB.prepare('DELETE FROM mu_feedback_object_cleanup WHERE storage_key=?').bind(storage_key).run();
+  } catch {
+   failed = true;
   }
-  await env.DB.prepare('DELETE FROM mu_feedback_attachments WHERE id=?').bind(item.id).run();
  }
- await env.DB.prepare('DELETE FROM mu_feedback_reports WHERE expires_at<=?').bind(now).run();
+ if (failed) throw new Error('Feedback attachment cleanup will retry');
 }
 
 export async function feedbackRequest(
@@ -623,6 +620,7 @@ export async function feedbackRequest(
  background?: { waitUntil(work: Promise<unknown>): void }
 ): Promise<Response> {
  const url = new URL(req.url);
+ if (req.method === 'POST' && req.headers.get('origin') !== appOrigin(env)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
  const path = url.pathname;
 
  if (path === '/api/feedback') {

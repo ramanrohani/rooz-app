@@ -4,14 +4,7 @@
 import { constantTimeEqual } from './google-calendar-crypto';
 import type { MultiEnv } from './multiuser-auth';
 
-export type FeedbackAdminEnv = MultiEnv & {
- FEEDBACK_ADMIN_EMAILS?: string;
- FEEDBACK_ADMIN_USER_IDS?: string;
- FEEDBACK_ATTACHMENTS_BUCKET?: R2Bucket;
- FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?: string;
- GITHUB_FEEDBACK_TOKEN?: string;
- GITHUB_FEEDBACK_REPO?: string;
-};
+export type FeedbackAdminEnv = MultiEnv;
 
 type AuthUser = { id: string; email?: string; verified?: number };
 

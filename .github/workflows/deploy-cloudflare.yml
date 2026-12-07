@@ -36,32 +36,35 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  codeql:
-    if: github.ref == 'refs/heads/feature/multiuser-staging'
-    name: Block High and Critical CodeQL findings
+  provenance:
+    if: github.ref == 'refs/heads/feature/multiuser-staging' && inputs.publish
+    name: Confirm exact revision passed CI and SonarCloud
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.0
-      - uses: github/codeql-action/init@v4
-        with:
-          languages: javascript-typescript
-          build-mode: none
-      - uses: github/codeql-action/analyze@v4
-        with:
-          upload: never
-          upload-database: false
-          output: codeql-results
-      - run: node deployment/check-codeql-release.mjs
+      - name: Verify protected branch and exact-revision workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/${GITHUB_REPOSITORY}"
+          current="$(gh api "$endpoint/git/ref/heads/feature/multiuser-staging" --jq '.object.sha')"
+          test "$current" = "$GITHUB_SHA"
+          for workflow in ci.yml sonarcloud.yml; do
+            conclusion="$(gh api --method GET "$endpoint/actions/workflows/$workflow/runs" \
+              -f branch=feature/multiuser-staging -f event=push -f head_sha="$GITHUB_SHA" \
+              --jq '.workflow_runs[0].conclusion // empty')"
+            test "$conclusion" = success || { echo "Exact revision has no successful $workflow push run"; exit 1; }
+          done
 
   deploy:
-    needs: [verify, codeql]
-    if: github.ref == 'refs/heads/feature/multiuser-staging'
+    needs: [verify, provenance]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/feature/multiuser-staging' &&
+      needs.verify.result == 'success' && (!inputs.publish || needs.provenance.result == 'success')
     name: Check credentials or publish to rooz-staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -28,17 +28,19 @@ if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);
  else assertMigrationPending(row);
  console.log('Cloudflare D1 credential passed the staging-only schema check.');
- console.log(row.deletion_migration===1?'Staging migration 0011 is ready.':'Staging migration 0011 is pending.');
+ console.log(`Staging migration readiness: 0011=${row.deletion_migration===1}, 0012=${row.feedback_migration===1}.`);
  process.exit(0);
 }
 assertMigrationReadiness(row);
+assertFeedbackReadiness(row);
+if(row.deferred_migration!==0)throw Error('Migration 0009 must remain deferred.');
 wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`],{env:workerEnv,publish:true});
 for(let attempt=0;attempt<12;attempt++){
  try{
   const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   const body=await response.json();
   if(response.ok&&body.environment==='staging'&&body.revision===sha&&
-   body.accountDeletion===true&&body.cycleJournal===true&&body.googleCalendar===true){
+   body.accountDeletion===true&&body.accountDeletionEnabled===false&&body.feedback===true&&body.feedbackStorage===true&&body.cycleJournal===true&&body.googleCalendar===true){
    const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
    await landing.body?.cancel();
    if(landing.ok){

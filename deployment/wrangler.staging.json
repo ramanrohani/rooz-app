@@ -21,6 +21,7 @@
   },
   "vars": {
     "AUTH_MODE": "multiuser",
+    "ACCOUNT_DELETION_ENABLED": "false",
     "APP_ENV": "staging",
     "APP_ORIGIN": "https://therealraman.shop",
     "MAIL_FROM": "Rooz <no-reply@therealraman.shop>",
@@ -33,6 +34,10 @@
       "database_id": "025e94e3-8371-4dd3-8d61-b5f32070f355",
       "migrations_dir": "../staging-migrations"
     }
+  ],
+  "r2_buckets": [
+    {"binding": "DELETION_LEDGER_BUCKET", "bucket_name": "rooz-staging-deletion-ledger"},
+    {"binding": "FEEDBACK_ATTACHMENTS_BUCKET", "bucket_name": "rooz-staging-feedback-attachments"}
   ],
   "triggers": {
     "crons": [

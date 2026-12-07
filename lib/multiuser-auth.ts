@@ -1,22 +1,7 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
+import {isFeedbackAdminUser} from './feedback-auth';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
 export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_BUCKET?:R2Bucket;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ATTACHMENTS_BUCKET?:R2Bucket;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
-function matchCsvAllowlist(candidate:string,raw:string|undefined,lowercase:boolean){
- if(!candidate||!raw)return false;
- const target=Buffer.from(lowercase?candidate.trim().toLowerCase():candidate.trim());
- let matched=false;
- for(const item of raw.split(',')){
-  const cleaned=lowercase?item.trim().toLowerCase():item.trim();
-  if(!cleaned)continue;
-  const buf=Buffer.from(cleaned);
-  if(buf.length===target.length&&timingSafeEqual(buf,target))matched=true;
- }
- return matched;
-}
-export function isFeedbackAdmin(user:{id?:string;email?:string;verified?:number}|null|undefined,env:MultiEnv){
- if(!user?.id||user.verified!==1)return false;
- return matchCsvAllowlist(user.id,env.FEEDBACK_ADMIN_USER_IDS,false)||matchCsvAllowlist(user.email||'',env.FEEDBACK_ADMIN_EMAILS,true);
-}
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -75,7 +60,7 @@ export async function sendAccountMail(env:MultiEnv,email:string,url:string,code?
 export class RequestTooLarge extends RangeError {
  constructor(){super('درخواست بزرگ است.')}
 }
-export async function readBody(req:Request,maxBytes=20000){
+export async function readBodyBytes(req:Request,maxBytes:number){
  const reader=req.body?.getReader();if(!reader)throw new RangeError('بدنهٔ درخواست لازم است.');
  const chunks:Uint8Array[]=[];let length=0;
  while(true){
@@ -86,7 +71,11 @@ export async function readBody(req:Request,maxBytes=20000){
  }
  const combined=new Uint8Array(length);let offset=0;
  for(const chunk of chunks){combined.set(chunk,offset);offset+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder().decode(combined))}catch{throw new RangeError('JSON نامعتبر است.')}
+ return combined;
+}
+export async function readBody(req:Request,maxBytes=20000){
+ const bytes=await readBodyBytes(req,maxBytes);
+ try{return JSON.parse(new TextDecoder().decode(bytes))}catch{throw new RangeError('JSON نامعتبر است.')}
 }
 export async function authRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
  const url=new URL(req.url),action=url.pathname.split('/').pop();
@@ -97,7 +86,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
    authenticated:!!user,
    user:user?{name:user.name,email:user.email}:null,
    accountDeletionEnabled:env.ACCOUNT_DELETION_ENABLED==='true',
-   isFeedbackAdmin:isFeedbackAdmin(user,env),
+   isFeedbackAdmin:isFeedbackAdminUser(user,env),
   });
  }
  if(action==='sessions'){

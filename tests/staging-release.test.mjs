@@ -90,7 +90,7 @@ test('health is private, verifies readiness and validates deployment revision',a
   const ok=await stagingHealth(env);
   assert.equal(ok.status,200);
   assert.equal(ok.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true,accountDeletionEnabled:false,deletionLedgerReady:false});
+  assert.deepEqual(await ok.json(),{environment:'staging',version:'multiuser-beta',revision:env.ROOZ_RELEASE_SHA,status:'ok',cycleJournal:true,googleCalendar:true,accountDeletion:true,feedback:true,feedbackStorage:false,accountDeletionEnabled:false,deletionLedgerReady:false});
   const maintenance=await stagingHealth({...env,MAINTENANCE_MODE:'true'});
   assert.equal(maintenance.status,503);
   assert.equal((await maintenance.json()).code,'STAGING_MAINTENANCE_MODE');

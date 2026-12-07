@@ -18,6 +18,7 @@ CREATE TABLE mu_feedback_reports (
  admin_response TEXT NOT NULL DEFAULT '',
  internal_notes TEXT NOT NULL DEFAULT '',
  github_issue_number INTEGER,
+ github_issue_claimed_at INTEGER,
  github_issue_url TEXT NOT NULL DEFAULT '',
  created_at INTEGER NOT NULL,
  updated_at INTEGER NOT NULL,
@@ -38,6 +39,7 @@ CREATE TABLE mu_feedback_attachments (
  sha256 TEXT NOT NULL,
  storage_key TEXT NOT NULL UNIQUE,
  blob_data BLOB,
+ encryption_key BLOB,
  created_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL
 );
@@ -56,3 +58,18 @@ CREATE TABLE mu_feedback_audit_log (
 );
 
 CREATE INDEX mu_feedback_audit_log_report ON mu_feedback_audit_log(report_id, created_at DESC);
+
+-- Holds upload reservations and deletions independently of cascaded account rows.
+CREATE TABLE mu_feedback_object_cleanup (
+ storage_key TEXT PRIMARY KEY,
+ due_at INTEGER NOT NULL
+);
+CREATE INDEX mu_feedback_object_cleanup_due ON mu_feedback_object_cleanup(due_at);
+
+CREATE TRIGGER mu_feedback_attachment_queue_r2_delete
+AFTER DELETE ON mu_feedback_attachments
+WHEN OLD.encryption_key IS NOT NULL
+BEGIN
+ INSERT INTO mu_feedback_object_cleanup(storage_key, due_at) VALUES(OLD.storage_key, 0)
+ ON CONFLICT(storage_key) DO UPDATE SET due_at=0;
+END;
