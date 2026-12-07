@@ -26,6 +26,8 @@ jobs:
       - uses: ./.github/actions/staging-checks
         env:
           ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
+          ROOZ_AUTH_SCREENSHOT_DIR: ${{ runner.temp }}/auth-journey-shots
+          ROOZ_SETTINGS_SCREENSHOT_DIR: ${{ runner.temp }}/settings-journey-shots
           ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
       - name: Save Liquid Glass screenshots and motion recording
         if: always()
@@ -35,6 +37,8 @@ jobs:
           path: |
             ${{ runner.temp }}/glass-motion-shots/
             ${{ runner.temp }}/glass-motion-video/
+            ${{ runner.temp }}/auth-journey-shots/
+            ${{ runner.temp }}/settings-journey-shots/
           if-no-files-found: ignore
           retention-days: 7
 
