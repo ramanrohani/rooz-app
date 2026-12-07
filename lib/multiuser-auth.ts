@@ -1,7 +1,21 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
-import {isFeedbackAdminUser} from './feedback-auth';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
 export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_BUCKET?:R2Bucket;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ATTACHMENTS_BUCKET?:R2Bucket;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
+function matchesFeedbackAllowlist(candidate:string, raw:string|undefined, normalize:(value:string)=>string){
+ const target=Buffer.from(normalize(candidate));
+ if(!target.length||!raw)return false;
+ return raw.split(',').some(item=>{
+  const allowed=Buffer.from(normalize(item));
+  return allowed.length===target.length&&timingSafeEqual(allowed,target);
+ });
+}
+
+export function isFeedbackAdminUser(user:{id:string;email?:string;verified?:number}|null|undefined,env:MultiEnv){
+ if(!user?.id||user.verified!==1)return false;
+ return matchesFeedbackAllowlist(user.id,env.FEEDBACK_ADMIN_USER_IDS,value=>value.trim())||
+  matchesFeedbackAllowlist(user.email||'',env.FEEDBACK_ADMIN_EMAILS,value=>value.trim().toLowerCase());
+}
+
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){

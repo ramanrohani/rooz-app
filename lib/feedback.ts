@@ -1,10 +1,9 @@
 // Roozama bug reporting, feature requests, private screenshot handling,
 // report tracking, and protected administrator triage API.
 
-import { appOrigin, currentUser, digest, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply } from './multiuser-auth';
+import { appOrigin, currentUser, digest, isFeedbackAdminUser, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply, type MultiEnv } from './multiuser-auth';
 import { encryptFeedbackAttachment, decryptFeedbackAttachment } from './feedback-attachment-crypto';
 import { recordStagingFailure } from './staging-monitoring';
-import { isFeedbackAdminUser, type FeedbackAdminEnv } from './feedback-auth';
 import { createGitHubIssue, isGitHubFeedbackConfigured, notifyAdminTelegramNewReport } from './feedback-integrations';
 import {
  ATTACHMENT_RETENTION_MS,
@@ -138,7 +137,7 @@ async function parseSubmissionBody(req: Request): Promise<ParsedSubmission> {
 }
 
 async function storeAttachmentBytes(
- env: FeedbackAdminEnv,
+ env: MultiEnv,
  storageKey: string,
  attachment: ValidatedAttachment
 ) {
@@ -155,7 +154,7 @@ async function storeAttachmentBytes(
 async function handleSubmitReport(
  req: Request,
  url: URL,
- env: FeedbackAdminEnv,
+ env: MultiEnv,
  background?: { waitUntil(work: Promise<unknown>): void }
 ): Promise<Response> {
  if (!isSameOriginPost(req, url)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
@@ -261,7 +260,7 @@ async function handleSubmitReport(
  return reply({ id: reportId, reference, status: 'new', createdAt: now, deduplicated: false }, 201);
 }
 
-async function handleListMyReports(req: Request, env: FeedbackAdminEnv): Promise<Response> {
+async function handleListMyReports(req: Request, env: MultiEnv): Promise<Response> {
  if (req.method !== 'GET') return reply({ error: 'درخواست نامعتبر است.' }, 405, { Allow: 'GET' });
  const user = await currentUser(req.headers.get('cookie') || '', env);
  if (!user) return reply({ error: 'دوباره وارد حساب شو.' }, 401);
@@ -303,7 +302,7 @@ async function handleListMyReports(req: Request, env: FeedbackAdminEnv): Promise
  });
 }
 
-async function handleGetAttachment(req: Request, attachmentId: string, env: FeedbackAdminEnv): Promise<Response> {
+async function handleGetAttachment(req: Request, attachmentId: string, env: MultiEnv): Promise<Response> {
  if (req.method !== 'GET') return reply({ error: 'درخواست نامعتبر است.' }, 405, { Allow: 'GET' });
  if (!UUID_PATTERN.test(attachmentId)) return reply({ error: 'شناسه پیوست معتبر نیست.' }, 400);
  const user = await currentUser(req.headers.get('cookie') || '', env);
@@ -342,7 +341,7 @@ async function handleGetAttachment(req: Request, attachmentId: string, env: Feed
  });
 }
 
-async function requireAdmin(req: Request, env: FeedbackAdminEnv) {
+async function requireAdmin(req: Request, env: MultiEnv) {
  const user = await currentUser(req.headers.get('cookie') || '', env);
  if (!user) return { error: reply({ error: 'دوباره وارد حساب شو.' }, 401), user: null };
  if (!isFeedbackAdminUser(user, env)) {
@@ -388,7 +387,7 @@ function filterAdminRows(rows: readonly ReportRow[], url: URL): ReportRow[] {
  });
 }
 
-async function handleAdminList(req: Request, url: URL, env: FeedbackAdminEnv): Promise<Response> {
+async function handleAdminList(req: Request, url: URL, env: MultiEnv): Promise<Response> {
  if (req.method !== 'GET') return reply({ error: 'درخواست نامعتبر است.' }, 405, { Allow: 'GET' });
  const auth = await requireAdmin(req, env);
  if (auth.error) return auth.error;
@@ -455,7 +454,7 @@ async function handleAdminUpdate(
  req: Request,
  url: URL,
  reportId: string,
- env: FeedbackAdminEnv
+ env: MultiEnv
 ): Promise<Response> {
  if (!isSameOriginPost(req, url)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
  if (!UUID_PATTERN.test(reportId)) return reply({ error: 'شناسه گزارش معتبر نیست.' }, 400);
@@ -510,7 +509,7 @@ async function handleAdminUpdate(
  return reply({ ok: true, updatedAt: now });
 }
 
-async function loadReportForGitHub(reportId: string, env: FeedbackAdminEnv) {
+async function loadReportForGitHub(reportId: string, env: MultiEnv) {
  return env.DB.prepare(
   'SELECT reference, category, priority, github_issue_number, github_issue_url FROM mu_feedback_reports WHERE id=?'
  )
@@ -523,7 +522,7 @@ async function handleAdminGitHub(
  url: URL,
  reportId: string,
  mode: 'preview' | 'create',
- env: FeedbackAdminEnv
+ env: MultiEnv
 ): Promise<Response> {
  if (!isSameOriginPost(req, url)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
  if (!UUID_PATTERN.test(reportId)) return reply({ error: 'شناسه گزارش معتبر نیست.' }, 400);
@@ -591,7 +590,7 @@ async function handleAdminGitHub(
  }
 }
 
-export async function runFeedbackRetentionCleanup(env: FeedbackAdminEnv): Promise<void> {
+export async function runFeedbackRetentionCleanup(env: MultiEnv): Promise<void> {
  const now = Date.now();
  await env.DB.batch([
   env.DB.prepare('DELETE FROM mu_feedback_attachments WHERE expires_at<=?').bind(now),
@@ -616,7 +615,7 @@ export async function runFeedbackRetentionCleanup(env: FeedbackAdminEnv): Promis
 
 export async function feedbackRequest(
  req: Request,
- env: FeedbackAdminEnv,
+ env: MultiEnv,
  background?: { waitUntil(work: Promise<unknown>): void }
 ): Promise<Response> {
  const url = new URL(req.url);

@@ -6,7 +6,6 @@ import {database} from './helpers/d1.mjs';
 const api=await importTestBundle(`
  export * from './lib/feedback';
  export * from './lib/feedback-validation';
- export * from './lib/feedback-auth';
  export * from './lib/account-data';
  export * from './lib/account-deletion-ledger';
  export * from './lib/multiuser-auth';

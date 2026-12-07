@@ -1,13 +1,12 @@
 // Optional server-side GitHub Issue creation and Telegram admin alert helpers.
 // Keeps all credentials server-side and never forwards user PII or private attachments.
 
-import { appOrigin } from './multiuser-auth';
+import { appOrigin, type MultiEnv } from './multiuser-auth';
 import { FEEDBACK_CATEGORY_LABELS, type FeedbackCategory } from './feedback-validation';
-import type { FeedbackAdminEnv } from './feedback-auth';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-export function isGitHubFeedbackConfigured(env: FeedbackAdminEnv): boolean {
+export function isGitHubFeedbackConfigured(env: MultiEnv): boolean {
  return Boolean(
   env.GITHUB_FEEDBACK_TOKEN &&
   env.GITHUB_FEEDBACK_REPO &&
@@ -16,7 +15,7 @@ export function isGitHubFeedbackConfigured(env: FeedbackAdminEnv): boolean {
 }
 
 export async function createGitHubIssue(
- env: FeedbackAdminEnv,
+ env: MultiEnv,
  draft: { title: string; body: string; labels: string[] }
 ): Promise<{ issueNumber: number; issueUrl: string }> {
  const token = env.GITHUB_FEEDBACK_TOKEN?.trim();
@@ -51,7 +50,7 @@ export async function createGitHubIssue(
 }
 
 export async function notifyAdminTelegramNewReport(
- env: FeedbackAdminEnv,
+ env: MultiEnv,
  report: { reference: string; category: FeedbackCategory; createdAt: number }
 ): Promise<boolean> {
  const botToken = env.TELEGRAM_BOT_TOKEN?.trim();

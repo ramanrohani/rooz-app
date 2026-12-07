@@ -39,7 +39,7 @@ test('redesigned Settings hub, search, subpages, feedback flow, contextual error
   browser=await (isWebKit?webkit:chromium).launch({headless:true,...(executablePath&&{executablePath})});
 
   const themes=['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light'];
-  const widths=[320,375,390,393,430,1440];
+  const widths=[320,375,390,393,402,430,768,1024,1366,1440];
 
   for(const width of widths){
    const context=await browser.newContext({

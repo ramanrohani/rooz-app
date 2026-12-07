@@ -18,14 +18,15 @@ jobs:
     timeout-minutes: 30
     env:
       CI: 'true'
-      ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
-      ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/staging-checks
+        env:
+          ROOZ_SCREENSHOT_DIR: ${{ runner.temp }}/glass-motion-shots
+          ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
       - name: Save Liquid Glass screenshots and motion recording
         if: always()
         uses: actions/upload-artifact@v4
