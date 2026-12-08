@@ -138,6 +138,11 @@ function safeSettingsRedirect(env: GoogleCalendarEnv, statusParam: string): Resp
  });
 }
 
+function oauthFailure(env: GoogleCalendarEnv, code: string, status?: number): Response {
+ console.warn({ component: 'rooz-staging', event: 'google_oauth_failed', code, status });
+ return safeSettingsRedirect(env, code);
+}
+
 function computeBackoffMs(attempts: number): number {
  const base = Math.min(30 * 60_000, 15_000 * Math.pow(2, Math.max(0, attempts - 1)));
  const jitter = Math.floor(Math.random() * 5000);
@@ -476,21 +481,28 @@ async function fetchCalendarListWithToken(accessToken: string): Promise<any[]> {
  const items: any[] = [];
  let pageToken = '';
  for (let page = 0; page < 10; page++) {
-  const qs = new URLSearchParams({ maxResults: '250', showDeleted: 'false', showHidden: 'false' });
+  const qs = new URLSearchParams({ maxResults: '250', showDeleted: 'false', showHidden: 'true' });
   if (pageToken) qs.set('pageToken', pageToken);
   const res = await fetchWithControlledRetry(`${GOOGLE_CALENDAR_API}/users/me/calendarList?${qs.toString()}`, {
    method: 'GET',
    headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
-   throw new GoogleApiError(res.status, 'CALENDAR_LIST_FAILED', 'دریافت فهرست تقویم‌های گوگل انجام نشد.');
+   const body = await res.json().catch(() => null) as { error?: { errors?: unknown; details?: unknown } } | null;
+   const legacy = body?.error?.errors;
+   const details = body?.error?.details;
+   const disabled = res.status === 403 && (
+    (Array.isArray(legacy) && legacy.some(entry => entry?.reason === 'accessNotConfigured' || entry?.reason === 'serviceDisabled')) ||
+    (Array.isArray(details) && details.some(entry => entry?.reason === 'SERVICE_DISABLED'))
+   );
+   throw new GoogleApiError(res.status, disabled ? 'API_DISABLED' : 'CALENDAR_LIST_FAILED', 'دریافت فهرست تقویم‌های گوگل انجام نشد.');
   }
   const data: any = await res.json();
-  if (Array.isArray(data.items)) items.push(...data.items);
-  if (!data.nextPageToken) break;
+  if (Array.isArray(data.items)) items.push(...data.items.filter((item: {primary?: boolean; hidden?: boolean}) => item?.primary || !item?.hidden));
+  if (!data.nextPageToken) return items;
   pageToken = String(data.nextPageToken);
  }
- return items;
+ throw new GoogleApiError(502, 'CALENDAR_LIST_INCOMPLETE', 'فهرست تقویم‌های گوگل کامل دریافت نشد.');
 }
 
 export async function refreshConnectionCalendars(
@@ -2410,7 +2422,7 @@ export async function googleCalendarRequest(
  if (path === '/api/google-calendar/callback') {
   if (req.method !== 'GET') return reply({ error: 'درخواست نامعتبر' }, 405);
   const config = checkGoogleBindings(env);
-  if (!config.ok) return safeSettingsRedirect(env, 'config_error');
+  if (!config.ok) return oauthFailure(env, 'config_error');
   if (`${url.origin}${url.pathname}` !== config.redirectUri) {
    return safeSettingsRedirect(env, 'redirect_mismatch');
   }
@@ -2431,7 +2443,8 @@ export async function googleCalendarRequest(
      .bind(await digest(stateParam), user.id, currentSessionHash)
      .run();
    }
-   return safeSettingsRedirect(env, oauthError === 'access_denied' ? 'denied' : 'oauth_error');
+   if (oauthError === 'access_denied') return safeSettingsRedirect(env, 'denied');
+   return oauthFailure(env, oauthError === 'admin_policy_enforced' ? 'google_policy_blocked' : 'oauth_error');
   }
 
   const code = url.searchParams.get('code') || '';
@@ -2484,14 +2497,26 @@ export async function googleCalendarRequest(
       redirect_uri: config.redirectUri!,
      }).toString(),
     },
-    1
+    0
    );
-   tokenData = await tokenRes.json();
-   if (!tokenRes.ok || !tokenData?.access_token) {
-    return safeSettingsRedirect(env, 'exchange_failed');
+   tokenData = await tokenRes.json().catch(() => null);
+   if (!tokenRes.ok) {
+    const code = tokenData?.error === 'invalid_client' || tokenData?.error === 'unauthorized_client'
+     ? 'google_client_error' : tokenData?.error === 'invalid_grant' ? 'google_grant_invalid' : 'exchange_failed';
+    return oauthFailure(env, code, tokenRes.status);
+   }
+   if (typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
+    return oauthFailure(env, 'exchange_failed', tokenRes.status);
    }
   } catch {
-   return safeSettingsRedirect(env, 'exchange_failed');
+   return oauthFailure(env, 'google_network_error');
+  }
+
+  const isSessionActive = () => env.DB.prepare('SELECT 1 FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?')
+   .bind(consumed.session_hash, user.id, Date.now()).first().then(Boolean);
+  if (!await isSessionActive()) {
+   await revokeGoogleTokenBestEffort(tokenData.access_token);
+   return oauthFailure(env, 'session_expired');
   }
 
   const grantedScopeStr = typeof tokenData.scope === 'string' ? tokenData.scope : '';
@@ -2504,8 +2529,11 @@ export async function googleCalendarRequest(
   let calItems: any[] = [];
   try {
    calItems = await fetchCalendarListWithToken(String(tokenData.access_token));
-  } catch {
-   return safeSettingsRedirect(env, 'calendar_fetch_failed');
+  } catch (error) {
+   if (error instanceof GoogleApiError) {
+    return oauthFailure(env, error.code === 'API_DISABLED' ? 'google_api_disabled' : 'calendar_fetch_failed', error.status);
+   }
+   return oauthFailure(env, 'calendar_fetch_failed');
   }
 
   const primaryItem = calItems.find(c => c?.primary === true);
@@ -2513,7 +2541,8 @@ export async function googleCalendarRequest(
    primaryItem && typeof primaryItem.id === 'string' && primaryItem.id.includes('@')
     ? primaryItem.id.trim().toLowerCase()
     : '';
-  const discoveredLabel = primaryItem ? String(primaryItem.summaryOverride || primaryItem.summary || discoveredEmail).slice(0, 120) : '';
+  if (!discoveredEmail) return oauthFailure(env, 'google_identity_unverified');
+  const discoveredLabel = String(primaryItem.summaryOverride || primaryItem.summary || discoveredEmail).slice(0, 120);
 
   const existingConn = await env.DB.prepare('SELECT * FROM mu_gcal_connections WHERE user_id=?')
    .bind(user.id)
@@ -2531,7 +2560,7 @@ export async function googleCalendarRequest(
   }
 
   const newRefreshRaw = typeof tokenData.refresh_token === 'string' ? tokenData.refresh_token.trim() : '';
-  if (!newRefreshRaw && !existingConn?.refresh_token_enc) {
+  if (!newRefreshRaw && (!existingConn?.refresh_token_enc || existingConn.google_account_email?.toLowerCase() !== discoveredEmail)) {
    await revokeGoogleTokenBestEffort(String(tokenData.access_token));
    return safeSettingsRedirect(env, 'missing_refresh_token');
   }
@@ -2547,14 +2576,15 @@ export async function googleCalendarRequest(
    : existingConn.refresh_token_enc;
 
   const now = Date.now();
-  const expiresInSec = Math.max(60, Number(tokenData.expires_in || 3600));
+  const expiresIn = Number(tokenData.expires_in);
+  const expiresInSec = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600;
   const connId = existingConn?.id || crypto.randomUUID();
 
   // A consumed OAuth state can outlive its session while Google responds.
   const activeSession = 'EXISTS(SELECT 1 FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?)';
   const sessionParams = [consumed.session_hash, user.id, now] as const;
-  const saved = existingConn
-   ? await env.DB.prepare(
+  const connectionWrite = existingConn
+   ? env.DB.prepare(
     `UPDATE mu_gcal_connections SET
       google_account_email=CASE WHEN ?<>'' THEN ? ELSE google_account_email END,
       google_account_label=CASE WHEN ?<>'' THEN ? ELSE google_account_label END,
@@ -2568,7 +2598,7 @@ export async function googleCalendarRequest(
       last_error_message='',
       last_error_at=NULL,
       updated_at=?
-     WHERE id=? AND user_id=? AND ${activeSession}`
+     WHERE id=? AND user_id=? AND access_token_enc=? AND refresh_token_enc=? AND ${activeSession}`
    )
     .bind(
      discoveredEmail,
@@ -2582,20 +2612,16 @@ export async function googleCalendarRequest(
      now,
      connId,
      user.id,
+     existingConn.access_token_enc,
+     existingConn.refresh_token_enc,
      ...sessionParams
     )
-    .run()
-   : await env.DB.prepare(
+   : env.DB.prepare(
     `INSERT INTO mu_gcal_connections(id, user_id, google_account_email, google_account_label, access_token_enc, refresh_token_enc, token_expires_at, granted_scopes, status, status_reason, sync_mode, sync_enabled, auto_sync, export_calendar_id, export_goal_sessions, connected_at, updated_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'connected', '', 'import_only', 0, 0, NULL, 0, ?, ? WHERE ${activeSession}`
    )
-    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now, ...sessionParams)
-    .run();
-  if (!saved.meta.changes) {
-   await revokeGoogleTokenBestEffort(String(tokenData.access_token));
-   return safeSettingsRedirect(env, 'session_expired');
-  }
-
+    .bind(connId, user.id, discoveredEmail, discoveredLabel, accessEnc, refreshEnc, now + expiresInSec * 1000, grantedScopeStr, now, now, ...sessionParams);
+  const writes = [connectionWrite];
   for (const item of calItems) {
    if (!item?.id || typeof item.id !== 'string') continue;
    const role = String(item.accessRole || 'reader');
@@ -2604,9 +2630,10 @@ export async function googleCalendarRequest(
    const summary = String(item.summaryOverride || item.summary || item.id).trim().slice(0, 160);
    const tz = typeof item.timeZone === 'string' && item.timeZone.trim() ? item.timeZone.trim() : 'Asia/Tehran';
    const color = typeof item.backgroundColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.backgroundColor) ? item.backgroundColor : '#AFCBE6';
-   await env.DB.prepare(
+   writes.push(env.DB.prepare(
     `INSERT INTO mu_gcal_calendars(connection_id, user_id, calendar_id, summary, time_zone, access_role, is_primary, is_writable, background_color, selected_import, remote_deleted, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?
+     WHERE EXISTS (SELECT 1 FROM mu_gcal_connections WHERE id=? AND user_id=? AND access_token_enc=?)
      ON CONFLICT(connection_id, calendar_id) DO UPDATE SET
       summary=excluded.summary,
       time_zone=excluded.time_zone,
@@ -2617,8 +2644,17 @@ export async function googleCalendarRequest(
       remote_deleted=0,
       updated_at=excluded.updated_at`
    )
-    .bind(connId, user.id, item.id, summary, tz, role, isPrimary, isWritable, color, now)
-    .run();
+    .bind(connId, user.id, item.id, summary, tz, role, isPrimary, isWritable, color, now, connId, user.id, accessEnc));
+  }
+  try {
+   const [saved] = await env.DB.batch(writes);
+   if (!saved.meta.changes) {
+    if (await isSessionActive()) return oauthFailure(env, 'google_connection_changed');
+    await revokeGoogleTokenBestEffort(tokenData.access_token);
+    return oauthFailure(env, 'session_expired');
+   }
+  } catch {
+   return oauthFailure(env, 'google_save_failed');
   }
 
   return safeSettingsRedirect(env, 'connected');

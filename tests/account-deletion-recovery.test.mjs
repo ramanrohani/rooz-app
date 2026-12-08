@@ -663,7 +663,7 @@ test('a Telegram link request already in flight cannot issue a link after confir
  };
  const botLookup=Promise.withResolvers(),lookup=Promise.withResolvers();
  t.mock.method(globalThis,'fetch',async input=>{
-  if(new URL(input).pathname.endsWith('/getWebhookInfo'))return Response.json({ok:true,result:{}});
+  if(new URL(input).pathname.endsWith('/getWebhookInfo'))return Response.json({ok:true,result:{url:''}});
   botLookup.resolve();
   await lookup.promise;
   return Response.json({ok:true,result:{username:'synthetic_bot'}});

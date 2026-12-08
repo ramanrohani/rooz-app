@@ -137,6 +137,8 @@ export default function GoogleCalendarSettings({
  const calListId = useId();
  const [state, setState] = useState<GcalStatus | null>(null);
  const [loading, setLoading] = useState(true);
+ const [statusError, setStatusError] = useState(false);
+ const [statusRetry, setStatusRetry] = useState(0);
  const [busyAction, setBusyAction] = useState<string>('');
  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
@@ -167,18 +169,24 @@ export default function GoogleCalendarSettings({
   fetch('/api/google-calendar/status', {
    credentials: 'include', cache: 'no-store', signal: controller.signal,
   })
-   .then(res => res.ok ? res.json() : null)
+   .then(res => {
+    if (!res.ok) throw new Error('Google Calendar status request failed');
+    return res.json();
+   })
    .then(raw => {
-    if (!controller.signal.aborted) applyServerStatus(normalizeGcalStatus(raw));
+    if (!controller.signal.aborted) {
+     applyServerStatus(normalizeGcalStatus(raw));
+     setStatusError(false);
+    }
    })
    .catch(() => {
-    if (!controller.signal.aborted) setState(emptyStatus);
+    if (!controller.signal.aborted) setStatusError(true);
    })
    .finally(() => {
     if (!controller.signal.aborted) setLoading(false);
    });
   return () => controller.abort();
- }, [applyServerStatus]);
+ }, [applyServerStatus, statusRetry]);
 
  async function startConnect(reconnect = false) {
   if (busyAction) return;
@@ -355,7 +363,9 @@ export default function GoogleCalendarSettings({
  const writableCalendars = (state?.calendars || []).filter(c => c.writable);
  const statusBadgeLabel = loading
   ? 'در حال بررسی…'
-  : !state?.connected
+  : statusError
+   ? 'وضعیت نامشخص'
+   : !state?.connected
     ? state?.configured
       ? 'متصل نیست'
       : 'در انتظار تنظیم سرور'
@@ -381,7 +391,17 @@ export default function GoogleCalendarSettings({
     تقویم شخصی گوگل خودت را به روزاما متصل کن. رویدادهای واردشده به‌طور پیش‌فرض خصوصی‌اند و فقط بازهٔ مشغول‌بودن در محاسبهٔ زمان‌های آزاد لحاظ می‌شود.
    </p>
 
-   {!loading && !state?.connected && (
+   {!loading && statusError && (
+    <>
+     <p className="gcal-notice" role="alert">وضعیت اتصال تقویم گوگل دریافت نشد.</p>
+     <button type="button" className="outline-button" onClick={() => {
+      setLoading(true);
+      setStatusRetry(attempt => attempt + 1);
+     }}>بررسی دوباره</button>
+    </>
+   )}
+
+   {!loading && !statusError && !state?.connected && (
     <>
      {state?.configError && (
       <p className="gcal-notice" role="status">
@@ -400,7 +420,7 @@ export default function GoogleCalendarSettings({
     </>
    )}
 
-   {!loading && state?.connected && (
+   {!loading && !statusError && state?.connected && (
     <div className="gcal-connected-body">
      <div className="setting-row">
       <span>حساب گوگل متصل‌شده</span>

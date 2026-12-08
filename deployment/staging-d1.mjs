@@ -16,7 +16,10 @@ export const readinessQuery=`SELECT
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
  ('mu_feedback_reports','mu_feedback_attachments','mu_feedback_audit_log','mu_feedback_attachment_budget')) AS feedback_tables,
  (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('mu_feedback_attachment_reserve','mu_feedback_attachment_release')) AS feedback_storage_triggers,
- EXISTS(SELECT 1 FROM d1_migrations WHERE name='0009_telegram_webhook_updates.sql') AS deferred_migration,
+ EXISTS(SELECT 1 FROM d1_migrations WHERE name='0009_telegram_webhook_updates.sql') AS telegram_migration,
+ (SELECT count(*) FROM pragma_table_info('mu_telegram_updates') WHERE name IN
+ ('update_id','status','owner','lease_until','attempts','received_at','completed_at')) AS telegram_columns,
+ EXISTS(SELECT 1 FROM mu_limits WHERE key='telegram-webhook-active' AND count=1) AS telegram_webhook_active,
  (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
  ('mu_gcal_connections','mu_gcal_calendars','mu_gcal_event_mappings','mu_gcal_outbox')) AS google_tables`;
 
@@ -31,6 +34,12 @@ export function assertMigrationReadiness(row){
   row?.deletion_index!==1||row?.google_tables!==4){
   throw Error('Staging schema is not ready. Verify 0010 and apply only migration 0011 using the staging runbook.');
  }
+}
+
+export function assertTelegramReadiness(row){
+ const pending=row?.telegram_migration===0&&row.telegram_columns===0&&row.telegram_webhook_active===0;
+ const ready=row?.telegram_migration===1&&row.telegram_columns===7;
+ if(!pending&&!ready)throw Error('Staging Telegram webhook state and migration 0009 schema are inconsistent.');
 }
 
 export function assertFeedbackReadiness(row){
@@ -55,6 +64,7 @@ export function checkRemoteReadiness(env=process.env){
  const row=readRemoteReadiness(env);
  assertMigrationReadiness(row);
  assertFeedbackReadiness(row);
+ assertTelegramReadiness(row);
  console.log('Staging D1 ledger, account deletion schema, index and Google tables verified.');
 }
 

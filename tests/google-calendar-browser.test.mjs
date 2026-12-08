@@ -29,6 +29,19 @@ try{
  const useWebKit=process.env.BROWSER==='webkit';
  const executablePath=useWebKit?process.env.WEBKIT_EXECUTABLE_PATH:process.env.CHROMIUM_PATH;
  browser=await (useWebKit?webkit:chromium).launch({headless:true,...(executablePath&&{executablePath})});
+ const retryPage=await browser.newPage();
+ let statusRequests=0;
+ await retryPage.route('**/api/google-calendar/status',route=>{
+  statusRequests++;
+  return statusRequests===1?route.fulfill({status:503,json:{error:'Temporary unavailable'}}):route.fulfill({json:{configured:true,connected:false}});
+ });
+ await retryPage.goto(url);
+ await retryPage.getByRole('alert').filter({hasText:'وضعیت اتصال تقویم گوگل دریافت نشد.'}).waitFor();
+ await retryPage.getByRole('button',{name:'بررسی دوباره'}).click();
+ await retryPage.getByRole('button',{name:'اتصال به گوگل کلندر'}).waitFor();
+ assert.equal(await retryPage.getByRole('button',{name:'اتصال به گوگل کلندر'}).isEnabled(),true);
+ assert.equal(statusRequests,2);
+ await retryPage.close();
  for(const width of [320,375,390,430,1366]){
   const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768,reducedMotion:'reduce'});
   const requests=[],errors=[];

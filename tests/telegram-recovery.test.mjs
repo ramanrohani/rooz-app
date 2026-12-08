@@ -16,7 +16,7 @@ try {
  for(const name of ['0001_multiuser.sql','0002_signup_wizard.sql','0003_telegram_drafts.sql','0004_period_cycles.sql','0007_smart_goals.sql'])sql.exec(readFileSync('staging-migrations/'+name,'utf8'));
  let failSave=false;
  const db={prepare(query){let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return{results:sql.prepare(query).all(...params)}},async run(){if(failSave&&query.startsWith('INSERT INTO mu_records'))throw Error('synthetic D1 failure');const r=sql.prepare(query).run(...params);return{meta:{changes:Number(r.changes)}}}}},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
- const {runTelegramMulti}=await import(pathToFileURL(temp+'/multiuser-telegram.mjs').href);
+ const {runTelegramMulti,telegramRequestMulti}=await import(pathToFileURL(temp+'/multiuser-telegram.mjs').href);
  const {today,key,add,tehranDateKey}=await import(pathToFileURL(temp+'/calendar.mjs').href);
  const {telegramDate}=await import(pathToFileURL(temp+'/telegram.mjs').href);
  const {dataRequest}=await import(pathToFileURL(temp+'/multiuser-data.mjs').href);
@@ -86,6 +86,39 @@ try {
  assert.equal(response.status,200);const calendar=await response.json();
  assert.ok(calendar.events.some(e=>e.start==='18:00'&&e.title.includes('دکتر')),'saved Telegram event appears in calendar API');
  console.log('PASS authenticated calendar API reads the saved event with correct ownership');
+ const telegramFetch=globalThis.fetch;
+ let hookUrl=env.APP_ORIGIN+'/api/telegram/webhook', upstream='ok';
+ globalThis.fetch=async(url,init)=>{
+  assert.equal(init.redirect,'manual');
+  if(upstream==='network')throw new TypeError('Network connection failed');
+  if(upstream==='redirect')return new Response(null,{status:302,headers:{Location:'https://redirect.test'}});
+  if(url.endsWith('/getWebhookInfo'))return Response.json({ok:true,result:{url:hookUrl}});
+  if(url.endsWith('/getMe'))return Response.json({ok:true,result:{username:'synthetic_bot'}});
+  return telegramFetch(url,init);
+ };
+ const telegramAction=action=>telegramRequestMulti(new Request(env.APP_ORIGIN+'/api/telegram',{
+  method:'POST',headers:{Cookie:sessionCookie+'='+session,Origin:env.APP_ORIGIN,'Content-Type':'application/json'},
+  body:JSON.stringify({action})
+ }),env);
+ let connectResponse=await telegramAction('connect');
+ assert.equal(connectResponse.status,503);
+ assert.equal((await connectResponse.json()).code,'TELEGRAM_TRANSPORT_NOT_READY');
+ assert.equal(sql.prepare("SELECT link_hash FROM mu_telegram WHERE user_id='test-a'").get().link_hash,null);
+ upstream='network';
+ const testResponse=await telegramAction('test');
+ assert.equal(testResponse.status,502);
+ assert.equal((await testResponse.json()).code,'TELEGRAM_NETWORK_ERROR');
+ upstream='redirect';
+ assert.equal((await telegramAction('test')).status,502);
+ upstream='ok';
+ hookUrl='https://foreign.test/api/telegram/webhook';
+ assert.equal((await telegramAction('connect')).status,409);
+ hookUrl='';
+ connectResponse=await telegramAction('connect');
+ assert.equal(connectResponse.status,200);
+ assert.match((await connectResponse.json()).url,/^https:\/\/t\.me\/synthetic_bot\?start=[a-f0-9]{64}$/);
+ globalThis.fetch=telegramFetch;
+ console.log('PASS Telegram link requires matching transport and provider errors do not report a successful test send');
  message('فردا ساعت ۶ عصر پاسخ ناموفق');await runTelegramMulti(env);d=draft();
  const beforeReplyFailure=count(),replyOffset=offset();
  sendFailure=true;button(`q:${d.id}:save`);await runTelegramMulti(env);

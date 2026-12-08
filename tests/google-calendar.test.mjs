@@ -71,6 +71,7 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,
   GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-client-secret',GOOGLE_REDIRECT_URI:origin+path+'callback',GOOGLE_TOKEN_ENCRYPTION_KEY:key};
  let verifier, phase='initial', eventReads=0, remoteWrites=[], refreshCalls=0, refreshFailure=false, omitRefresh=false, badScopes=false, revokeFailure=false;
+ let exchangeError='', calendarError=false, hidePrimary=false;
  const json=(value,status=200)=>Response.json(value,{status});
  const fixtureCalendars=[{id:calendar,summary:'Work',primary:true,accessRole:'owner'},{id:'reader',summary:'Reader',accessRole:'reader'}];
  t.mock.method(globalThis,'fetch',async (input,init={})=>{
@@ -84,11 +85,15 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
    }
    assert.equal(form.get('redirect_uri'),env.GOOGLE_REDIRECT_URI);
    verifier=form.get('code_verifier');
+   if(exchangeError)return json({error:exchangeError,error_description:'sensitive synthetic detail'},400);
    return json({access_token:'synthetic-access',...(!omitRefresh&&{refresh_token:'synthetic-refresh'}),scope:badScopes?'':api.GOOGLE_REQUIRED_SCOPES.join(' '),expires_in:3600});
   }
   if(url.hostname==='oauth2.googleapis.com'&&url.pathname==='/revoke')return revokeFailure?json({},400):json({});
   assert.equal(url.hostname,'www.googleapis.com');
-  if(url.pathname.endsWith('/users/me/calendarList'))return json({items:fixtureCalendars});
+  if(url.pathname.endsWith('/users/me/calendarList')){
+   if(calendarError)return json({error:{errors:[{reason:'accessNotConfigured'}]}},403);
+   return json({items:hidePrimary?fixtureCalendars.slice(1):fixtureCalendars});
+  }
   if(url.pathname.endsWith('/events')&&(init.method||'GET')==='GET'){
    if(url.searchParams.has('privateExtendedProperty'))return json({items:[]});
    eventReads++;
@@ -136,9 +141,29 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  auth=await connect();
  sql.exec('UPDATE mu_gcal_oauth_states SET expires_at=0');
  assert.equal(result(await callback(auth)),'expired_state');
+ exchangeError='invalid_client';
+ auth=await connect();
+ const clientFailure=await callback(auth);
+ assert.equal(result(clientFailure),'google_client_error');
+ assert.doesNotMatch(clientFailure.headers.get('location'),/sensitive|synthetic|invalid_client/);
+ assert.equal(result(await callback(auth)),'invalid_state');
+ exchangeError='invalid_grant';
+ assert.equal(result(await callback(await connect())),'google_grant_invalid');
+ exchangeError='';
+ calendarError=true;
+ assert.equal(result(await callback(await connect())),'google_api_disabled');
+ calendarError=false;
+ hidePrimary=true;
+ assert.equal(result(await callback(await connect())),'google_identity_unverified');
+ hidePrimary=false;
  badScopes=true;
  assert.equal(result(await callback(await connect())),'missing_scopes');
  badScopes=false;
+ sql.exec("CREATE TRIGGER force_calendar_write_failure BEFORE INSERT ON mu_gcal_calendars BEGIN SELECT RAISE(ABORT, 'forced failure'); END;");
+ assert.equal(result(await callback(await connect())),'google_save_failed');
+ assert.equal((await read('status')).connected,false);
+ sql.exec('DROP TRIGGER force_calendar_write_failure');
+ sql.exec("DELETE FROM mu_limits");
  auth=await connect();
  assert.equal(result(await callback(auth)),'connected');
  assert.equal(auth.searchParams.get('code_challenge_method'),'S256');

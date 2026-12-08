@@ -10,8 +10,33 @@ import {runGoalReminders} from './goal-reminders';
 import {recordStagingFailure} from './staging-monitoring';
 
 const transportVersion='callback-recovery-v1';
+class TelegramNetworkError extends Error {
+ constructor(readonly failure:'timeout'|'abort'|'dns'|'connection'|'redirect'|'fetch_failed'){
+  super('TELEGRAM_NETWORK_ERROR');
+ }
+}
+function telegramNetworkFailure(error:unknown){
+ if(!(error instanceof Error))return 'fetch_failed';
+ if(error.name==='TimeoutError')return 'timeout';
+ if(error.name==='AbortError')return 'abort';
+ const message=error.message;
+ if(/\bDNS\b|\bENOTFOUND\b|\bEAI_AGAIN\b/i.test(message))return 'dns';
+ if(/\bredirect/i.test(message))return 'redirect';
+ if(/connect|socket|\bTLS\b|network/i.test(message))return 'connection';
+ return 'fetch_failed';
+}
+async function telegramWebhookActive(db:D1Database){
+ const mode=await db.prepare("SELECT count FROM mu_limits WHERE key='telegram-webhook-active'").first<{count:number}>();
+ return mode?.count===1;
+}
+function telegramConnectionFailure(error:unknown){
+ const code=errorCode(error);
+ if(code===401||code===403)return reply({error:'اعتبار ربات تلگرام تأیید نشد.',code:'TELEGRAM_BOT_AUTH_FAILED'},503);
+ if(error instanceof TelegramNetworkError)return reply({error:'سرور روزاما به تلگرام دسترسی ندارد؛ کمی بعد دوباره تلاش کن.',code:'TELEGRAM_NETWORK_ERROR'},502);
+ return reply({error:'تلگرام پاسخ مورد انتظار را نداد؛ کمی بعد دوباره تلاش کن.',code:'TELEGRAM_API_ERROR'},502);
+}
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
-async function call(env:MultiEnv,method:string,body:unknown){
+async function call<T=unknown>(env:MultiEnv,method:string,body:unknown){
  const startedAt=Date.now();let code=0;
  let stage='request_setup',httpStatus:number|null=null;
  try{
@@ -19,17 +44,22 @@ async function call(env:MultiEnv,method:string,body:unknown){
   // One fetch only: do not retry or follow redirects after an ambiguous send.
   const signal=AbortSignal.timeout(method==='answerCallbackQuery'?1500:10000);
   stage='fetch';
-  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+  let response:Response;
+  try{
+   response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+method,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+  }catch(error){throw new TelegramNetworkError(telegramNetworkFailure(error))}
   httpStatus=response.status;
+  if(response.status>=300&&response.status<400)throw new TelegramNetworkError('redirect');
   stage='decode';
-  const result:any=await response.json();
-  stage='telegram_response';
-  if(!result.ok)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.status}`);
+  const result=await response.json().catch(()=>null) as {ok?:boolean;result:T}|null;
+  if(result)stage='telegram_response';
+  if(!response.ok||result?.ok!==true)throw Error(response.status===409?'TELEGRAM_POLL_CONFLICT':`TELEGRAM_API_${response.ok?502:response.status}`);
   return result.result;
  }catch(error){
   code=errorCode(error);
-  if(env.APP_ENV==='staging'&&method==='getUpdates'){
-   console.warn('Staging Telegram polling failure',{stage,httpStatus,timedOut:error instanceof Error&&error.name==='TimeoutError'});
+  if(env.APP_ENV==='staging'){
+   const label=method==='getUpdates'?'Staging Telegram polling failure':'Staging Telegram API failure';
+   console.warn(label,{method,stage,httpStatus,code,networkFailure:error instanceof TelegramNetworkError?error.failure:null});
   }
   // Acknowledgement only dismisses Telegram's spinner. In minute-based polling
   // its query may already have expired; it must never gate the authorized action.
@@ -63,7 +93,7 @@ export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomi
  const send=async(method:string,body:Record<string,unknown>)=>{
   const start=Date.now();try{
    const result=method==='answerCallbackQuery'&&ack?await ack:await call(env,method,body);
-    if(method==='answerCallbackQuery'&&result===false&&body.text&&privateCallback)await call(env,'sendMessage',{chat_id:callback?.message?.chat?.id,text:body.text});
+    if(method==='answerCallbackQuery'&&(ack||result===false)&&body.text&&privateCallback)await call(env,'sendMessage',{chat_id:callback?.message?.chat?.id,text:body.text});
    return result;
   }finally{telegramApiMs+=Date.now()-start}
  };
@@ -112,22 +142,40 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
  }
  if(b.action==='disconnect'){await db.prepare('DELETE FROM mu_telegram WHERE user_id=?').bind(user.id).run();return reply({ok:true})}
  if(b.action==='connect'){
-  const hook=await call(env,'getWebhookInfo',{});
-  const ownWebhook=env.APP_ORIGIN?env.APP_ORIGIN+'/api/telegram/webhook':'';
-  if(hook.url&&hook.url!==ownWebhook)return reply({error:'این ربات به webhook دیگری وصل است.'},409);
-  const bot=await call(env,'getMe',{}),token=randomToken();
+  const active=await telegramWebhookActive(db);
+  let username:string;
+  try {
+   const hook=await call<{url?:string}>(env,'getWebhookInfo',{});
+   const expected=env.APP_ORIGIN?env.APP_ORIGIN+'/api/telegram/webhook':'';
+   if(hook&&hook.url&&hook.url!==expected)return reply({error:'این ربات به نشانی دریافت پیام دیگری وصل است.',code:'TELEGRAM_WEBHOOK_CONFLICT'},409);
+   if(!hook||typeof hook.url!=='string'||active!==Boolean(hook.url)||active&&!env.TELEGRAM_WEBHOOK_SECRET){
+    return reply({error:'دریافت پیام تلگرام هنوز فعال نیست؛ کمی بعد دوباره تلاش کن.',code:'TELEGRAM_TRANSPORT_NOT_READY'},503);
+   }
+   const bot=await call<{username?:string}>(env,'getMe',{});
+   if(!bot||typeof bot.username!=='string'||!/^\w{5,32}$/.test(bot.username))return telegramConnectionFailure(null);
+   username=bot.username;
+  }catch(error){return telegramConnectionFailure(error)}
+  const token=randomToken();
   const now=Date.now();
   const linked=await db.prepare(`INSERT INTO mu_telegram(user_id,link_hash,link_expires)
    SELECT user_id,?,? FROM mu_sessions WHERE hash=? AND user_id=? AND expires>?
    ON CONFLICT(user_id) DO UPDATE SET link_hash=excluded.link_hash,link_expires=excluded.link_expires`)
    .bind(await digest(token),now+600000,await digest(sessionToken(cookie)??''),user.id,now).run();
   if(!linked.meta.changes)return reply({error:'وارد حساب شو.'},401);
-  return reply({url:'https://t.me/'+bot.username+'?start='+token});
+  return reply({url:'https://t.me/'+username+'?start='+token});
  }
- if(b.action==='check')return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id});
+ if(b.action==='check'){
+  const rows=await db.prepare("SELECT key,count FROM mu_limits WHERE key IN ('telegram-webhook-active','telegram-last-poll-error')").all<{key:string;count:number}>();
+  const state=Object.fromEntries(rows.results.map(row=>[row.key,row.count]));
+  const serviceError=state['telegram-webhook-active']!==1&&Boolean(state['telegram-last-poll-error'])
+   ?'دریافت پیام از تلگرام دچار اختلال است. کمی بعد دوباره تلاش کن.':'';
+  return reply({configured:!!env.TELEGRAM_BOT_TOKEN,connected:!!account?.chat_id,serviceError});
+ }
  if(b.action==='test'){
   if(!account?.chat_id)return reply({error:'ابتدا تلگرام را وصل کن.'},400);
-  await call(env,'sendMessage',{chat_id:account.chat_id,text:'روز | اتصال آزمایشی برقرار است.'});return reply({ok:true});
+  try{
+   await call(env,'sendMessage',{chat_id:account.chat_id,text:'روز | اتصال آزمایشی برقرار است.'});return reply({ok:true});
+  }catch(error){return telegramConnectionFailure(error)}
  }
  if(b.action==='mood'||b.action==='remind_partner'){
   const couple=await coupleFor(env,user.id);
@@ -161,7 +209,8 @@ export async function runTelegramMulti(env:MultiEnv){
   // bot requested only messages, so callbacks must be explicitly re-enabled.
   let offset=state?.count||0,lastLag:number|null=null;
   for(let batch=0;batch<4;batch++){
-   const updates=await call(env,'getUpdates',{offset,timeout:0,limit:50,allowed_updates:['message','callback_query']});
+   const updates=await call<TelegramIncomingUpdate[]>(env,'getUpdates',{offset,timeout:0,limit:50,allowed_updates:['message','callback_query']});
+   if(!Array.isArray(updates))throw Error('TELEGRAM_API_502');
 
    for(const update of updates){
     const m=update.message;
@@ -171,7 +220,7 @@ export async function runTelegramMulti(env:MultiEnv){
     if(completedByWebhook?.status!=='done')await processTelegramIncoming(env,update);
    await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-offset',?,0) ON CONFLICT(key) DO UPDATE SET count=excluded.count").bind(update.update_id+1).run();
    offset=update.update_id+1;
-   if(Number.isFinite(m?.date)&&m.date>0)lastLag=Math.max(0,Date.now()-m.date*1000);
+   if(typeof m?.date==='number'&&Number.isFinite(m.date)&&m.date>0)lastLag=Math.max(0,Date.now()-m.date*1000);
    }
    if(updates.length<50)break;
   }
