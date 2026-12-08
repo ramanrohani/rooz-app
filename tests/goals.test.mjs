@@ -29,7 +29,11 @@ try{
  assert.equal((await post('a',{action:'session',...accepted,source:'suggested'})).status,409);
  const scheduled=(await get('a')).sessions[0];assert.equal((await post('a',{action:'session_status',goal_id:created.id,session_id:session.id,revision:scheduled.revision,status:'completed'})).status,200);
  assert.equal((await post('a',{action:'session_status',goal_id:created.id,session_id:session.id,revision:scheduled.revision,status:'completed'})).status,409);
- assert.equal((await get('a')).goals[0].completed,120);
+ // Near the end of the available window, a valid suggestion can be shorter than the preferred session.
+ const minutesOf=time=>Number(time.slice(0,2))*60+Number(time.slice(3,5));
+ const completedSessionMinutes=minutesOf(accepted.end)-minutesOf(accepted.start);
+ assert.ok(completedSessionMinutes>0);
+ assert.equal((await get('a')).goals[0].completed,60+completedSessionMinutes);
  assert.equal((await post('a',{action:'status',goal_id:created.id,status:'archived',revision:(await get('a')).goals[0].revision})).status,200);
  assert.equal((await post('a',{action:'delete',goal_id:created.id,revision:(await get('a')).goals[0].revision})).status,200);
  assert.equal((await get('a')).goals.length,0);
