@@ -3,17 +3,19 @@ import { timingSafeEqual } from 'node:crypto';
 const encoder = new TextEncoder();
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-export function base32(bytes: Uint8Array) {
- let bits = 0, value = 0, result = '';
- for (const byte of bytes) {
-  value = (value << 8) | byte;
-  bits += 8;
-  while (bits >= 5) {
-   bits -= 5;
-   result += alphabet[(value >>> bits) & 31];
+export function decodeTotpSeed(seed: string) {
+ if (!/^[A-Z2-7]{32}$/.test(seed)) throw new RangeError('Expected a 32-character Base32 key');
+ const result = new Uint8Array(20);
+ let bits = 0, value = 0, index = 0;
+ for (const character of seed) {
+  value = (value << 5) | alphabet.indexOf(character);
+  bits += 5;
+  if (bits >= 8) {
+   bits -= 8;
+   result[index++] = (value >>> bits) & 255;
   }
  }
- return result + (bits ? alphabet[(value << (5 - bits)) & 31] : '');
+ return result;
 }
 
 export async function totp(secret: Uint8Array<ArrayBuffer>, step: number, digits = 6) {

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
+import { importTestBundle } from './helpers/coverage.mjs';
 import { database } from './helpers/d1.mjs';
 
-const compiled=await build({
- stdin:{contents:`export * from './lib/admin/routes'; export * from './lib/admin/totp'; export {passwordHash} from './lib/multiuser-auth';`,resolveDir:process.cwd()},
- bundle:true,write:false,platform:'node',format:'esm',
-});
-const {adminRequest,totp,sealTotp,passwordHash}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const {adminRequest,decodeTotpSeed,totp,sealTotp,passwordHash}=await importTestBundle(`
+ export * from './lib/admin/routes';
+ export * from './lib/admin/totp';
+ export {passwordHash} from './lib/multiuser-auth';
+`);
 const origin='https://admin.example.test';
 const key='ab'.repeat(32);
 const secret=Uint8Array.from(Buffer.from('12345678901234567890'));
@@ -33,6 +33,8 @@ async function setup(){
 }
 
 test('RFC 6238 SHA-1 vectors',async()=>{
+ assert.deepEqual(decodeTotpSeed('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'),secret);
+ assert.throws(()=>decodeTotpSeed('ABCD1234'),/Base32/);
  assert.equal(await totp(secret,1,8),'94287082');
  assert.equal(await totp(secret,37037036,8),'07081804');
 });
