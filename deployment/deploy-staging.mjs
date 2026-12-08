@@ -3,6 +3,7 @@ import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {verifyWorkerMetadata} from './staging-worker-metadata.mjs';
 import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -26,6 +27,7 @@ for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'
  }
 }
 console.log('Cloudflare Worker credential can read the expected rooz-staging secret names.');
+await verifyWorkerMetadata(workerEnv);
 const row=readRemoteReadiness({...workerEnv,CLOUDFLARE_API_TOKEN:d1Token});
 if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);

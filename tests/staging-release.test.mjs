@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {importTestBundle} from './helpers/coverage.mjs';
 import {assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
+import {verifyWorkerMetadata} from '../deployment/staging-worker-metadata.mjs';
 import {database} from './helpers/d1.mjs';
 
 const migrations='staging-migrations';
@@ -191,4 +192,35 @@ test('CodeQL release gate fails closed and ignores neither existing nor suppress
  const incomplete=report('5.0',[]);
  incomplete.runs[0].invocations[0].executionSuccessful=false;
  assert.throws(()=>assertCodeqlRelease([incomplete]),/No complete CodeQL/);
+});
+
+
+test('Staging metadata verifies the Worker and tolerates restricted read-only route discovery',async t=>{
+ const saved=[];
+ const env={CLOUDFLARE_ACCOUNT_ID:'ab5fe0581d2bc199e6550ddaaef27565',CLOUDFLARE_API_TOKEN:'synthetic'};
+ let forbiddenBinding=false, wrongDomain=false;
+ t.mock.method(console,'log',(...args)=>saved.push(args.join(' ')));
+ const probe=t.mock.method(globalThis,'fetch',async input=>{
+  const {hostname,pathname}=new URL(input);
+  const api=result=>Response.json({success:true,result});
+  if(hostname==='therealraman.shop')return Response.json({environment:'staging'});
+  if(pathname.endsWith('/bindings'))return api(forbiddenBinding?[{type:'service'}]:[{type:'d1'}]);
+  if(pathname.endsWith('/rooz-staging'))return api({default_environment:{
+   environment:'production',script:{last_deployed_from:'dash'},
+  }});
+  if(pathname.endsWith('/records')&&wrongDomain)return api([{hostname:'other.test',service:'rooz-staging'}]);
+  if(pathname.endsWith('/records')||pathname.endsWith('/routes')){
+   return Response.json({success:false,errors:[{code:10000,message:'synthetic response to redact'}]},{status:403});
+  }
+  return api({});
+ });
+ await assert.rejects(verifyWorkerMetadata({...env,CLOUDFLARE_ACCOUNT_ID:'wrong'}),/approved Staging target/);
+ assert.equal(probe.mock.callCount(),0);
+ await verifyWorkerMetadata(env);
+ assert.ok(saved.some(line=>line.includes('/workers/domains/records')&&line.includes('403')&&line.includes('10000')));
+ assert.ok(saved.every(line=>!line.includes('synthetic')));
+ wrongDomain=true;
+ await assert.rejects(verifyWorkerMetadata(env),/does not point to rooz-staging/);
+ forbiddenBinding=true;
+ await assert.rejects(verifyWorkerMetadata(env),/Unexpected remote R2 or Worker service/);
 });
