@@ -1,3 +1,4 @@
+import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
@@ -36,6 +37,7 @@ const worker = {
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
+    if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,env as unknown as MultiEnv);
     const multi=withDeletionAccessGuard(env as unknown as MultiEnv);
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
@@ -63,7 +65,7 @@ const worker = {
       if(path.startsWith('/api/')){
        if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
-       if(path==='/api/feedback'||path.startsWith('/api/feedback/')||path==='/api/admin/feedback'||path.startsWith('/api/admin/feedback/')){
+       if(path==='/api/feedback'||path.startsWith('/api/feedback/')){
         return await feedbackRequest(request,multi,ctx);
        }
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
