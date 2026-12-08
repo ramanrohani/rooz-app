@@ -3,7 +3,7 @@
 ## Progress
 
 - Phase 1. Dedicated Staging worktree based on `dd7cbdb`. Separate administrator accounts, password and authenticator MFA, session controls, and a deny-by-default Worker router.
-- Phase 2. Pending.
+- Phase 2. Dashboard and user APIs, hourly population snapshot, registration history from migration time, and audited suspension and session revocation.
 - Phase 3. Pending.
 - Phase 4. Pending.
 - Phase 5. Pending.
@@ -17,6 +17,12 @@ From a private interactive terminal, make the same secret available to the provi
 Use `/admin` on the configured Staging origin. Sessions expire after eight hours or 30 minutes of inactivity. Sensitive actions require both factors from the preceding five minutes and a separate confirmation. Each authenticator code is accepted once. Wait for the next code after signing in if another MFA prompt appears.
 
 For a lost device, disable the affected identity and provision a replacement through the operator runbook. Role, enablement, password verifier and MFA seed changes revoke that administrator's sessions. Keep a second independently enrolled Super Admin for recovery. TOTP can be phished. A separately managed phishing-resistant Cloudflare Access policy can add a perimeter control if it covers every admin route and API.
+
+## Metrics and user management
+
+The dashboard uses UTC dates and Monday-start weeks. Today, week and month are calendar periods. Registration counts include accounts created since migration 0014. Older accounts have no reliable registration timestamp. The migration day is partial, and earlier dates show no data. Total, verified, active Couple memberships and connected Telegram and Google accounts come from an hourly snapshot. Solo counts accounts without an active Couple membership. Pending feedback includes unexpired New, In Review, Needs Info and In Progress reports.
+
+User pages return at most 25 results plus a cursor. Name, ID and authorized email search use literal prefixes. Suspensions atomically revoke sessions and block new session creation in D1. Restoration returns access through the ordinary sign-in flow. Existing connected background integrations retain their settings.
 
 ## Audit threat model
 

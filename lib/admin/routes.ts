@@ -1,5 +1,8 @@
-import { actorFor, authenticate, configured, denied, headers, json, problem, safePost, signOut, type AdminEnv } from './auth';
+import { actorFor, authenticate, can, configured, denied, headers, json, problem, safePost, signOut, type AdminEnv } from './auth';
 import { RequestTooLarge } from '../multiuser-auth';
+
+import { dashboard } from './dashboard';
+import { changeUser, listUsers } from './users';
 
 export const isAdminPath = (path:string) => path==='/admin' || path.startsWith('/admin/') ||
  path==='/api/admin' || path.startsWith('/api/admin/');
@@ -10,7 +13,7 @@ export async function adminRequest(request:Request,env:AdminEnv) {
  const path = url.pathname;
  try {
   if (url.origin!==env.APP_ORIGIN) return problem('not_found',404);
-  if (request.method==='POST' && !safePost(request,env)) return denied(request,env,null,'origin');
+  if (request.method==='POST' && !safePost(request,env)) return await denied(request,env,null,'origin');
   if (path==='/api/admin/sign-in' && request.method==='POST') return await authenticate(request,env,null);
   const actor = await actorFor(request,env.DB);
   if (path==='/admin' || path==='/admin/') {
@@ -26,6 +29,17 @@ export async function adminRequest(request:Request,env:AdminEnv) {
   if (path==='/api/admin/session' && request.method==='GET') return json({handle:actor.handle,role:actor.role});
   if (path==='/api/admin/reauthenticate' && request.method==='POST') return await authenticate(request,env,actor);
   if (path==='/api/admin/sign-out' && request.method==='POST') return await signOut(env.DB,actor);
+  if (path==='/api/admin/dashboard' && request.method==='GET') {
+   return can(actor.role,'dashboard')?await dashboard(env.DB,url):await denied(request,env,actor,'dashboard');
+  }
+  if (path==='/api/admin/users' && request.method==='GET') {
+   return can(actor.role,'users')?await listUsers(env.DB,actor,url):await denied(request,env,actor,'users');
+  }
+  const userAction=/^\/api\/admin\/users\/([a-zA-Z0-9_-]{1,80})\/(suspend_user|restore_user|revoke_user_sessions)$/.exec(path);
+  if (userAction && request.method==='POST') {
+   return can(actor.role,'user_write')?await changeUser(request,env.DB,actor,userAction[1],userAction[2])
+    :await denied(request,env,actor,'user_write');
+  }
   return problem('not_found',404);
  } catch (error) {
   if (error instanceof RequestTooLarge) return problem('request_too_large',413);

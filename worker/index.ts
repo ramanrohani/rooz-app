@@ -1,3 +1,5 @@
+import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
+import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
@@ -20,13 +22,16 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
    const multi = env as unknown as GoogleCalendarEnv;
    if (multi.MAINTENANCE_MODE==='true') {
     console.info({component:'rooz-staging',event:'scheduled_skipped_maintenance'});
     return;
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
+    if(adminConfigured(env as unknown as AdminEnv)&&Math.floor(event.scheduledTime/60000)%60===0){
+     ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
+    }
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
     ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
@@ -147,5 +152,3 @@ const worker = {
 };
 
 export default worker;
-
-
