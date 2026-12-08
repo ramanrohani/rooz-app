@@ -11,7 +11,7 @@ if(['RESEND_API_KEY','MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRE
 if(config.observability?.redact_query_string!==true||config.observability?.logs?.invocation_logs!==false||
  config.observability?.traces?.enabled!==false)failures.push('Redact callback queries and disable invocation logs and traces');
 if(config.name!=='rooz-staging')failures.push('Worker must be rooz-staging');
-if(config.route!==undefined||config.routes!==undefined||config.env!==undefined||
+if(config.route!==undefined||config.routes!==undefined||config.domains!==undefined||config.env!==undefined||
  config.dispatch_namespace!==undefined||config.services!==undefined){
  failures.push('Staging must preserve the existing Custom Domain and avoid route, service or environment overrides');
 }
