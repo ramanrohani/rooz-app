@@ -2,6 +2,7 @@ import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/an
 import {featureEnabled} from '../lib/admin/flags';
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
 import {readinessSample,recordHealth} from '../lib/admin/health';
+import {telegramChatAllowed} from '../lib/admin/users';
 import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
@@ -47,7 +48,8 @@ const worker = {
     }
     const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
      (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
-    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi),observe('telegram_bot')));
+    const telegram={...multi,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
+    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
     ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
     ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi),observe('feedback_retention')));
@@ -60,14 +62,17 @@ const worker = {
     const admin=env as unknown as AdminEnv;
     if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
     const guarded=withDeletionAccessGuard(admin);
-    const multi=adminConfigured(admin)?{...guarded,OPS_MAIL_RESULT:(ok:boolean,start:number)=>
-     ctx.waitUntil(recordHealth(admin,'email',ok?null:'delivery_failed',start))}:guarded;
+    const multi=admin.APP_ENV==='staging'?{...guarded,
+     OPS_MAIL_RESULT:(ok:boolean,start:number)=>ctx.waitUntil(recordHealth(admin,'email',ok?null:'delivery_failed',start)),
+     OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId),
+    }:guarded;
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
      try{
       if(multi.APP_ENV!=='staging')return reply({error:'Staging configuration required'},503);
-      if(path==='/health')return stagingHealth(multi);
-      if(multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance'))return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
+      const maintenance=multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance');
+      if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
+      if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});

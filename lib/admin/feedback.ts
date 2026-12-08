@@ -1,5 +1,5 @@
-import { activeActor, activeActorArgs, audit, body, headers, json, problem, recent, type Actor } from './auth';
-import { isFeedbackCategory, isFeedbackPriority, isFeedbackStatus, sanitizeText } from '../feedback-validation';
+import { activeActor, activeActorArgs, audit, headers, json, problem, requireConfirmation, type Actor } from './auth';
+import { findDuplicateCandidates, type FeedbackCategory, type FeedbackStatus, isFeedbackCategory, isFeedbackPriority, isFeedbackStatus, sanitizeText } from '../feedback-validation';
 import { digest } from '../multiuser-auth';
 
 export const reportIdPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -48,9 +48,20 @@ export async function feedbackDetail(db:D1Database,actor:Actor,id:string) {
  const row=await db.prepare(`SELECT ${reportColumns},r.description,r.reproduction_steps,r.admin_response,
   r.internal_notes,r.duplicate_of,r.github_issue_number,r.diagnostics_json,
   (SELECT id FROM mu_feedback_attachments WHERE report_id=r.id AND expires_at>? LIMIT 1) AS attachment_id
-  FROM mu_feedback_reports r WHERE r.id=? AND r.expires_at>?`).bind(Date.now(),id,Date.now()).first();
+  FROM mu_feedback_reports r WHERE r.id=? AND r.expires_at>?`).bind(Date.now(),id,Date.now()).first<{
+   id:string;title:string;category:FeedbackCategory;support_request:number;
+  }>();
  await audit(db,actor.id,'feedback_read',id,row?'ok':'failed').run();
- return row?json(row):problem('not_found',404);
+ if (!row) return problem('not_found',404);
+ const [similar,history]=await Promise.all([
+  db.prepare(`SELECT id,reference,title,category,status FROM mu_feedback_reports
+   WHERE category=? AND support_request=? AND expires_at>? AND id<>? ORDER BY created_at DESC,id DESC LIMIT 100`)
+   .bind(row.category,row.support_request,Date.now(),id)
+   .all<{id:string;reference:string;title:string;category:FeedbackCategory;status:FeedbackStatus}>(),
+  db.prepare(`SELECT action,created_at FROM mu_feedback_audit_log WHERE report_id=?
+   ORDER BY created_at DESC LIMIT 25`).bind(id).all(),
+ ]);
+ return json({...row,duplicates:findDuplicateCandidates(row,similar.results),history:history.results});
 }
 
 export async function feedbackAttachment(db:D1Database,actor:Actor,report:string,attachment:string) {
@@ -66,9 +77,8 @@ export async function feedbackAttachment(db:D1Database,actor:Actor,report:string
 }
 
 export async function updateFeedback(request:Request,db:D1Database,actor:Actor,id:string) {
- if (!recent(actor)) return problem('reauthentication_required',403);
- const data=await body(request);
- if (data.confirm!==true) return problem('confirmation_required',400);
+ const {error,data}=await requireConfirmation(request,db,actor,id,'feedback_update');
+ if (error) return error;
  const {status,priority,assignedAdminId,version}=data;
  if (!isFeedbackStatus(status) || !isFeedbackPriority(priority) || !Number.isSafeInteger(version) ||
   (assignedAdminId!==null && (typeof assignedAdminId!=='string'||!reportIdPattern.test(assignedAdminId))) ||

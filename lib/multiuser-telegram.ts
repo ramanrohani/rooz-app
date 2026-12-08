@@ -98,6 +98,9 @@ export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomi
   }finally{telegramApiMs+=Date.now()-start}
  };
  try{
+  const chat=m?.chat||callback?.message?.chat;
+  if(chat?.type==='private'&&chat.id!=null&&env.OPS_TELEGRAM_ALLOWED&&
+     !await env.OPS_TELEGRAM_ALLOWED(String(chat.id)))return;
   const match=typeof m?.text==='string'?m.text.match(/^\/start(?:@\w+)? ([a-f0-9]{64})$/):null;
    if(match&&m?.chat?.type==='private'&&String(m.chat.id)===String(m.from?.id)){
     try{await db.prepare('UPDATE mu_telegram SET chat_id=?,link_hash=NULL,link_expires=NULL WHERE link_hash=? AND link_expires>?').bind(String(m.chat.id),await digest(match[1]),Date.now()).run()}catch{ /* A chat can belong to only one account. */ }

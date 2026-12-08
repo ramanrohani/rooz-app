@@ -343,7 +343,10 @@ export async function handleAdminGitHub(
   });
  }
 
- if (!recent(actor)) return reply({code:'reauthentication_required'},403);
+ if (!recent(actor)) {
+  await audit(env.DB,actor.id,'feedback_github_create',reportId,'denied').run();
+  return reply({code:'reauthentication_required'},403);
+ }
  const body = (await readBody(req, 2048)) as Record<string, unknown> | null;
  if (body?.approved !== true) {
   return reply({ error: 'تأیید صریح مدیر برای ساخت Issue الزامی است.' }, 400);

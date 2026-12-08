@@ -6,6 +6,7 @@ import {database} from './helpers/d1.mjs';
 const api=await importTestBundle(`
  export * from './lib/feedback';
  export * from './lib/admin/routes';
+ export {adminSessionHash} from './lib/admin/auth';
  export * from './lib/feedback-validation';
  export * from './lib/account-data';
  export * from './lib/account-deletion-ledger';
@@ -228,7 +229,7 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
  sql.prepare("INSERT INTO ops_admins(id,handle,role,password_hash,totp_envelope,created_at) VALUES(?,?,'super',?,?,?)")
   .run(adminId,'test-admin','test-verifier','test-envelope',Date.now());
  sql.prepare('INSERT INTO ops_sessions VALUES(?,?,?,?,?)')
-  .run(await api.digest(adminToken),adminId,Date.now(),Date.now()+600000,Date.now()+600000);
+  .run(await api.adminSessionHash(env.ADMIN_TOTP_KEY,adminToken),adminId,Date.now(),Date.now()+600000,Date.now()+600000);
 
  // Submit report containing an email & prompt-injection attempt
  const form=new FormData();

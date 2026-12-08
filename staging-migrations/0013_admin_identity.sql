@@ -22,7 +22,7 @@ CREATE TABLE ops_limits (
 );
 CREATE INDEX ops_limits_expiry ON ops_limits(expires_at);
 CREATE TABLE ops_audit (
- event_id INTEGER PRIMARY KEY,
+ event_id INTEGER PRIMARY KEY AUTOINCREMENT,
  actor_id TEXT,
  action TEXT NOT NULL,
  target_id TEXT,

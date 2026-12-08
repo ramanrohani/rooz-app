@@ -54,18 +54,21 @@ export async function analyticsRequest(request:Request,env:AdminEnv,path:string)
  return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
 }
 
-async function snapshotDay(db:D1Database,day:number) {
+async function snapshotDay(db:D1Database,day:number,live:boolean) {
+ const activeSince=(days:number)=>live?
+  `(SELECT count(*) FROM ops_user_state WHERE COALESCE(last_active_at,0) BETWEEN (t.day-${days-1})*86400000 AND t.day*86400000)`:
+  `(SELECT count(DISTINCT user_id) FROM ops_activity WHERE day BETWEEN t.day-${days-1} AND t.day)`;
  await db.prepare(`INSERT INTO ops_analytics_daily
  WITH target AS (SELECT ? AS day)
  SELECT t.day,
  count(CASE WHEN a.day=t.day THEN 1 END),
- count(DISTINCT CASE WHEN a.day>=t.day-6 THEN a.user_id END),count(DISTINCT a.user_id),
+ ${activeSince(7)},${activeSince(30)},
  ${Object.values(features).map(flag=>`count(CASE WHEN a.day=t.day AND (a.features&${flag})<>0 THEN 1 END)`).join(',')},
  (SELECT count(*) FROM ops_user_state u JOIN ops_activity first ON first.user_id=u.user_id AND first.day=t.day-7
   WHERE COALESCE(u.registered_at,0)>=(t.day-7)*86400000 AND COALESCE(u.registered_at,0)<(t.day-6)*86400000),
  count(CASE WHEN a.day=t.day AND COALESCE(m.registered_at,0)>=(t.day-7)*86400000 AND COALESCE(m.registered_at,0)<(t.day-6)*86400000
   AND EXISTS(SELECT 1 FROM ops_activity first WHERE first.day=t.day-7 AND first.user_id=a.user_id) THEN 1 END)
- FROM target t LEFT JOIN ops_activity a ON a.day BETWEEN t.day-29 AND t.day
+ FROM target t LEFT JOIN ops_activity a ON a.day=t.day
  LEFT JOIN ops_user_state m ON m.user_id=a.user_id WHERE 1
  ON CONFLICT(day) DO UPDATE SET daily=excluded.daily,weekly=excluded.weekly,monthly=excluded.monthly,
  calendar=excluded.calendar,personal_tasks=excluded.personal_tasks,shared_tasks=excluded.shared_tasks,smart_goals=excluded.smart_goals,
@@ -74,8 +77,10 @@ async function snapshotDay(db:D1Database,day:number) {
 
 export async function refreshAnalytics(db:D1Database,now=Date.now()) {
  const day=Math.floor(now/dayMs);
- await snapshotDay(db,day);
- await snapshotDay(db,day-1);
+ await snapshotDay(db,day,true);
+ if (now%dayMs<3600000 || !await db.prepare('SELECT 1 FROM ops_analytics_daily WHERE day=?').bind(day-1).first()) {
+  await snapshotDay(db,day-1,false);
+ }
 }
 
 export async function readAnalytics(db:D1Database,from:number,to:number) {

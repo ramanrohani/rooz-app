@@ -1,4 +1,4 @@
-import { activeActor, activeActorArgs, audit, body, json, problem, recent, type Actor } from './auth';
+import { activeActor, activeActorArgs, audit, json, problem, requireConfirmation, type Actor } from './auth';
 
 export async function auditList(db:D1Database,url:URL) {
  const raw=url.searchParams.get('before');
@@ -15,9 +15,8 @@ export async function listAdministrators(db:D1Database) {
 }
 
 export async function updateAdministrator(request:Request,db:D1Database,actor:Actor,id:string,operation:string) {
- if (!recent(actor)) return problem('reauthentication_required',403);
- const data=await body(request);
- if (data.confirm!==true) return problem('confirmation_required',400);
+ const {error,data}=await requireConfirmation(request,db,actor,id,'admin_'+operation);
+ if (error) return error;
  const gate=activeActorArgs(actor);
  if (operation==='revoke') {
   const [write]=await db.batch([

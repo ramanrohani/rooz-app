@@ -17,7 +17,7 @@ const deletionMigration='0011_account_deletion.sql';
 const feedbackMigration='0012_feedback_system.sql';
 const oldSchema=(sql)=>{
  sql.exec('CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
- const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&![deletionMigration,feedbackMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
+ const files=readdirSync(migrations).filter(file=>file.endsWith('.sql')&&file<deletionMigration&&![deletionMigration,feedbackMigration,'0009_telegram_webhook_updates.sql'].includes(file)).sort();
  for(const file of files){
   sql.exec(readFileSync(join(migrations,file),'utf8'));
   sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(file);

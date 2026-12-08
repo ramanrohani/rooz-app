@@ -1,4 +1,4 @@
-import { activeActor, activeActorArgs, audit, body, configured, json, problem, recent, type Actor, type AdminEnv } from './auth';
+import { activeActor, activeActorArgs, audit, configured, json, problem, requireConfirmation, type Actor, type AdminEnv } from './auth';
 
 const defaults={maintenance:false,analytics:true,support_intake:true,premium_preview:false} as const;
 type Flag=keyof typeof defaults;
@@ -14,7 +14,7 @@ async function settings(env:AdminEnv) {
   return results;
  } catch {
   // Old schemas use shipped defaults. The deployment runbook applies migrations before activation.
-  return [];
+  return snapshot?.db===env.DB?snapshot.values:[];
  }
 }
 export async function featureEnabled(env:AdminEnv,name:Flag) {
@@ -35,9 +35,9 @@ export async function listFlags(db:D1Database) {
  return json({defaults,overrides:results});
 }
 export async function changeFlag(request:Request,db:D1Database,actor:Actor) {
- if (!recent(actor)) return problem('reauthentication_required',403);
- const {name,scope,enabled,confirm}=await body(request);
- if (confirm!==true) return problem('confirmation_required',400);
+ const {error,data}=await requireConfirmation(request,db,actor,null,'flag_change');
+ if (error) return error;
+ const {name,scope,enabled}=data;
  if (typeof name!=='string'||!Object.hasOwn(defaults,name)||!['global','staging'].includes(String(scope))||
      (typeof enabled!=='boolean'&&enabled!==null)) return problem('invalid_request',400);
  const target=name+':'+String(scope);

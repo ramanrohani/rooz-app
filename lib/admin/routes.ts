@@ -3,6 +3,7 @@ import { RequestTooLarge } from '../multiuser-auth';
 
 import { auditList, listAdministrators, updateAdministrator } from './administrators';
 import { changeFlag, listFlags } from './flags';
+import { adminPage } from './page';
 import { adminHealth } from './health';
 import { feedbackAttachment, feedbackDetail, listFeedback, reportIdPattern, updateFeedback } from './feedback';
 import { handleAdminGitHub } from '../feedback';
@@ -20,15 +21,10 @@ export async function adminRequest(request:Request,env:AdminEnv) {
   if (url.origin!==env.APP_ORIGIN) return problem('not_found',404);
   if (request.method==='POST' && !safePost(request,env)) return await denied(request,env,null,'origin');
   if (path==='/api/admin/sign-in' && request.method==='POST') return await authenticate(request,env,null);
-  const actor = await actorFor(request,env.DB);
+  const actor = await actorFor(request,env);
   if (path==='/admin' || path==='/admin/') {
    if (request.method!=='GET') return problem('method_not_allowed',405);
-   const en = url.searchParams.get('lang')==='en';
-   const title = en?'Roozama administration':'مدیریت روزاما';
-   return new Response(`<!doctype html><html lang="${en?'en':'fa'}" dir="${en?'ltr':'rtl'}">
-    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
-    <body><main><h1>${title}</h1><p>${actor?title:en?'Administrator sign-in required':'ورود مدیر لازم است'}</p></main></body></html>`,
-    {status:actor?200:401,headers:headers('text/html; charset=utf-8')});
+   return adminPage(url,actor);
   }
   if (!actor) return denied(request,env,null,'admin_api');
   if (path==='/api/admin/session' && request.method==='GET') return json({handle:actor.handle,role:actor.role});

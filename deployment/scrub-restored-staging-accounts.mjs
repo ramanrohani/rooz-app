@@ -94,6 +94,11 @@ const db={
  },
 };
 
+function clearRestoredAdminSessions(){
+ if(!sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ops_sessions'").get())return 0;
+ return Number(sql.prepare('DELETE FROM ops_sessions').run().changes);
+}
+
 try{
  if(!sql.prepare("SELECT 1 FROM sqlite_master WHERE name='mu_account_deletions' AND type='table'").get()){
   throw Error('Apply 0011 to the isolated snapshot first.');
@@ -112,8 +117,9 @@ try{
   if(sql.prepare('PRAGMA foreign_key_check').get()){
    throw Error('Restore foreign_key_check failed. Keep the snapshot offline.');
   }
+  const adminSessionsInvalidated=clearRestoredAdminSessions();
   console.log(JSON.stringify({
-   mode:'encrypted_ledger',
+   mode:'encrypted_ledger',adminSessionsInvalidated,
    ...report,
    restoredAccountsWithDeletionRecords:report.resurrectedAccounts,
    foreignKeyCheck:'ok',
@@ -134,8 +140,9 @@ try{
   if(rows.some(row=>lookup.get(row.user_id,row.user_id))||sql.prepare('SELECT 1 FROM mu_sessions').get()||sql.prepare('PRAGMA foreign_key_check').get()){
    throw Error('Restore checks failed. Keep the snapshot offline.');
   }
+  const adminSessionsInvalidated=clearRestoredAdminSessions();
   console.log(JSON.stringify({
-   mode:'legacy_json',
+   mode:'legacy_json',adminSessionsInvalidated,
    replayed:rows.length,
    invalidatedSessions,
    restoredAccountsWithDeletionRecords:0,

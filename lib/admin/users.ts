@@ -1,4 +1,4 @@
-import { activeActor, activeActorArgs, audit, body, can, json, problem, recent, type Actor } from './auth';
+import { activeActor, activeActorArgs, audit, can, json, problem, requireConfirmation, type Actor } from './auth';
 
 const PAGE_SIZE=25;
 const userSorts={
@@ -29,11 +29,14 @@ export async function listUsers(db:D1Database,actor:Actor,url:URL) {
  const q=(url.searchParams.get('q') ?? '').trim().slice(0,100);
  const field=url.searchParams.get('field') ?? 'name';
  const emailAllowed=can(actor.role,'identity');
- if (!['name','id','email'].includes(field) || (field==='email'&&!emailAllowed)) return problem('forbidden',403);
+ if (!['name','id','email'].includes(field)) return problem('invalid_request',400);
  const status=url.searchParams.get('status');
  const mode=url.searchParams.get('mode');
  const verified=url.searchParams.get('verified');
- if (verified && !emailAllowed) return problem('forbidden',403);
+ if ((verified||field==='email') && !emailAllowed) {
+  await audit(db,actor.id,'authorization','user_identity','denied').run();
+  return problem('forbidden',403);
+ }
  const couple=`EXISTS(SELECT 1 FROM mu_members mm JOIN mu_spaces s ON s.id=mm.space_id
   WHERE mm.user_id=u.id AND mm.kind='couple' AND s.active=1)`;
  const where:string[]=[];
@@ -71,8 +74,8 @@ export async function listUsers(db:D1Database,actor:Actor,url:URL) {
 }
 
 export async function changeUser(request:Request,db:D1Database,actor:Actor,id:string,action:string) {
- if (!recent(actor)) return problem('reauthentication_required',403);
- if ((await body(request)).confirm!==true) return problem('confirmation_required',400);
+ const confirmation=await requireConfirmation(request,db,actor,id,action);
+ if (confirmation.error) return confirmation.error;
  const gate=activeActorArgs(actor);
  if (!await db.prepare('SELECT 1 FROM ops_user_state WHERE user_id=?').bind(id).first()) {
   await audit(db,actor.id,action,id,'failed').run();
@@ -90,4 +93,15 @@ export async function changeUser(request:Request,db:D1Database,actor:Actor,id:st
   return problem('forbidden',403);
  }
  return json({ok:true});
+}
+
+export async function telegramChatAllowed(db:D1Database,chatId:string) {
+ try {
+  return !await db.prepare(`SELECT 1 FROM mu_telegram t JOIN ops_user_state s ON s.user_id=t.user_id
+   WHERE t.chat_id=? AND s.suspended=1`).bind(chatId).first();
+ } catch (error) {
+  // The previous Staging schema has no administrative suspension state.
+  if (error instanceof Error && error.message.includes('no such table: ops_user_state')) return true;
+  throw error;
+ }
 }

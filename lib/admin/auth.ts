@@ -80,11 +80,14 @@ export async function denied(request:Request,env:AdminEnv,actor:Actor|null,capab
  return problem(actor?'forbidden':'unauthorized',actor?403:401);
 }
 
-export async function actorFor(request:Request,db:D1Database) {
+export const adminSessionHash=(key:string,token:string)=>digest('rooz-admin-session:'+key+':'+token);
+
+export async function actorFor(request:Request,env:AdminEnv) {
+ const db=env.DB;
  const raw = (request.headers.get('Cookie') ?? '').split(';').map(item=>item.trim())
   .find(item=>item.startsWith(adminCookie+'='))?.slice(adminCookie.length+1);
  if (!raw || !/^[a-f0-9]{64}$/.test(raw)) return null;
- const hash = await digest(raw);
+ const hash = await adminSessionHash(env.ADMIN_TOTP_KEY!,raw);
  const now = Date.now();
  const actor = await db.prepare(`SELECT a.id,a.handle,a.role,s.authenticated_at,s.idle_until,s.hash
   FROM ops_sessions s JOIN ops_admins a ON a.id=s.admin_id
@@ -95,6 +98,19 @@ export async function actorFor(request:Request,db:D1Database) {
    .bind(now+idleMs,hash,now).run();
  }
  return actor;
+}
+
+export async function requireConfirmation(request:Request,db:D1Database,actor:Actor,target:string|null,action:string) {
+ if (!recent(actor)) {
+  await audit(db,actor.id,action,target,'denied').run();
+  return {error:problem('reauthentication_required',403),data:null};
+ }
+ const data=await body(request);
+ if (data.confirm!==true) {
+  await audit(db,actor.id,action,target,'denied').run();
+  return {error:problem('confirmation_required',400),data:null};
+ }
+ return {error:null,data};
 }
 
 export function recent(actor:Actor) {
@@ -131,7 +147,7 @@ export async function authenticate(request:Request,env:AdminEnv,actor:Actor|null
   return problem('invalid_credentials',401);
  }
  const token = randomToken();
- const hash = await digest(token);
+ const hash = await adminSessionHash(env.ADMIN_TOTP_KEY!,token);
  const results = await db.batch([
   db.prepare(`UPDATE ops_admins SET last_step=? WHERE id=? AND enabled=1
    AND last_step<? AND password_hash=? AND totp_envelope=? AND role=?

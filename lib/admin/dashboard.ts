@@ -14,7 +14,8 @@ export function range(url:URL,now=Date.now()) {
   const from=isoDay(url.searchParams.get('from')), to=isoDay(url.searchParams.get('to'));
   return from<=to&&to<=today&&to-from<90?{from,to,today}:null;
  }
- const days={today:1,'7':7,'30':30,'90':90}[preset];
+ const presets:Record<string,number>={today:1,'7':7,'30':30,'90':90};
+ const days=Object.hasOwn(presets,preset)?presets[preset]:0;
  return days?{from:today-days+1,to:today,today}:null;
 }
 
@@ -35,7 +36,7 @@ export async function dashboard(db:D1Database,url:URL) {
  const monthStart=Date.parse(new Date(today*dayMs).toISOString().slice(0,7)+'-01')/dayMs;
  const weekday=new Date(today*dayMs).getUTCDay();
  const weekStart=today-((weekday+6)%7);
- const [population,epoch,daily,pending,analytics]=await Promise.all([
+ const [population,epoch,daily,pending,analytics,health]=await Promise.all([
   db.prepare('SELECT measured_at,total,verified,total-couple AS solo,couple,telegram,google FROM ops_population WHERE id=1').first(),
   db.prepare("SELECT started_at FROM ops_collection WHERE name='registrations'").first<{started_at:number}>(),
   db.prepare('SELECT day,registrations FROM ops_registrations WHERE day BETWEEN ? AND ? ORDER BY day')
@@ -43,6 +44,8 @@ export async function dashboard(db:D1Database,url:URL) {
   db.prepare(`SELECT count(*) AS pending, COALESCE(SUM(status='new'),0) AS unread FROM mu_feedback_reports
    WHERE status IN ('new','in_review','needs_info','in_progress') AND expires_at>?`).bind(Date.now()).first(),
   readAnalytics(db,from,to),
+  db.prepare("SELECT sum(failures) AS errors FROM ops_health_daily WHERE service='application_errors' AND day BETWEEN ? AND ?")
+   .bind(from,to).first(),
  ]);
  const firstDay=epoch?Math.floor(epoch.started_at/dayMs):Infinity;
  const values=new Map(daily.results.map(row=>[row.day,row.registrations]));
@@ -50,7 +53,7 @@ export async function dashboard(db:D1Database,url:URL) {
   return start<firstDay?null:daily.results.filter(row=>row.day>=start).reduce((total,row)=>total+row.registrations,0);
  }
  return json({
-  range:dates,population,pending,analytics,
+  range:dates,population,pending,analytics,health,
   registered:{today:since(today),week:since(weekStart),month:since(monthStart),startedAt:epoch?.started_at ?? null},
   growth:Array.from({length:to-from+1},(_,index)=>{
    const day=from+index;

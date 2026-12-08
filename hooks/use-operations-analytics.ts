@@ -12,18 +12,20 @@ function payload(data:unknown):RequestInit {
 }
 
 export function useOperationsAnalytics(userId:string|undefined) {
- const [preferences,setPreferences]=useState<Preferences|null>(null);
+ const [loaded,setLoaded]=useState<{userId:string;value:Preferences}|null>(null);
+ const preferences=loaded?.userId===userId?loaded?.value??null:null;
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState(false);
  const seen=useRef(new Set<string>());
  const day=useRef('');
  useEffect(()=>{
-  setPreferences(null);
   seen.current.clear();
   if (!userId) return;
   const controller=new AbortController();
   fetch(path,{cache:'no-store',signal:controller.signal}).then(async response=>{
-   if (response.ok && !controller.signal.aborted) setPreferences(await response.json());
+   if (!response.ok) return;
+   const value:Preferences=await response.json();
+   if (!controller.signal.aborted) setLoaded({userId,value});
   }).catch(()=>{});
   return ()=>controller.abort();
  },[userId]);
@@ -54,13 +56,13 @@ export function useOperationsAnalytics(userId:string|undefined) {
  },[enabled,record]);
 
  async function change(next:boolean) {
-  if (busy || (next&&signalBlocked())) return;
+  if (!userId || busy || (next&&signalBlocked())) return;
   setBusy(true);
   setError(false);
   try {
    const response=await fetch(path,payload({enabled:next}));
    if (!response.ok) throw Error('Preference update failed');
-   setPreferences(await response.json());
+   setLoaded({userId,value:await response.json()});
    if (!next) seen.current.clear();
   } catch { setError(true); }
   finally { setBusy(false); }

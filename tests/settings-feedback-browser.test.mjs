@@ -6,7 +6,7 @@ import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 import {captureBrowserCoverage,coverageBundlePath} from './helpers/coverage.mjs';
 
-test('redesigned Settings hub, search, subpages, feedback flow, contextual error, and admin dashboard across widths and themes',async()=>{
+test('redesigned Settings hub, search, subpages, contextual feedback and admin navigation isolation',async()=>{
  const bundle=coverageBundlePath('settings-feedback-browser.js');
  const {outputFiles}=await build({
   stdin:{
@@ -80,7 +80,7 @@ test('redesigned Settings hub, search, subpages, feedback flow, contextual error
     const url=new URL(route.request().url());
     const method=route.request().method();
     if(url.pathname==='/api/auth/status'){
-     return route.fulfill({json:{authenticated:true,user:{name:'رامان',email:'raman@example.test'},accountDeletionEnabled:false,isFeedbackAdmin:true}});
+     return route.fulfill({json:{authenticated:true,user:{name:'رامان',email:'raman@example.test'},accountDeletionEnabled:false}});
     }
     if(url.pathname==='/api/auth/sessions'){
      return route.fulfill({json:{totalActive:2,sessions:[{id:1,current:true,expiresAt:Date.now()+86400000},{id:2,current:false,expiresAt:Date.now()+43200000}],ok:true,revoked:1}});
@@ -121,15 +121,7 @@ test('redesigned Settings hub, search, subpages, feedback flow, contextual error
     if(url.pathname==='/api/feedback/mine'){
      return route.fulfill({json:{reports:submittedReports.map(r=>({id:r.id,reference:r.reference,category:r.category,title:r.title,status:r.status,adminResponse:r.adminResponse,createdAt:r.createdAt,updatedAt:r.updatedAt,hasAttachment:false}))}});
     }
-    if(url.pathname==='/api/admin/feedback'){
-     return route.fulfill({json:{isAdmin:true,githubConfigured:true,stats:{total:submittedReports.length,byStatus:{new:1,in_review:1,needs_info:0,in_progress:0,resolved:0,closed:0},highPriorityOpen:1},reports:submittedReports}});
-    }
-    if(url.pathname.endsWith('/github-preview')){
-     return route.fulfill({json:{draft:{title:'[RZ-9A8B7C] تأخیر در باز شدن پنجره رویداد',body:'## Feedback Report `RZ-9A8B7C`\nUntrusted content fenced',labels:['staging-feedback','bug']},alreadyCreated:false,githubIssueNumber:null,githubIssueUrl:'',githubConfigured:true}});
-    }
-    if(url.pathname.endsWith('/update')||url.pathname.endsWith('/github-issue')){
-     return route.fulfill({json:{ok:true,githubIssueNumber:77,githubIssueUrl:'https://github.com/ramanrohani/rooz-app/issues/77'}});
-    }
+    if(url.pathname.startsWith('/api/admin/'))return route.fulfill({status:401,json:{code:'unauthorized'}});
     return route.fulfill({json:{ok:true}});
    });
 
