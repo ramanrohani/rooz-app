@@ -1,6 +1,8 @@
 import { actorFor, authenticate, can, configured, denied, headers, json, problem, safePost, signOut, type AdminEnv } from './auth';
 import { RequestTooLarge } from '../multiuser-auth';
 
+import { auditList, listAdministrators, updateAdministrator } from './administrators';
+import { changeFlag, listFlags } from './flags';
 import { adminHealth } from './health';
 import { feedbackAttachment, feedbackDetail, listFeedback, reportIdPattern, updateFeedback } from './feedback';
 import { handleAdminGitHub } from '../feedback';
@@ -57,6 +59,22 @@ export async function adminRequest(request:Request,env:AdminEnv) {
     return new Response(response.body,{status:response.status,headers:headers('application/json; charset=utf-8')});
    }
    return problem('not_found',404);
+  }
+  if (path==='/api/admin/flags') {
+   if (!can(actor.role,'flags')) return await denied(request,env,actor,'flags');
+   if (request.method==='GET') return await listFlags(env.DB);
+   if (request.method==='POST') return await changeFlag(request,env.DB,actor);
+  }
+  if (path==='/api/admin/audit' && request.method==='GET') {
+   return can(actor.role,'audit')?await auditList(env.DB,url):await denied(request,env,actor,'audit');
+  }
+  if (path==='/api/admin/administrators' && request.method==='GET') {
+   return can(actor.role,'roles')?await listAdministrators(env.DB):await denied(request,env,actor,'roles');
+  }
+  const adminAction=/^\/api\/admin\/administrators\/([a-f0-9-]{36})\/(update|revoke)$/.exec(path);
+  if (adminAction && request.method==='POST' && reportIdPattern.test(adminAction[1])) {
+   return can(actor.role,'roles')?await updateAdministrator(request,env.DB,actor,adminAction[1],adminAction[2])
+    :await denied(request,env,actor,'roles');
   }
   const userAction=/^\/api\/admin\/users\/([a-zA-Z0-9_-]{1,80})\/(suspend_user|restore_user|revoke_user_sessions)$/.exec(path);
   if (userAction && request.method==='POST') {

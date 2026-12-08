@@ -3,6 +3,7 @@ import { randomInt } from 'node:crypto';
 // report tracking, and protected administrator triage API.
 
 import { appOrigin, currentUser, digest, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply, type MultiEnv } from './multiuser-auth';
+import { featureEnabled } from './admin/flags';
 import { activeActor, activeActorArgs, audit, recent, type Actor } from './admin/auth';
 import { recordStagingFailure } from './staging-monitoring';
 import { createGitHubIssue, isGitHubFeedbackConfigured, notifyAdminTelegramNewReport } from './feedback-integrations';
@@ -140,6 +141,7 @@ async function handleSubmitReport(
  let validated: ReturnType<typeof validateReportInput>;
  try {
   parsed = await parseSubmissionBody(req);
+  if (parsed.category==='support' && !await featureEnabled(env,'support_intake')) return reply({code:'unavailable'},503);
   validated = validateReportInput(parsed.category === 'support' ? {...parsed,category:'other'} : parsed);
  } catch (error) {
   if (error instanceof RequestTooLarge) return reply({ error: error.message }, 413);

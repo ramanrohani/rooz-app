@@ -41,6 +41,8 @@ import { InstallApp, NotificationSettings } from '../feature-panels';
 import FeedbackForm, { type ContextualFeedbackSeed } from './feedback-form';
 import MyReportsView from './my-reports';
 
+import type { OperationsAnalytics } from '../../hooks/use-operations-analytics';
+
 export type SettingsSubpage =
  | null
  | 'appearance'
@@ -83,6 +85,7 @@ export type SettingsHubProps = {
  onClearContextualFeedback: () => void;
  userEmail: string;
  accountDeletionEnabled: boolean;
+ analytics: OperationsAnalytics;
  me?: Member;
  partner?: Member;
  hasPartner: boolean;
@@ -858,6 +861,17 @@ export default function SettingsHub(props: SettingsHubProps) {
        <p className="helper">
         رمز عبور با <bdi dir="ltr">scrypt</bdi> و نمک تصادفی نگهداری می‌شود. توکن‌های گوگل کلندر با <bdi dir="ltr">AES-256-GCM</bdi> رمزنگاری می‌شوند و داده‌های خصوصی هر حساب ایزوله است.
        </p>
+       {(props.analytics.preferences?.available || props.analytics.preferences?.enabled) && (
+        <div>
+         <label className="cycle-check">
+          <input type="checkbox" checked={props.analytics.preferences.enabled}
+           disabled={props.analytics.busy} onChange={event=>void props.analytics.change(event.target.checked)}/>
+          مشارکت در آمار استفاده
+         </label>
+         <p className="helper">در صورت انتخاب، روزهای استفاده و نام قابلیت‌ها به‌صورت آماری ثبت می‌شوند. اطلاعات خصوصی ثبت نمی‌شود.</p>
+         {props.analytics.error && <p role="alert">تنظیم آمار ذخیره نشد. دوباره تلاش کن.</p>}
+        </div>
+       )}
        <div className="settings-link-list">
         <a className="settings-link-item" href="/privacy">سیاست حریم خصوصی <ChevronLeft size={16} /></a>
         <a className="settings-link-item" href="/terms">شرایط استفاده <ChevronLeft size={16} /></a>

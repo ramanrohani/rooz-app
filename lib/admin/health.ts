@@ -1,5 +1,5 @@
 import { configured, json, type AdminEnv } from './auth';
-import { dayMs } from './dashboard';
+import { dayMs } from './time';
 import { stagingHealth } from '../staging-health';
 import { checkGoogleBindings } from '../google-calendar';
 import { checkAccountDeletionReadiness } from '../account-data';
