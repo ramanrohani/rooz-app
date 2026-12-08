@@ -3,7 +3,7 @@ import {copyFileSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {database,config,wrangler,readRemoteReadiness,assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,checkRemoteReadiness} from './staging-d1.mjs';
+import {database,config,wrangler,readRemoteReadiness,assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,assertTelegramReadiness,checkRemoteReadiness} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const deletion='0011_account_deletion.sql';
@@ -18,7 +18,7 @@ const target=settings.d1_databases[0];
 const identity=JSON.parse(wrangler(['d1','info',database,'--config',config,'--json']));
 if(identity.uuid!==target.database_id||identity.name!==database)throw Error('Cloudflare did not confirm the pinned Staging D1 identity.');
 const row=readRemoteReadiness();
-if(row?.deferred_migration!==0)throw Error('Expected 0009 to remain deferred.');
+assertTelegramReadiness(row);
 if(row?.deletion_migration===1)assertMigrationReadiness(row);
 else assertMigrationPending(row);
 if(row.feedback_migration===1){
@@ -49,6 +49,6 @@ try{
   console.log(`Pre-migration Staging recovery bookmark: ${bookmark}`);
   wrangler(['d1','migrations','apply',...common],{publish:true});
   checkRemoteReadiness();
-  if(readRemoteReadiness()?.deferred_migration!==0)throw Error('Deferred migration 0009 status changed.');
+  if(readRemoteReadiness()?.telegram_migration!==row.telegram_migration)throw Error('Migration 0009 status changed.');
  }
 }finally{rmSync(dir,{recursive:true,force:true})}

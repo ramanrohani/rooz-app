@@ -503,9 +503,9 @@ try{
   await runTelegramMulti(env);
  }finally{globalThis.fetch=previousFetch;console.warn=priorWarn}
  assert.deepEqual(diagnostics,[
-  {stage:'fetch',httpStatus:null,timedOut:true},
-  {stage:'decode',httpStatus:502,timedOut:false},
-  {stage:'telegram_response',httpStatus:409,timedOut:false},
+  {method:'getUpdates',stage:'fetch',httpStatus:null,code:500,networkFailure:'timeout'},
+  {method:'getUpdates',stage:'decode',httpStatus:502,code:502,networkFailure:null},
+  {method:'getUpdates',stage:'telegram_response',httpStatus:409,code:409,networkFailure:null},
  ]);
  assert.equal(sql.prepare("SELECT count FROM mu_limits WHERE key='telegram-offset'").get().count,1120);
  updates.push({update_id:1120,message:{chat:{id:333,type:'private'},from:{id:333},text:'سلام',date:Math.floor(Date.now()/1000)-3}});

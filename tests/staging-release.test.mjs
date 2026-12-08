@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {importTestBundle} from './helpers/coverage.mjs';
-import {assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,readinessQuery} from '../deployment/staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationReadiness,assertMigrationPending,assertTelegramReadiness,readinessQuery} from '../deployment/staging-d1.mjs';
 import {assertCodeqlRelease} from '../deployment/check-codeql-release.mjs';
 import {verifyWorkerMetadata} from '../deployment/staging-worker-metadata.mjs';
 import {database} from './helpers/d1.mjs';
@@ -28,7 +28,7 @@ const applyDeletion=(sql)=>{
  sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(deletionMigration);
 };
 
-test('release readiness accepts additive 0011 with 0009 deferred and rejects an incomplete schema',()=>{
+test('release readiness accepts 0009 before and after approval and rejects an incomplete schema',()=>{
  const sql=new DatabaseSync(':memory:');
  try{
   oldSchema(sql);
@@ -46,12 +46,20 @@ test('release readiness accepts additive 0011 with 0009 deferred and rejects an 
   sql.exec(readFileSync(join(migrations,feedbackMigration),'utf8'));
   sql.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(feedbackMigration);
   assert.doesNotThrow(()=>assertFeedbackReadiness(sql.prepare(readinessQuery).get()));
-  assert.equal(sql.prepare(readinessQuery).get().deferred_migration,0);
+  assert.doesNotThrow(()=>assertTelegramReadiness(sql.prepare(readinessQuery).get()));
+  sql.exec("INSERT INTO mu_limits VALUES('telegram-webhook-active',1,0)");
+  assert.throws(()=>assertTelegramReadiness(sql.prepare(readinessQuery).get()));
+  sql.exec("DELETE FROM mu_limits WHERE key='telegram-webhook-active'");
+  const telegramMigration='0009_telegram_webhook_updates.sql';
+  sql.exec(readFileSync('staging-migrations/'+telegramMigration,'utf8'));
+  assert.throws(()=>assertTelegramReadiness(sql.prepare(readinessQuery).get()));
+  sql.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(telegramMigration);
+  assert.doesNotThrow(()=>assertTelegramReadiness(sql.prepare(readinessQuery).get()));
   assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
 
   assert.equal(sql.prepare('SELECT email FROM mu_users').get().email,'old@example.test');
   assert.deepEqual({...sql.prepare('SELECT hash,user_id,expires FROM mu_sessions').get()},{hash:'existing-session',user_id:'synthetic',expires:1800000000000});
-  assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,0);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM d1_migrations WHERE name LIKE '0009%'").get().n,1);
   sql.exec('DROP INDEX mu_account_deletions_due');
   assert.throws(()=>assertMigrationReadiness(sql.prepare(readinessQuery).get()));
  }finally{sql.close()}

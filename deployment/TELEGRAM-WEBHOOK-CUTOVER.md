@@ -7,11 +7,37 @@ Scope: `rooz-staging`, D1 `rooz-staging` (`025e94e3-8371-4dd3-8d61-b5f32070f355`
 1. Obtain read access to the running Staging Worker, D1, deployment history and logs. Record actual deployed revision, DB binding, Cron, Worker limits, recent errors and `telegram-last-poll*` counters. Diagnose the 120+ second case using timestamps and stage logs.
 2. In a secure environment, call `getMe` and `getWebhookInfo` separately for the Staging and Production tokens. Record bot IDs/usernames, webhook URLs, pending counts, allowed update types, last errors and dates **without recording either token**. Abort if IDs match, either token is missing, or the Staging webhook points to an unexpected URL. Never call `getUpdates` against Production.
 3. Identify an owner-authorized private Staging test chat. Obtain explicit owner approval for this exact cutover, including the verified Staging bot ID and endpoint. Do not send a live test message before that authorization.
-4. Restore the GitHub Actions `staging` environment's `CLOUDFLARE_API_TOKEN` through the account owner. The current deploy workflow fails at Wrangler without it. Do not bypass verification or security checks. Provision a distinct `TELEGRAM_WEBHOOK_SECRET` as a Staging Worker secret using the approved Cloudflare credential flow. Use a random 1–256 character value from Telegram's allowed alphabet; never commit, print or paste it into logs. Confirm the Staging Worker has `DB`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` bindings.
+4. Verify the GitHub Actions `staging` environment can run the deployment preflight. Confirm a distinct `TELEGRAM_WEBHOOK_SECRET` is present as a Staging Worker binding. Use the approved Cloudflare credential flow for initial provisioning. Use a random 1–256 character value from Telegram's allowed alphabet; never commit, print or paste it into logs. Confirm the Staging Worker has `DB`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` bindings.
+
+Run these read-only checks in a trusted PowerShell session. Use the existing Staging token from its secure store. The command prompts without echoing it and emits only a short status for each call. Never paste the token into chat, terminal history or a URL in your browser.
+
+```powershell
+$secret = Read-Host 'Existing Staging bot token' -AsSecureString
+$token = [System.Net.NetworkCredential]::new('', $secret).Password
+try {
+  foreach ($method in @('getMe', 'getWebhookInfo')) {
+    try {
+      $r = Invoke-RestMethod -Uri "https://api.telegram.org/bot$token/$method" -Method Post -MaximumRedirection 0 -TimeoutSec 15
+      if ($method -eq 'getMe') {
+        [pscustomobject]@{ Method=$method; Ok=$r.ok; BotId=$r.result.id }
+      } else {
+        $kind = if (!$r.result.url) { 'empty' } elseif ($r.result.url -ceq 'https://therealraman.shop/api/telegram/webhook') { 'staging' } else { 'unexpected' }
+        [pscustomobject]@{ Method=$method; Ok=$r.ok; Endpoint=$kind; Pending=$r.result.pending_update_count }
+      }
+    } catch {
+      [pscustomobject]@{ Method=$method; Ok=$false; HttpStatus=$_.Exception.Response.StatusCode.value__ }
+    }
+  }
+} finally {
+  Remove-Variable -Name token,secret,r -ErrorAction SilentlyContinue
+}
+```
+
+Compare the Staging bot identity against the Production identity from the owner’s existing records. Share only the result of the comparison, the endpoint category, pending count, and HTTP error code if present.
 
 ## Prepare while polling is still active
 
-1. Inspect remote migrations with `wrangler d1 migrations list rooz-staging --remote --config deployment/wrangler.staging.json`. Check the actual migration ledger and take a D1 backup. Apply only reviewed pending Staging migrations; `0009_telegram_webhook_updates.sql` creates an additive deduplication table. Do not point Wrangler at Production.
+1. Inspect remote migrations with `wrangler d1 migrations list rooz-staging --remote --config deployment/wrangler.staging.json`. Check the actual migration ledger and record a fresh Time Travel bookmark. Confirm the protected Staging release branch accepts the 0009 schema in its deployment preflight, then apply only the approved `0009_telegram_webhook_updates.sql` using an isolated migration directory. It creates the durable deduplication table. Do not point Wrangler at Production.
 2. Push the tested branch through the existing `Deploy Cloudflare Worker` workflow. Verify its successful commit SHA and the live Worker revision. The new endpoint returns 503 while `mu_limits['telegram-webhook-active']` is absent or not 1, so polling continues by default.
 3. From the authorized chat and with owner approval, collect a small polling baseline: Telegram update timestamp, Worker update/API timings, D1 save timing and time until the user sees the response. Compute p50/p95 separately for queue wait, Worker processing, Telegram API and end-to-end response. Read `getWebhookInfo` again before cutover and record pending count.
 

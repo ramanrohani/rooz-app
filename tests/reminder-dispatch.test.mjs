@@ -28,7 +28,7 @@ try{
    let started,release;const waiting=new Promise(r=>started=r),gate=new Promise(r=>release=r);
    globalThis.fetch=async(url,init)=>{
     if(url.endsWith('/getUpdates'))return Response.json({ok:true,result:[]});
-    assert.ok(url.endsWith('/sendMessage'));assert.equal(init.redirect,'error');sent++;
+    assert.ok(url.endsWith('/sendMessage'));assert.equal(init.redirect,kind.startsWith('legacy')?'error':'manual');sent++;
     if(outcome==='concurrent'){started();await gate}
     if(outcome==='lost-response')throw Error('accepted but response lost');
     return Response.json({ok:true,result:{}});

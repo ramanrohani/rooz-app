@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {verifyWorkerMetadata} from './staging-worker-metadata.mjs';
-import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,assertTelegramReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -29,6 +29,7 @@ for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'
 console.log('Cloudflare Worker credential can read the expected rooz-staging secret names.');
 await verifyWorkerMetadata(workerEnv);
 const row=readRemoteReadiness({...workerEnv,CLOUDFLARE_API_TOKEN:d1Token});
+assertTelegramReadiness(row);
 if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);
  else assertMigrationPending(row);
@@ -38,7 +39,6 @@ if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
 }
 assertMigrationReadiness(row);
 assertFeedbackReadiness(row);
-if(row.deferred_migration!==0)throw Error('Migration 0009 must remain deferred.');
 const current=execFileSync('gh',['api','repos/ramanrohani/rooz-app/git/ref/heads/feature/multiuser-staging','--jq','.object.sha'],{env:workerEnv,encoding:'utf8'}).trim();
 if(current!==sha)throw Error('Staging HEAD changed before publication.');
 if(!rootKey||!dataKeys)throw Error('Staging escrowed ledger keys are required for publication.');
