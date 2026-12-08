@@ -76,6 +76,7 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  const fixtureCalendars=[{id:calendar,summary:'Work',primary:true,accessRole:'owner'},{id:'reader',summary:'Reader',accessRole:'reader'}];
  t.mock.method(globalThis,'fetch',async (input,init={})=>{
   const url=new URL(input);
+  assert.equal(init.redirect,'manual','Google API requests must reject redirects under the pinned Workers compatibility date');
   if(url.hostname==='oauth2.googleapis.com'&&url.pathname==='/token'){
    const form=new URLSearchParams(init.body);
    if(form.get('grant_type')==='refresh_token'){
@@ -85,6 +86,7 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
    }
    assert.equal(form.get('redirect_uri'),env.GOOGLE_REDIRECT_URI);
    verifier=form.get('code_verifier');
+   if(exchangeError==='redirect')return new Response(null,{status:307,headers:{Location:'https://unexpected.test/token'}});
    if(exchangeError)return json({error:exchangeError,error_description:'sensitive synthetic detail'},400);
    return json({access_token:'synthetic-access',...(!omitRefresh&&{refresh_token:'synthetic-refresh'}),scope:badScopes?'':api.GOOGLE_REQUIRED_SCOPES.join(' '),expires_in:3600});
   }
@@ -141,6 +143,8 @@ test('staged OAuth and sync lifecycle with synthetic users and mocked Google', a
  auth=await connect();
  sql.exec('UPDATE mu_gcal_oauth_states SET expires_at=0');
  assert.equal(result(await callback(auth)),'expired_state');
+ exchangeError='redirect';
+ assert.equal(result(await callback(await connect())),'exchange_failed');
  exchangeError='invalid_client';
  auth=await connect();
  const clientFailure=await callback(auth);

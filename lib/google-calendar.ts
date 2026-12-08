@@ -163,9 +163,14 @@ async function fetchWithControlledRetry(
   try {
    const res = await fetch(url, {
     ...init,
-    redirect: 'error',
+    // Reject redirects without forwarding credentials, including on Workers
+    // compatibility dates that do not support the native error mode.
+    redirect: 'manual',
     signal: AbortSignal.timeout(12_000),
    });
+   if (res.status >= 300 && res.status < 400) {
+    throw new GoogleApiError(502, 'PROVIDER_REDIRECT', 'گوگل پاسخ معتبر برای این درخواست نداد.');
+   }
    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
     attempt++;
     const retryHeader = Number(res.headers.get('Retry-After') || '0');
@@ -175,6 +180,7 @@ async function fetchWithControlledRetry(
    }
    return res;
   } catch (err) {
+   if (err instanceof GoogleApiError) throw err;
    if (attempt < maxRetries) {
     attempt++;
      await sleep(200 * attempt + Math.floor(Math.random() * 120));
@@ -194,7 +200,7 @@ async function revokeGoogleTokenBestEffort(token: string): Promise<boolean> {
  try {
   const res = await fetch(GOOGLE_REVOKE_ENDPOINT, {
    method: 'POST',
-   redirect: 'error',
+   redirect: 'manual',
    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
    body: new URLSearchParams({ token }).toString(),
    signal: AbortSignal.timeout(8000),
@@ -2508,7 +2514,10 @@ export async function googleCalendarRequest(
    if (typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
     return oauthFailure(env, 'exchange_failed', tokenRes.status);
    }
-  } catch {
+  } catch (error) {
+   if (error instanceof GoogleApiError && error.code === 'PROVIDER_REDIRECT') {
+    return oauthFailure(env, 'exchange_failed', error.status);
+   }
    return oauthFailure(env, 'google_network_error');
   }
 
