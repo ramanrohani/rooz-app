@@ -1,3 +1,10 @@
+import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/analytics';
+import {featureEnabled} from '../lib/admin/flags';
+import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
+import {readinessSample,recordHealth} from '../lib/admin/health';
+import {telegramChatAllowed} from '../lib/admin/users';
+import {refreshPopulation} from '../lib/admin/dashboard';
+import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
@@ -19,30 +26,53 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
    const multi = env as unknown as GoogleCalendarEnv;
-   if (multi.MAINTENANCE_MODE==='true') {
+   const admin=env as unknown as AdminEnv;
+   if (multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance')) {
     console.info({component:'rooz-staging',event:'scheduled_skipped_maintenance'});
     return;
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
-    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
-    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
-    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
-    ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi)));
+
+    const minute=Math.floor(event.scheduledTime/60000);
+    const sample=adminConfigured(admin)&&minute%5===0;
+    if(sample){
+     ctx.waitUntil(recordHealth(admin,'cron',null,event.scheduledTime));
+     if(minute%15===0)ctx.waitUntil(readinessSample(admin));
+     if(minute%60===0){
+      ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
+      ctx.waitUntil(refreshAnalytics(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'analytics_refresh_failed'})));
+     }
+     ctx.waitUntil(purgeOperations(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'retention_failed'})));
+    }
+    const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
+     (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
+    const telegram={...multi,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
+    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
+    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
+    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
+    ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi),observe('feedback_retention')));
    }else{
     ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    }
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
-    const multi=withDeletionAccessGuard(env as unknown as MultiEnv);
+    const admin=env as unknown as AdminEnv;
+    if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
+    const guarded=withDeletionAccessGuard(admin);
+    const multi=admin.APP_ENV==='staging'?{...guarded,
+     OPS_MAIL_RESULT:(ok:boolean,start:number)=>ctx.waitUntil(recordHealth(admin,'email',ok?null:'delivery_failed',start)),
+     OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId),
+    }:guarded;
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
      try{
       if(multi.APP_ENV!=='staging')return reply({error:'Staging configuration required'},503);
-      if(path==='/health')return stagingHealth(multi);
-      if(multi.MAINTENANCE_MODE==='true')return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
+      const maintenance=multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance');
+      if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
+      if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
@@ -61,9 +91,17 @@ const worker = {
        return accountPage(mode);
       }
       if(path.startsWith('/api/')){
-       if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
+       if(path==='/api/analytics/preferences'||path==='/api/analytics/activity')
+        return await analyticsRequest(request,multi,path);
+       if(path==='/api/telegram/webhook'){
+        const startedAt=Date.now();
+        const response=await telegramWebhook(request,multi);
+        if(response.ok||response.status>=500)
+         ctx.waitUntil(recordHealth(admin,'telegram_webhook',response.ok?null:'webhook_failed',startedAt));
+        return response;
+       }
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
-       if(path==='/api/feedback'||path.startsWith('/api/feedback/')||path==='/api/admin/feedback'||path.startsWith('/api/admin/feedback/')){
+       if(path==='/api/feedback'||path.startsWith('/api/feedback/')){
         return await feedbackRequest(request,multi,ctx);
        }
        if(Number(request.headers.get('Content-Length')||0)>20000)return reply({error:'درخواست بزرگ است.'},413);
@@ -102,6 +140,7 @@ const worker = {
       if(error instanceof RequestTooLarge)return reply({error:'درخواست بزرگ است.'},413);
       if(error instanceof RangeError)return reply({error:'درخواست نامعتبر است.'},400);
       recordStagingFailure('application_exception');
+      ctx.waitUntil(recordHealth(admin,'application_errors','application_exception',Date.now()));
       return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
      }
     }
@@ -128,6 +167,7 @@ const worker = {
     const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx)).catch((error:unknown)=>{
      if(multi.APP_ENV!=='staging')throw error;
      recordStagingFailure('application_exception');
+      ctx.waitUntil(recordHealth(admin,'application_errors','application_exception',Date.now()));
      return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
     });
     const pathname=new URL(request.url).pathname;
@@ -145,5 +185,3 @@ const worker = {
 };
 
 export default worker;
-
-

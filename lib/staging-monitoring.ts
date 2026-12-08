@@ -7,11 +7,16 @@ export function recordStagingFailure(event:Failure){
  console.warn({component:'rooz-staging',event});
 }
 
-export async function monitorStagingJob(job:Job,work:()=>Promise<void>){
+export async function monitorStagingJob(job:Job,work:()=>Promise<void>,observe?:(success:boolean,startedAt:number)=>Promise<void>){
+ const startedAt=Date.now();
+ let success=false;
  try{
   await work();
+  success=true;
   console.info({component:'rooz-staging',event:'scheduled_complete',job});
  }catch{
   console.error({component:'rooz-staging',event:'scheduled_failed',job});
+ } finally {
+  await observe?.(success,startedAt);
  }
 }

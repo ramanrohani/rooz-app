@@ -67,7 +67,7 @@ export default function FeedbackForm({
  currentTheme: string;
  onOpenMyReports: () => void;
 }) {
- const [category, setCategory] = useState<FeedbackCategory>(contextualSeed?.category || initialCategory);
+ const [category, setCategory] = useState<FeedbackCategory|'support'>(contextualSeed?.category || initialCategory);
  const [title, setTitle] = useState(contextualSeed?.titleHint || '');
  const [description, setDescription] = useState('');
  const [reproductionSteps, setReproductionSteps] = useState('');
@@ -188,17 +188,18 @@ export default function FeedbackForm({
 
  return (
   <form className="settings-card feedback-form" onSubmit={submit} aria-label="فرم ارسال بازخورد و گزارش مشکل">
-   <h2>{category === 'feature' ? 'پیشنهاد قابلیت جدید' : 'گزارش مشکل'}</h2>
+   <h2>{category === 'feature' ? 'پیشنهاد قابلیت جدید' : category === 'support' ? 'درخواست پشتیبانی' : 'گزارش مشکل'}</h2>
    <p className="helper">
     اطلاعات حساس مانند رمز عبور، کوکی، رویدادهای خصوصی یا اطلاعات پارتنر هرگز جمع‌آوری نمی‌شوند.
    </p>
 
    <label>
     دسته‌بندی
-    <select value={category} disabled={busy} onChange={e => setCategory(e.target.value as FeedbackCategory)}>
+    <select value={category} disabled={busy} onChange={e => setCategory(e.target.value as FeedbackCategory|'support')}>
      {FEEDBACK_CATEGORIES.map(item => (
       <option key={item} value={item}>{FEEDBACK_CATEGORY_LABELS[item]}</option>
      ))}
+     <option value="support">درخواست پشتیبانی</option>
     </select>
    </label>
 
