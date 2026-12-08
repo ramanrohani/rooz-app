@@ -11,9 +11,10 @@ if(['RESEND_API_KEY','MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRE
 if(config.observability?.redact_query_string!==true||config.observability?.logs?.invocation_logs!==false||
  config.observability?.traces?.enabled!==false)failures.push('Redact callback queries and disable invocation logs and traces');
 if(config.name!=='rooz-staging')failures.push('Worker must be rooz-staging');
-const routes=config.routes;
-if(!Array.isArray(routes)||routes.length!==1||routes[0]?.pattern!=='therealraman.shop'||routes[0]?.custom_domain!==true||Object.keys(routes[0]).some(key=>!['pattern','custom_domain'].includes(key)))failures.push('Only the approved therealraman.shop Custom Domain is allowed');
-if(config.route!==undefined||config.env!==undefined)failures.push('Route aliases and environment overrides are forbidden');
+if(config.route!==undefined||config.routes!==undefined||config.env!==undefined||
+ config.dispatch_namespace!==undefined||config.services!==undefined){
+ failures.push('Staging must preserve the existing Custom Domain and avoid route, service or environment overrides');
+}
 if(config.workers_dev!==true)failures.push('Keep the existing workers.dev staging endpoint');
 if(config.vars?.APP_ORIGIN!=='https://therealraman.shop')failures.push('APP_ORIGIN must match the approved staging domain');
 if(config.vars?.GOOGLE_REDIRECT_URI!=='https://therealraman.shop/api/google-calendar/callback')failures.push('Google callback must match the approved staging domain');
