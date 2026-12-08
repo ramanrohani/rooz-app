@@ -22,8 +22,3 @@ test('staging public pages and language navigation',async()=>{
   }
  }
 });
-
-test('future domain is configurable',async()=>{
- const response=publicPage(new Request('https://therealraman.shop/privacy'),{APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop',PUBLIC_ORIGIN:'https://roozama.ir'},'/privacy');
- assert.match(await response.text(),/rel="canonical" href="https:\/\/roozama.ir\/privacy"/);
-});

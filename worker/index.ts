@@ -1,3 +1,4 @@
+import {discoveryResponse, noIndex, publicPaths} from '../lib/seo';
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
@@ -35,8 +36,20 @@ const worker = {
    }
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    const response = await worker.handleRequest(request, env, ctx);
+    if (response.headers.has('X-Robots-Tag')) return response;
+    const headers = new Headers(response.headers);
+    headers.set('X-Robots-Tag', noIndex);
+    return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
+  },
+  async handleRequest(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>): Promise<Response> {
 
     const multi=withDeletionAccessGuard(env as unknown as MultiEnv);
+    const url = new URL(request.url);
+    // Keep staging crawlable for noindex discovery, including during maintenance.
+    // The existing application gate continues to reserve multiuser mode for staging.
+    const discovery = discoveryResponse(request, multi.APP_ENV === 'production' ? {} : multi);
+    if (discovery) return discovery;
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
      try{
@@ -44,7 +57,13 @@ const worker = {
       if(path==='/health')return stagingHealth(multi);
       if(multi.MAINTENANCE_MODE==='true')return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
-      if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
+      const publicPath = publicPaths.find(page => page === path);
+      if (publicPath && publicPath !== '/') return publicPage(request, multi, publicPath);
+      if ((request.method === 'GET' || request.method === 'HEAD') &&
+          publicPaths.some(page => page !== '/' && path === page + '/')) {
+       url.pathname = path.slice(0, -1);
+       return Response.redirect(url, 308);
+      }
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/account/deletion'&&request.method==='GET')return deletionStatusPage();
       if(path==='/account/deletion.js'&&request.method==='GET')return deletionStatusScript();

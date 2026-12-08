@@ -33,6 +33,18 @@ try{
  const exp=await fetch(origin+'/api/account/export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'});
  assert.equal(exp.status,401);
  assert.match(exp.headers.get('cache-control'),/no-store/);
+ assert.match(exp.headers.get('x-robots-tag'),/noindex/);
+ const landing=await fetch(origin+'/?lang=en');
+ assert.equal(landing.status,200);
+ assert.match(landing.headers.get('x-robots-tag'),/noindex/);
+ assert.match(landing.headers.get('cache-control'),/no-store/);
+ assert.match(await landing.text(), /<h1>Make room for your days/);
+ const robots=await fetch(origin+'/robots.txt');
+ assert.match(await robots.text(), /Allow: \/[\r\n]/);
+ assert.equal((await fetch(origin+'/sitemap.xml')).status,404);
+ const redirect=await fetch(origin+'/onboarding',{redirect:'manual'});
+ assert.equal(redirect.status,302);
+ assert.match(redirect.headers.get('x-robots-tag'),/noindex/);
  const page=await fetch(origin+'/data-deletion');
  assert.equal(page.status,200);
  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);

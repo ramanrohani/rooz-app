@@ -4,7 +4,6 @@ import {publicPage} from '../lib/public-pages.ts';
 
 const worker=readFileSync('worker/index.ts','utf8');
 assert.match(worker,/if\(path==='\/'\)\{\s*const user=await currentUser\([\s\S]*?if\(!user\)return publicPage\(request,multi,path\);\s*if\(await needsOnboarding\(multi,user.id\)\)return Response.redirect\(new URL\('\/onboarding'/);
-assert.match(worker,/\['\/privacy','\/terms','\/support','\/data-deletion'\].*publicPage/);
 for(const lang of ['fa','en']){
  const page=publicPage(new Request(`https://therealraman.shop/?lang=${lang}`),{APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop'},'/');
  const html=await page.text();
