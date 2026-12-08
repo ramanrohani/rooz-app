@@ -2,14 +2,14 @@ import { randomInt } from 'node:crypto';
 // Roozama bug reporting, feature requests, private screenshot handling,
 // report tracking, and protected administrator triage API.
 
-import { appOrigin, currentUser, digest, isFeedbackAdminUser, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply, type MultiEnv } from './multiuser-auth';
+import { appOrigin, currentUser, digest, rateLimit, readBody, readBodyBytes, RequestTooLarge, reply, type MultiEnv } from './multiuser-auth';
+import { activeActor, activeActorArgs, audit, recent, type Actor } from './admin/auth';
 import { recordStagingFailure } from './staging-monitoring';
 import { createGitHubIssue, isGitHubFeedbackConfigured, notifyAdminTelegramNewReport } from './feedback-integrations';
 import {
  ATTACHMENT_RETENTION_MS,
  buildSanitizedGitHubIssueDraft,
  FeedbackValidationError,
- findDuplicateCandidates,
  isFeedbackCategory,
  isFeedbackPriority,
  isFeedbackStatus,
@@ -48,15 +48,6 @@ type ReportRow = {
  created_at: number;
  updated_at: number;
  attachment_id: string | null;
-};
-
-type AuditRow = {
- id: string;
- report_id: string;
- actor_hash: string;
- action: string;
- detail_json: string;
- created_at: number;
 };
 
 type ParsedSubmission = {
@@ -149,7 +140,7 @@ async function handleSubmitReport(
  let validated: ReturnType<typeof validateReportInput>;
  try {
   parsed = await parseSubmissionBody(req);
-  validated = validateReportInput(parsed);
+  validated = validateReportInput(parsed.category === 'support' ? {...parsed,category:'other'} : parsed);
  } catch (error) {
   if (error instanceof RequestTooLarge) return reply({ error: error.message }, 413);
   if (error instanceof FeedbackValidationError) {
@@ -200,6 +191,9 @@ async function handleSubmitReport(
   ),
  ];
 
+ if (parsed.category === 'support') {
+  statements.push(env.DB.prepare('UPDATE mu_feedback_reports SET support_request=1 WHERE id=?').bind(reportId));
+ }
  if (parsed.attachment) {
   const attachmentId = crypto.randomUUID();
   const storageKey = `feedback/${reportId}/${attachmentId}.${parsed.attachment.extension}`;
@@ -293,14 +287,11 @@ async function handleGetAttachment(req: Request, attachmentId: string, env: Mult
  if (!user) return reply({ error: 'دوباره وارد حساب شو.' }, 401);
 
  const row = await env.DB.prepare(
-  'SELECT user_id, mime_type, blob_data FROM mu_feedback_attachments WHERE id=? AND expires_at>?'
+  'SELECT user_id, mime_type, blob_data FROM mu_feedback_attachments WHERE id=? AND expires_at>? AND user_id=?'
  )
-  .bind(attachmentId, Date.now())
+  .bind(attachmentId, Date.now(), user.id)
   .first<{ user_id: string; mime_type: string; blob_data: ArrayBuffer | number[] }>();
  if (!row) return reply({ error: 'پیوست پیدا نشد.' }, 404);
-
- const allowed = row.user_id === user.id || isFeedbackAdminUser(user, env);
- if (!allowed) return reply({ error: 'دسترسی مجاز نیست.' }, 403);
 
  const bytes = row.blob_data instanceof ArrayBuffer ? new Uint8Array(row.blob_data) : Uint8Array.from(row.blob_data);
  return new Response(bytes, {
@@ -316,193 +307,24 @@ async function handleGetAttachment(req: Request, attachmentId: string, env: Mult
  });
 }
 
-async function requireAdmin(req: Request, env: MultiEnv) {
- const user = await currentUser(req.headers.get('cookie') || '', env);
- if (!user) return { error: reply({ error: 'دوباره وارد حساب شو.' }, 401), user: null };
- if (!isFeedbackAdminUser(user, env)) {
-  return { error: reply({ error: 'دسترسی مدیریت مجاز نیست.' }, 403), user: null };
- }
- return { error: null, user };
-}
-
-function computeStats(rows: readonly ReportRow[]) {
- const byStatus: Record<FeedbackStatus, number> = {
-  new: 0,
-  in_review: 0,
-  needs_info: 0,
-  in_progress: 0,
-  resolved: 0,
-  closed: 0,
- };
- let highPriorityOpen = 0;
- for (const row of rows) {
-  byStatus[row.status]++;
-  if ((row.priority === 'high' || row.priority === 'critical') && row.status !== 'resolved' && row.status !== 'closed') {
-   highPriorityOpen++;
-  }
- }
- return { total: rows.length, byStatus, highPriorityOpen };
-}
-
-function filterAdminRows(rows: readonly ReportRow[], url: URL): ReportRow[] {
- const q = sanitizeText(url.searchParams.get('q') || '', 100).toLowerCase();
- const status = url.searchParams.get('status') || '';
- const category = url.searchParams.get('category') || '';
- const priority = url.searchParams.get('priority') || '';
-
- return rows.filter(row => {
-  if (status && row.status !== status) return false;
-  if (category && row.category !== category) return false;
-  if (priority && row.priority !== priority) return false;
-  if (q) {
-   const haystack = `${row.reference} ${row.title} ${row.description}`.toLowerCase();
-   if (!haystack.includes(q)) return false;
-  }
-  return true;
- });
-}
-
-async function handleAdminList(req: Request, url: URL, env: MultiEnv): Promise<Response> {
- if (req.method !== 'GET') return reply({ error: 'درخواست نامعتبر است.' }, 405, { Allow: 'GET' });
- const auth = await requireAdmin(req, env);
- if (auth.error) return auth.error;
-
- const [reportsRes, auditsRes] = await Promise.all([
-  env.DB.prepare(
-   `SELECT r.id, r.reference, r.user_id, r.category, r.title, r.description,
-     r.reproduction_steps, r.diagnostics_json, r.diagnostics_consent, r.status,
-     r.priority, r.duplicate_of, r.admin_response, r.internal_notes,
-     r.github_issue_number, r.github_issue_url, r.created_at, r.updated_at,
-     (SELECT a.id FROM mu_feedback_attachments a WHERE a.report_id=r.id LIMIT 1) AS attachment_id
-    FROM mu_feedback_reports r
-    ORDER BY r.created_at DESC
-    LIMIT 200`
-  ).all<ReportRow>(),
-  env.DB.prepare(
-   'SELECT id, report_id, actor_hash, action, detail_json, created_at FROM mu_feedback_audit_log ORDER BY created_at DESC LIMIT 500'
-  ).all<AuditRow>(),
- ]);
-
- const allRows = reportsRes.results;
- const filtered = filterAdminRows(allRows, url);
- const auditMap = new Map<string, AuditRow[]>();
- for (const entry of auditsRes.results) {
-  const list = auditMap.get(entry.report_id) || [];
-  list.push(entry);
-  auditMap.set(entry.report_id, list);
- }
-
- return reply({
-  isAdmin: true,
-  githubConfigured: isGitHubFeedbackConfigured(env),
-  stats: computeStats(allRows),
-  reports: filtered.map(row => ({
-   id: row.id,
-   reference: row.reference,
-   category: row.category,
-   title: row.title,
-   description: row.description,
-   reproductionSteps: row.reproduction_steps,
-   diagnostics: parseJsonSafe<AllowedDiagnostics>(row.diagnostics_json),
-   status: row.status,
-   priority: row.priority,
-   duplicateOf: row.duplicate_of,
-   adminResponse: row.admin_response,
-   internalNotes: row.internal_notes,
-   githubIssueNumber: row.github_issue_number,
-   githubIssueUrl: row.github_issue_url,
-   attachmentId: row.attachment_id,
-   createdAt: row.created_at,
-   updatedAt: row.updated_at,
-   duplicateCandidates: findDuplicateCandidates(row, allRows),
-   auditHistory: (auditMap.get(row.id) || []).map(a => ({
-    id: a.id,
-    action: a.action,
-    detail: parseJsonSafe<Record<string, unknown>>(a.detail_json) || {},
-    createdAt: a.created_at,
-   })),
-  })),
- });
-}
-
-async function handleAdminUpdate(
- req: Request,
- url: URL,
- reportId: string,
- env: MultiEnv
-): Promise<Response> {
- if (!isSameOriginPost(req, url)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
- if (!UUID_PATTERN.test(reportId)) return reply({ error: 'شناسه گزارش معتبر نیست.' }, 400);
- const auth = await requireAdmin(req, env);
- if (auth.error || !auth.user) return auth.error!;
-
- const body = (await readBody(req, 16384)) as Record<string, unknown>;
- const existing = await env.DB.prepare('SELECT id, status, priority, duplicate_of, admin_response, internal_notes FROM mu_feedback_reports WHERE id=?')
-  .bind(reportId)
-  .first<{ id: string; status: FeedbackStatus; priority: FeedbackPriority; duplicate_of: string | null; admin_response: string; internal_notes: string }>();
- if (!existing) return reply({ error: 'گزارش پیدا نشد.' }, 404);
-
- const nextStatus = body.status !== undefined ? body.status : existing.status;
- const nextPriority = body.priority !== undefined ? body.priority : existing.priority;
- if (!isFeedbackStatus(nextStatus)) return reply({ error: 'وضعیت معتبر نیست.' }, 400);
- if (!isFeedbackPriority(nextPriority)) return reply({ error: 'اولویت معتبر نیست.' }, 400);
-
- let nextDuplicate: string | null = existing.duplicate_of;
- if (body.duplicateOf !== undefined) {
-  if (body.duplicateOf === null || body.duplicateOf === '') {
-   nextDuplicate = null;
-  } else if (typeof body.duplicateOf === 'string' && UUID_PATTERN.test(body.duplicateOf) && body.duplicateOf !== reportId) {
-   const target = await env.DB.prepare('SELECT id FROM mu_feedback_reports WHERE id=?').bind(body.duplicateOf).first();
-   if (!target) return reply({ error: 'گزارش مرجع تکراری پیدا نشد.' }, 400);
-   nextDuplicate = body.duplicateOf;
-  } else {
-   return reply({ error: 'شناسه گزارش تکراری معتبر نیست.' }, 400);
-  }
- }
-
- const nextResponse = body.adminResponse !== undefined ? sanitizeText(body.adminResponse, 2000) : existing.admin_response;
- const nextNotes = body.internalNotes !== undefined ? sanitizeText(body.internalNotes, 3000) : existing.internal_notes;
- const now = Date.now();
- const actorHash = await digest(`admin:${auth.user.id}`);
-
- const changes: Record<string, unknown> = {};
- if (nextStatus !== existing.status) changes.status = { from: existing.status, to: nextStatus };
- if (nextPriority !== existing.priority) changes.priority = { from: existing.priority, to: nextPriority };
- if (nextDuplicate !== existing.duplicate_of) changes.duplicateOf = nextDuplicate;
- if (nextResponse !== existing.admin_response) changes.adminResponseUpdated = true;
- if (nextNotes !== existing.internal_notes) changes.internalNotesUpdated = true;
-
- await env.DB.batch([
-  env.DB.prepare(
-   'UPDATE mu_feedback_reports SET status=?, priority=?, duplicate_of=?, admin_response=?, internal_notes=?, updated_at=? WHERE id=?'
-  ).bind(nextStatus, nextPriority, nextDuplicate, nextResponse, nextNotes, now, reportId),
-  env.DB.prepare(
-   'INSERT INTO mu_feedback_audit_log(id, report_id, actor_hash, action, detail_json, created_at) VALUES(?, ?, ?, ?, ?, ?)'
-  ).bind(crypto.randomUUID(), reportId, actorHash, 'report_updated', JSON.stringify(changes), now),
- ]);
-
- return reply({ ok: true, updatedAt: now });
-}
-
 async function loadReportForGitHub(reportId: string, env: MultiEnv) {
  return env.DB.prepare(
-  'SELECT reference, category, priority, github_issue_number, github_issue_url FROM mu_feedback_reports WHERE id=?'
+  'SELECT reference, category, priority, github_issue_number, github_issue_url FROM mu_feedback_reports WHERE id=? AND expires_at>?'
  )
-  .bind(reportId)
+  .bind(reportId,Date.now())
   .first<Pick<ReportRow, 'reference' | 'category' | 'priority' | 'github_issue_number' | 'github_issue_url'>>();
 }
 
-async function handleAdminGitHub(
+export async function handleAdminGitHub(
  req: Request,
  url: URL,
  reportId: string,
  mode: 'preview' | 'create',
- env: MultiEnv
+ env: MultiEnv,
+ actor: Actor,
 ): Promise<Response> {
  if (!isSameOriginPost(req, url)) return reply({ error: 'درخواست نامعتبر است.' }, 403);
  if (!UUID_PATTERN.test(reportId)) return reply({ error: 'شناسه گزارش معتبر نیست.' }, 400);
- const auth = await requireAdmin(req, env);
- if (auth.error || !auth.user) return auth.error!;
 
  const row = await loadReportForGitHub(reportId, env);
  if (!row) return reply({ error: 'گزارش پیدا نشد.' }, 404);
@@ -519,6 +341,7 @@ async function handleAdminGitHub(
   });
  }
 
+ if (!recent(actor)) return reply({code:'reauthentication_required'},403);
  const body = (await readBody(req, 2048)) as Record<string, unknown> | null;
  if (body?.approved !== true) {
   return reply({ error: 'تأیید صریح مدیر برای ساخت Issue الزامی است.' }, 400);
@@ -535,15 +358,18 @@ async function handleAdminGitHub(
  }
 
  // GitHub does not accept idempotency keys. Keep the claim if delivery is ambiguous.
- const claim = await env.DB.prepare(
-  'UPDATE mu_feedback_reports SET github_issue_claimed_at=? WHERE id=? AND github_issue_number IS NULL AND github_issue_claimed_at IS NULL RETURNING id'
- ).bind(Date.now(), reportId).first<{ id: string }>();
- if (!claim) return reply({ error: 'درخواست ساخت Issue قبلاً ثبت شده است.' }, 409);
+ const [claim] = await env.DB.batch([
+  env.DB.prepare(`UPDATE mu_feedback_reports SET github_issue_claimed_at=? WHERE id=? AND expires_at>?
+   AND github_issue_number IS NULL AND github_issue_claimed_at IS NULL AND ${activeActor}`)
+   .bind(Date.now(),reportId,Date.now(),...activeActorArgs(actor)),
+  audit(env.DB,actor.id,'feedback_github_create',reportId,'attempted',true),
+ ]);
+ if (!claim.meta.changes) return reply({ error: 'درخواست ساخت Issue قبلاً ثبت شده است.' }, 409);
 
  try {
   const created = await createGitHubIssue(env, draft);
   const now = Date.now();
-  const actorHash = await digest(`admin:${auth.user.id}`);
+  const actorHash = await digest('admin:'+actor.id);
   await env.DB.batch([
    env.DB.prepare(
     'UPDATE mu_feedback_reports SET github_issue_number=?, github_issue_url=?, updated_at=? WHERE id=? AND github_issue_number IS NULL'
@@ -558,9 +384,11 @@ async function handleAdminGitHub(
     JSON.stringify({ issueNumber: created.issueNumber }),
     now
    ),
+   audit(env.DB,actor.id,'feedback_github_create',reportId,'ok'),
   ]);
   return reply({ ok: true, githubIssueNumber: created.issueNumber, githubIssueUrl: created.issueUrl }, 201);
  } catch {
+  await audit(env.DB,actor.id,'feedback_github_create',reportId,'failed').run();
   return reply({ error: 'ایجاد Issue در GitHub انجام نشد.' }, 502);
  }
 }
@@ -592,15 +420,6 @@ export async function feedbackRequest(
  if (path.startsWith('/api/feedback/attachments/')) {
   const attachmentId = path.slice('/api/feedback/attachments/'.length);
   return handleGetAttachment(req, attachmentId, env);
- }
- if (path === '/api/admin/feedback') {
-  return handleAdminList(req, url, env);
- }
- const adminMatch = /^\/api\/admin\/feedback\/([^/]+)\/(update|github-preview|github-issue)$/.exec(path);
- if (adminMatch) {
-  const [, reportId, action] = adminMatch;
-  if (action === 'update') return handleAdminUpdate(req, url, reportId, env);
-  return handleAdminGitHub(req, url, reportId, action === 'github-preview' ? 'preview' : 'create', env);
  }
  return reply({ error: 'مسیر پیدا نشد.' }, 404);
 }

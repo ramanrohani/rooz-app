@@ -1,6 +1,9 @@
 import { actorFor, authenticate, can, configured, denied, headers, json, problem, safePost, signOut, type AdminEnv } from './auth';
 import { RequestTooLarge } from '../multiuser-auth';
 
+import { adminHealth } from './health';
+import { feedbackAttachment, feedbackDetail, listFeedback, reportIdPattern, updateFeedback } from './feedback';
+import { handleAdminGitHub } from '../feedback';
 import { dashboard } from './dashboard';
 import { changeUser, listUsers } from './users';
 
@@ -34,6 +37,26 @@ export async function adminRequest(request:Request,env:AdminEnv) {
   }
   if (path==='/api/admin/users' && request.method==='GET') {
    return can(actor.role,'users')?await listUsers(env.DB,actor,url):await denied(request,env,actor,'users');
+  }
+  if (path==='/api/admin/health' && request.method==='GET') {
+   return can(actor.role,'health')?await adminHealth(env):await denied(request,env,actor,'health');
+  }
+  if (path==='/api/admin/feedback' || path.startsWith('/api/admin/feedback/')) {
+   if (!can(actor.role,'feedback')) return await denied(request,env,actor,'feedback');
+   const [, , , , id, action, attachment, extra]=path.split('/');
+   if (!id && request.method==='GET') return await listFeedback(env.DB,url);
+   if (!reportIdPattern.test(id) || extra) return problem('not_found',404);
+   if (request.method==='GET' && !action) return await feedbackDetail(env.DB,actor,id);
+   if (request.method==='GET' && action==='attachments' && reportIdPattern.test(attachment)) {
+    return await feedbackAttachment(env.DB,actor,id,attachment);
+   }
+   if (request.method==='POST' && !attachment && action==='update') return await updateFeedback(request,env.DB,actor,id);
+   if (request.method==='POST' && !attachment && (action==='github-preview'||action==='github-issue')) {
+    if (!can(actor.role,'roles')) return await denied(request,env,actor,'feedback_export');
+    const response=await handleAdminGitHub(request,url,id,action==='github-preview'?'preview':'create',env,actor);
+    return new Response(response.body,{status:response.status,headers:headers('application/json; charset=utf-8')});
+   }
+   return problem('not_found',404);
   }
   const userAction=/^\/api\/admin\/users\/([a-zA-Z0-9_-]{1,80})\/(suspend_user|restore_user|revoke_user_sessions)$/.exec(path);
   if (userAction && request.method==='POST') {

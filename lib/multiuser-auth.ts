@@ -1,21 +1,6 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
-export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;FEEDBACK_ADMIN_EMAILS?:string;FEEDBACK_ADMIN_USER_IDS?:string;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
-function matchesFeedbackAllowlist(candidate:string, raw:string|undefined, normalize:(value:string)=>string){
- const target=Buffer.from(normalize(candidate));
- if(!target.length||!raw)return false;
- return raw.split(',').some(item=>{
-  const allowed=Buffer.from(normalize(item));
-  return allowed.length===target.length&&timingSafeEqual(allowed,target);
- });
-}
-
-export function isFeedbackAdminUser(user:{id:string;email?:string;verified?:number}|null|undefined,env:MultiEnv){
- if(!user?.id||user.verified!==1)return false;
- return matchesFeedbackAllowlist(user.id,env.FEEDBACK_ADMIN_USER_IDS,value=>value.trim())||
-  matchesFeedbackAllowlist(user.email||'',env.FEEDBACK_ADMIN_EMAILS,value=>value.trim().toLowerCase());
-}
-
+export type MultiEnv={DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;OPS_MAIL_RESULT?:(success:boolean,startedAt:number)=>void;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -69,8 +54,13 @@ function accountMailKey(env:MultiEnv){
 export async function sendAccountMail(env:MultiEnv,email:string,url:string,code?:string){
  const key=accountMailKey(env);
  if(!key||!env.MAIL_FROM)throw Error('MAIL_NOT_CONFIGURED');
+ const startedAt=Date.now();
+ let delivered=false;
+ try {
  const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:code?'روز — کد تأیید ایمیل':'روز — تأیید حساب یا بازیابی رمز',text:code?'کد تأیید روز: '+code+'\nاین کد تا ۱۰ دقیقه معتبر است.':'برای ادامه در روز این لینک را باز کن:\n'+url}),signal:AbortSignal.timeout(10000)});
  if(!result.ok)throw Error('MAIL_FAILED');
+ delivered=true;
+ } finally { env.OPS_MAIL_RESULT?.(delivered,startedAt); }
 }
 export class RequestTooLarge extends RangeError {
  constructor(){super('درخواست بزرگ است.')}
@@ -101,7 +91,6 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
    authenticated:!!user,
    user:user?{name:user.name,email:user.email}:null,
    accountDeletionEnabled:env.ACCOUNT_DELETION_ENABLED==='true',
-   isFeedbackAdmin:isFeedbackAdminUser(user,env),
   });
  }
  if(action==='sessions'){

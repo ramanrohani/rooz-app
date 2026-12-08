@@ -189,21 +189,15 @@ test('redesigned Settings hub, search, subpages, feedback flow, contextual error
     await page.getByRole('button',{name:/مدیریت داده‌های حساب/}).click();
     await page.getByText(/حذف دائمی حساب در این محیط هنوز فعال نشده است/).waitFor();
 
-    // Back to hub -> Admin Dashboard
     await page.getByRole('button',{name:'بازگشت به تنظیمات'}).click();
-    await page.getByRole('button',{name:/داشبورد مدیریت گزارش‌ها/}).click();
-    await page.locator('.admin-feedback-wrap').waitFor();
-    await page.getByRole('button',{name:/RZ-9A8B7C/}).click();
-    await page.getByRole('button',{name:'پیش‌نمایش Issue پاک‌سازی‌شده'}).click();
-    await page.getByText(/تأیید می‌کنم متن بالا بازبینی شده/).waitFor();
-    if(shots)await page.screenshot({path:`${shots}/390-admin-dashboard.png`,fullPage:true});
+    assert.equal(await page.getByRole('button',{name:/داشبورد مدیریت گزارش‌ها/}).count(),0);
    }
 
    assert.deepEqual(errors,[]);
    await collectCoverage();
    await context.close();
   }
-  console.log('PASS: redesigned Settings hub, search, subpages, feedback, My Reports, admin dashboard across 6 widths and 12 themes x 2 appearances');
+  console.log('PASS: redesigned Settings hub, search, subpages, feedback, My Reports across 6 widths and 12 themes x 2 appearances');
  }finally{
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

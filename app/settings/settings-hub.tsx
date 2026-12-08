@@ -40,7 +40,6 @@ import TelegramSettings from '../telegram-settings';
 import { InstallApp, NotificationSettings } from '../feature-panels';
 import FeedbackForm, { type ContextualFeedbackSeed } from './feedback-form';
 import MyReportsView from './my-reports';
-import AdminFeedbackDashboard from './admin-feedback-dashboard';
 
 export type SettingsSubpage =
  | null
@@ -84,7 +83,6 @@ export type SettingsHubProps = {
  onClearContextualFeedback: () => void;
  userEmail: string;
  accountDeletionEnabled: boolean;
- isFeedbackAdmin: boolean;
  me?: Member;
  partner?: Member;
  hasPartner: boolean;
@@ -419,15 +417,6 @@ export default function SettingsHub(props: SettingsHubProps) {
      keywords: 'درباره روزاما نسخه نصب about version install',
      icon: Info,
      visible: true,
-    },
-    {
-     id: 'admin',
-     title: 'داشبورد مدیریت گزارش‌ها',
-     subtitle: 'بررسی، اولویت‌بندی، پاسخ و ارسال به GitHub',
-     keywords: 'مدیریت داشبورد ادمین admin triage github',
-     icon: AlertCircle,
-     badge: 'مدیر',
-     visible: props.isFeedbackAdmin,
     },
    ],
   },
@@ -915,7 +904,6 @@ export default function SettingsHub(props: SettingsHubProps) {
       </>
      )}
 
-     {props.activeSubpage === 'admin' && props.isFeedbackAdmin && <AdminFeedbackDashboard />}
     </div>
    </div>
   );

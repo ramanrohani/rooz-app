@@ -5,6 +5,7 @@ import {database} from './helpers/d1.mjs';
 
 const api=await importTestBundle(`
  export * from './lib/feedback';
+ export * from './lib/admin/routes';
  export * from './lib/feedback-validation';
  export * from './lib/account-data';
  export * from './lib/account-deletion-ledger';
@@ -87,7 +88,7 @@ async function setupFixture(t,extraEnv={}){
   ACCOUNT_DELETION_ENABLED:'true',
   DELETION_LEDGER_STORE:api.createMemoryLedgerStore(),
   DELETION_LEDGER_ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'),
-  FEEDBACK_ADMIN_EMAILS:'admin@example.test',
+  ADMIN_TOTP_KEY:'ab'.repeat(32),
   ...extraEnv,
  };
  return {sql,db,env,cookies};
@@ -216,10 +217,18 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
   throw Error('Unexpected fetch: '+url);
  });
 
- const {env,cookies}=await setupFixture(t,{
+ const {sql,env,cookies}=await setupFixture(t,{
   GITHUB_FEEDBACK_TOKEN:'synthetic-gh-token',
   GITHUB_FEEDBACK_REPO:'ramanrohani/rooz-app',
  });
+
+ const adminId=crypto.randomUUID();
+ const adminToken=api.randomToken();
+ const adminCookie=String('__Host-rooz_admin='+adminToken);
+ sql.prepare("INSERT INTO ops_admins(id,handle,role,password_hash,totp_envelope,created_at) VALUES(?,?,'super',?,?,?)")
+  .run(adminId,'test-admin','test-verifier','test-envelope',Date.now());
+ sql.prepare('INSERT INTO ops_sessions VALUES(?,?,?,?,?)')
+  .run(await api.digest(adminToken),adminId,Date.now(),Date.now()+600000,Date.now()+600000);
 
  // Submit report containing an email & prompt-injection attempt
  const form=new FormData();
@@ -232,31 +241,32 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
   method:'POST',headers:{Origin:origin,Cookie:cookies['user-a']},body:form,
  }),env)).json();
 
- // Non-admin rejected (403); unconfigured admin env fails closed (403)
- assert.equal((await api.feedbackRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:cookies['user-a']}}),env)).status,403);
- assert.equal((await api.feedbackRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:cookies['admin-1']}}),{...env,FEEDBACK_ADMIN_EMAILS:undefined})).status,403);
-
- // Admin lists reports & views private attachment; User B gets 403 on User A's attachment (IDOR check)
- const listRes=await api.feedbackRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:cookies['admin-1']}}),env);
+ assert.equal((await api.adminRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:cookies['user-a']}}),env)).status,401);
+ assert.equal((await api.adminRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:cookies['admin-1']}}),env)).status,401);
+ assert.equal((await api.adminRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:adminCookie}}),{...env,ADMIN_TOTP_KEY:undefined})).status,404);
+ const listRes=await api.adminRequest(new Request(origin+'/api/admin/feedback',{headers:{Cookie:adminCookie}}),env);
  assert.equal(listRes.status,200);
  const list=await listRes.json();
- assert.equal(list.stats.total,1);
- const attachmentId=list.reports[0].attachmentId;
+ assert.equal(list.items.length,1);
+ const detail=await (await api.adminRequest(new Request(origin+'/api/admin/feedback/'+sub.id,{headers:{Cookie:adminCookie}}),env)).json();
+ const attachmentId=detail.attachment_id;
  assert.ok(attachmentId);
-
- const idorRes=await api.feedbackRequest(new Request(origin+'/api/feedback/attachments/'+attachmentId,{headers:{Cookie:cookies['user-b']}}),env);
- assert.equal(idorRes.status,403);
-
- const adminImgRes=await api.feedbackRequest(new Request(origin+'/api/feedback/attachments/'+attachmentId,{headers:{Cookie:cookies['admin-1']}}),env);
+ for(const cookie of [cookies['user-b'],cookies['admin-1']]) {
+  const idorRes=await api.feedbackRequest(new Request(origin+'/api/feedback/attachments/'+attachmentId,{headers:{Cookie:cookie}}),env);
+  assert.equal(idorRes.status,404);
+ }
+ const badPair=await api.adminRequest(new Request(origin+'/api/admin/feedback/'+crypto.randomUUID()+'/attachments/'+attachmentId,{headers:{Cookie:adminCookie}}),env);
+ assert.equal(badPair.status,404);
+ const adminImgRes=await api.adminRequest(new Request(origin+'/api/admin/feedback/'+sub.id+'/attachments/'+attachmentId,{headers:{Cookie:adminCookie}}),env);
  assert.equal(adminImgRes.status,200);
  assert.equal(adminImgRes.headers.get('x-content-type-options'),'nosniff');
- assert.equal(adminImgRes.headers.get('content-security-policy'),"default-src 'none'");
+ assert.match(adminImgRes.headers.get('content-security-policy'),/default-src 'none'/);
 
  // Admin updates status, priority, response, and internal notes
- const updRes=await api.feedbackRequest(new Request(origin+`/api/admin/feedback/${sub.id}/update`,{
+ const updRes=await api.adminRequest(new Request(origin+`/api/admin/feedback/${sub.id}/update`,{
   method:'POST',
-  headers:{Origin:origin,Cookie:cookies['admin-1'],'Content-Type':'application/json'},
-  body:JSON.stringify({status:'in_progress',priority:'high',adminResponse:'در حال بررسی و رفع این مورد هستیم.',internalNotes:'Private triage note'}),
+  headers:{Origin:origin,Cookie:adminCookie,'Content-Type':'application/json'},
+  body:JSON.stringify({confirm:true,version:detail.updated_at,assignedAdminId:null,status:'in_progress',priority:'high',adminResponse:'در حال بررسی و رفع این مورد هستیم.',internalNotes:'Private triage note'}),
  }),env);
  assert.equal(updRes.status,200);
 
@@ -267,8 +277,8 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
  assert.doesNotMatch(JSON.stringify(mineA),/Private triage note/);
 
  // GitHub preview redacts email & query URL and marks untrusted data boundary
- const prevRes=await api.feedbackRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-preview`,{
-  method:'POST',headers:{Origin:origin,Cookie:cookies['admin-1'],'Content-Type':'application/json'},body:'{}',
+ const prevRes=await api.adminRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-preview`,{
+  method:'POST',headers:{Origin:origin,Cookie:adminCookie,'Content-Type':'application/json'},body:'{}',
  }),env);
  assert.equal(prevRes.status,200);
  const preview=await prevRes.json();
@@ -276,19 +286,19 @@ test('admin dashboard enforces server-side auth, manages triage, prevents IDOR, 
  assert.doesNotMatch(preview.draft.body,/a@example\.test|secret123|PRIVATE_GPS_EXIF_DATA/);
 
  // Requires explicit approved: true
- assert.equal((await api.feedbackRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
-  method:'POST',headers:{Origin:origin,Cookie:cookies['admin-1'],'Content-Type':'application/json'},body:JSON.stringify({approved:false}),
+ assert.equal((await api.adminRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
+  method:'POST',headers:{Origin:origin,Cookie:adminCookie,'Content-Type':'application/json'},body:JSON.stringify({approved:false}),
  }),env)).status,400);
 
  // Approved creation succeeds and blocks duplicates (409)
- const ghRes=await api.feedbackRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
-  method:'POST',headers:{Origin:origin,Cookie:cookies['admin-1'],'Content-Type':'application/json'},body:JSON.stringify({approved:true}),
+ const ghRes=await api.adminRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
+  method:'POST',headers:{Origin:origin,Cookie:adminCookie,'Content-Type':'application/json'},body:JSON.stringify({approved:true}),
  }),env);
  assert.equal(ghRes.status,201);
  assert.equal(githubCalls.length,1);
 
- const dupGh=await api.feedbackRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
-  method:'POST',headers:{Origin:origin,Cookie:cookies['admin-1'],'Content-Type':'application/json'},body:JSON.stringify({approved:true}),
+ const dupGh=await api.adminRequest(new Request(origin+`/api/admin/feedback/${sub.id}/github-issue`,{
+  method:'POST',headers:{Origin:origin,Cookie:adminCookie,'Content-Type':'application/json'},body:JSON.stringify({approved:true}),
  }),env);
  assert.equal(dupGh.status,409);
 });
@@ -358,7 +368,7 @@ test('private D1 attachments obey quota and disappear after account deletion and
  const download=await requestAttachment(cookies['user-a']);
  const sanitized=await api.validateAndStripImage(image,'image/png');
  assert.deepEqual(new Uint8Array(await download.arrayBuffer()),sanitized.cleanBytes);
- assert.equal((await requestAttachment(cookies['user-b'])).status,403);
+ assert.equal((await requestAttachment(cookies['user-b'])).status,404);
  const budget=()=>sql.prepare('SELECT bytes_used FROM mu_feedback_attachment_budget').get().bytes_used;
  assert.equal(budget(),row.byte_size);
  sql.exec('UPDATE mu_feedback_attachment_budget SET bytes_used=100663296');

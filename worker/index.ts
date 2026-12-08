@@ -1,4 +1,5 @@
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
+import {readinessSample,recordHealth} from '../lib/admin/health';
 import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
@@ -29,21 +30,32 @@ const worker = {
     return;
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
-    if(adminConfigured(env as unknown as AdminEnv)&&Math.floor(event.scheduledTime/60000)%60===0){
-     ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
+
+    const admin=env as unknown as AdminEnv;
+    const minute=Math.floor(event.scheduledTime/60000);
+    const sample=adminConfigured(admin)&&minute%5===0;
+    if(sample){
+     ctx.waitUntil(recordHealth(admin,'cron',null,event.scheduledTime));
+     if(minute%15===0)ctx.waitUntil(readinessSample(admin));
+     if(minute%60===0)ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
     }
-    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi)));
-    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi)));
-    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi)));
-    ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi)));
+    const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
+     (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
+    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(multi),observe('telegram_bot')));
+    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
+    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
+    ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi),observe('feedback_retention')));
    }else{
     ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
    }
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
-    if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,env as unknown as MultiEnv);
-    const multi=withDeletionAccessGuard(env as unknown as MultiEnv);
+    const admin=env as unknown as AdminEnv;
+    if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
+    const guarded=withDeletionAccessGuard(admin);
+    const multi=adminConfigured(admin)?{...guarded,OPS_MAIL_RESULT:(ok:boolean,start:number)=>
+     ctx.waitUntil(recordHealth(admin,'email',ok?null:'delivery_failed',start))}:guarded;
     if(multi.AUTH_MODE==='multiuser'){
      const path=new URL(request.url).pathname;
      try{
@@ -68,7 +80,13 @@ const worker = {
        return accountPage(mode);
       }
       if(path.startsWith('/api/')){
-       if(path==='/api/telegram/webhook')return await telegramWebhook(request,multi);
+       if(path==='/api/telegram/webhook'){
+        const startedAt=Date.now();
+        const response=await telegramWebhook(request,multi);
+        if(response.ok||response.status>=500)
+         ctx.waitUntil(recordHealth(admin,'telegram_webhook',response.ok?null:'webhook_failed',startedAt));
+        return response;
+       }
        if(path==='/api/google-calendar/webhook')return await googleCalendarRequest(request,multi as GoogleCalendarEnv,ctx);
        if(path==='/api/feedback'||path.startsWith('/api/feedback/')){
         return await feedbackRequest(request,multi,ctx);
@@ -109,6 +127,7 @@ const worker = {
       if(error instanceof RequestTooLarge)return reply({error:'درخواست بزرگ است.'},413);
       if(error instanceof RangeError)return reply({error:'درخواست نامعتبر است.'},400);
       recordStagingFailure('application_exception');
+      ctx.waitUntil(recordHealth(admin,'application_errors','application_exception',Date.now()));
       return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
      }
     }
@@ -135,6 +154,7 @@ const worker = {
     const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx)).catch((error:unknown)=>{
      if(multi.APP_ENV!=='staging')throw error;
      recordStagingFailure('application_exception');
+      ctx.waitUntil(recordHealth(admin,'application_errors','application_exception',Date.now()));
      return reply({error:'درخواست انجام نشد؛ دوباره تلاش کن.'},500);
     });
     const pathname=new URL(request.url).pathname;
