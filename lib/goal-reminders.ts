@@ -1,3 +1,4 @@
+import {telegramNoticePolicy} from './notifications';
 import {rateLimit,type MultiEnv} from './multiuser-auth';
 import {telegramDate} from './telegram';
 
@@ -8,6 +9,7 @@ export async function runGoalReminders(env:MultiEnv,send:(chat:string,text:strin
  if(hour<8||hour>=22)return 0;
  const day=`${fields.year}-${fields.month}-${fields.day}`,clock=`${fields.hour}:${fields.minute}`;
  const deliver=async(userId:string,id:string,chat:string,message:string,buttons?:Buttons)=>{
+  if(!(await telegramNoticePolicy(env,userId,id.startsWith('goal-weekly:')?'summaries':'goals',now)).allow)return false;
   if(!(await env.DB.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)return false;
   if(!await rateLimit(env,'goal-notice:'+userId,3,86400000))return false;
   if(!await env.DB.prepare('SELECT 1 FROM mu_telegram WHERE user_id=? AND chat_id=?').bind(userId,chat).first())return false;

@@ -52,7 +52,7 @@ const worker = {
     }
     const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
      (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
-    const telegram={...multi,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
+    const telegram={...withDeletionAccessGuard(multi),OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
     ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));

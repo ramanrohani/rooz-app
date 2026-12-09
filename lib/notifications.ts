@@ -63,3 +63,16 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
  }else return reply({},400);
  return reply({ok:true});
 }
+
+export async function telegramNoticePolicy(env:MultiEnv,user:string,category:NoticeCategory,now:number){
+ if(env.NOTIFICATIONS_ENABLED!=='true')return {allow:true,preview:true};
+ if(await env.DELETION_ACCESS_GUARD?.(user))return {allow:false,preview:false};
+ const row=await env.DB.prepare(`SELECT p.settings,a.suspended FROM mu_users u LEFT JOIN mu_notice_preferences p ON p.user_id=u.id
+ LEFT JOIN ops_user_state a ON a.user_id=u.id WHERE u.id=? AND u.verified=1 AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id=u.id)`)
+ .bind(user).first<{settings:string|null;suspended:number|null}>();
+ if(!row||row.suspended)return {allow:false,preview:false};
+ // Without a unified preference record the existing Telegram opt-in controls remain authoritative.
+ if(!row.settings)return {allow:true,preview:false};
+ const p=parsePreferences(JSON.parse(row.settings));
+ return {allow:!!p&&p.telegram&&p.categories.includes(category)&&!quietAt(p,now),preview:!!p?.sensitivePreview};
+}

@@ -1,3 +1,4 @@
+import {telegramNoticePolicy} from './notifications';
 import {currentUser,readBody,digest,randomToken,rateLimit,reply,sessionToken,type MultiEnv} from './multiuser-auth';
 import {coupleFor,dataRequest} from './multiuser-data';
 import {expandEvents,nextMilestone} from './features';
@@ -273,6 +274,7 @@ export async function runTelegramReminders(env:MultiEnv){
      if(partner?.chat_id)targets.push(partner);
     }
     for(const target of targets){
+     if(!(await telegramNoticePolicy(env,target.user_id,row.kind==='personal_tasks'?'tasks':'events',now)).allow)continue;
      const id=target.user_id+':'+item.id;
      if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
      const snoozeId=crypto.randomUUID().replaceAll('-',''),message='روز | یادآوری\n'+item.text;
@@ -280,15 +282,17 @@ export async function runTelegramReminders(env:MultiEnv){
       SELECT ?,?,?,?,?,2 WHERE EXISTS(SELECT 1 FROM mu_telegram WHERE user_id=? AND chat_id=?)
       AND EXISTS(SELECT 1 FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id AND s.active=1
        JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=? WHERE r.id=?)`)
-      .bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message,source_record_id:row.id}),now+86400000,target.user_id,String(target.chat_id),target.user_id,row.id).run();
+      .bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message,source_record_id:row.id,category:row.kind==='personal_tasks'?'tasks':'events'}),now+86400000,target.user_id,String(target.chat_id),target.user_id,row.id).run();
      if(!draft.meta.changes)continue;
      try{await call(env,'sendMessage',{chat_id:target.chat_id,text:message,reply_markup:{inline_keyboard:[[{text:'⏰ ۱۰ دقیقه بعد',callback_data:`a:${snoozeId}:confirm`},...(row.kind==='personal_tasks'?[{text:'✅ انجام شد',callback_data:`t:${row.id}:toggle`}]:[])] ]}})}catch(error){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=?').bind(snoozeId).run();throw error}
     }
    }
   }
   }
-  const due=(await db.prepare("SELECT id,chat_id,body FROM mu_telegram_drafts WHERE editing=3 AND json_extract(body,'$.due')<=? AND expires>? LIMIT 100").bind(now,now).all<any>()).results;
+  const due=(await db.prepare("SELECT id,user_id,chat_id,body FROM mu_telegram_drafts WHERE editing=3 AND json_extract(body,'$.due')<=? AND expires>? LIMIT 100").bind(now,now).all<any>()).results;
   for(const row of due){
+   const draftBody=JSON.parse(row.body);
+   if(!(await telegramNoticePolicy(env,row.user_id,draftBody.category==='tasks'?'tasks':'events',now)).allow)continue;
    const claim=await db.prepare(`UPDATE mu_telegram_drafts SET editing=4 WHERE id=? AND editing=3
     AND EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=mu_telegram_drafts.user_id AND t.chat_id=mu_telegram_drafts.chat_id)
     AND (json_extract(body,'$.source_record_id') IS NULL OR EXISTS(
@@ -301,12 +305,13 @@ export async function runTelegramReminders(env:MultiEnv){
   const tehran=new Date(now+12600000).toISOString();
   if(tehran.slice(11,16)>='08:00'&&tehran.slice(11,16)<'08:05'){
    const accounts=(await db.prepare("SELECT t.user_id,t.chat_id FROM mu_telegram t JOIN mu_limits p ON p.key='telegram-digest:'||t.user_id AND p.count=1 WHERE t.chat_id IS NOT NULL LIMIT 100").all<any>()).results;
-   for(const a of accounts){const id='digest:'+a.user_id+':'+tehran.slice(0,10);if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
+   for(const a of accounts){if(!(await telegramNoticePolicy(env,a.user_id,'summaries',now)).allow)continue;const id='digest:'+a.user_id+':'+tehran.slice(0,10);if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
     try{await sendDailyDigest(env,a.user_id,a.chat_id,(method,body)=>call(env,method,body))}
     catch{console.error('Telegram digest failed')}
    }
    const anniversaries=(await db.prepare("SELECT r.id,r.body,t.user_id,t.chat_id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id JOIN mu_telegram t ON t.user_id=m.user_id WHERE r.kind='milestones' AND s.kind='couple' AND s.active=1 AND t.chat_id IS NOT NULL LIMIT 200").all<any>()).results;
    for(const row of anniversaries){const milestone={...JSON.parse(row.body),id:row.id};if(nextMilestone(milestone,today())?.days!==0)continue;
+    if(!(await telegramNoticePolicy(env,row.user_id,'anniversaries',now)).allow)continue;
     const id='anniversary:'+row.user_id+':'+row.id+':'+tehran.slice(0,10);if(!(await db.prepare('INSERT OR IGNORE INTO mu_deliveries(id,sent_at) VALUES(?,?)').bind(id,now).run()).meta.changes)continue;
     try{await call(env,'sendMessage',{chat_id:row.chat_id,text:'روز | امروز '+milestone.title+' است.'})}
     catch{console.error('Telegram anniversary reminder failed')}

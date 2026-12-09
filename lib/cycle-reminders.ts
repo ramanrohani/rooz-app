@@ -1,3 +1,4 @@
+import {telegramNoticePolicy} from './notifications';
 import type {MultiEnv} from './multiuser-auth';
 import {tehranDateKey} from './calendar';
 import {cycleMilestones,type CycleLog,type CycleSettings} from './period-cycle';
@@ -53,8 +54,10 @@ export async function runCycleReminders(env:MultiEnv,send:(chat:string,text:stri
     if(await env.DB.prepare('SELECT 1 FROM mu_deliveries WHERE id=?').bind(notice.id).first()){await record(reminderState.sent);continue}
     const fresh=await candidate(env,user,clock());
     if(!fresh||fresh.id!==notice.id||fresh.date!==notice.date||fresh.chat!==notice.chat){await record(reminderState.failed_before_send);continue}
+    const policy=await telegramNoticePolicy(env,user,'cycle',clock());
+    if(!policy.allow){await record(reminderState.failed_before_send);continue}
     attempted=true; // Any exception from transport is non-retryable.
-    await send(fresh.chat,texts[fresh.kind]);
+    await send(fresh.chat,policy.preview?texts[fresh.kind]:'روزاما | یک یادآوری خصوصی داری.');
     await record(reminderState.sent);
    }catch(error){
     const rejected=attempted&&error instanceof Error&&/^TELEGRAM_(API_\d{3}|POLL_CONFLICT)$/.test(error.message);
