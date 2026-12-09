@@ -10,7 +10,7 @@ export function adminPage(url:URL,actor:Actor|null) {
  return new Response(`<!doctype html>
 <html lang="${en?'en':'fa'}" dir="${en?'ltr':'rtl'}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>${title}</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/rooz-ops.css">
+<title>${title}</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/rooz-ops.css"><link rel="stylesheet" href="/rooz-pickers.css">
 <script type="module" src="/rooz-ops.js"></script></head>
 <body>${actor?`
 <a class="skip" href="#content">${t('رفتن به محتوا','Skip to content')}</a>

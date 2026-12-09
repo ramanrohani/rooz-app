@@ -66,22 +66,23 @@ export async function dashboardView(root,params,refresh) {
  const preset=params.get('range')??'30';
  const range=select([['today',t('امروز','Today')],['7',t('۷ روز','7 days')],['30',t('۳۰ روز','30 days')],
   ['90',t('۹۰ روز','90 days')],['custom',t('بازهٔ دلخواه','Custom')]],preset);
- const from=el('input',{type:'date',value:params.get('from')??new Date(data.range.from*dayMs).toISOString().slice(0,10),required:''});
- const to=el('input',{type:'date',value:params.get('to')??new Date(data.range.to*dayMs).toISOString().slice(0,10),required:''});
+ const selected=el('rooz-date-range',{'data-from':params.get('from')??new Date(data.range.from*dayMs).toISOString().slice(0,10),
+  'data-to':params.get('to')??new Date(data.range.to*dayMs).toISOString().slice(0,10),'data-max':new Date(data.range.today*dayMs).toISOString().slice(0,10)});
+ if(preset==='custom')await import('./rooz-admin-picker.js');
  const customAlert=el('p',{role:'alert',hidden:''},t('بازهٔ زمانی باید ۱ تا ۹۰ روز باشد و از امروز فراتر نرود.','Choose a range of 1–90 days ending today or earlier.'));
  const custom=el('div',{class:'filters',hidden:preset==='custom'?null:''},
-  field(t('از تاریخ','From'),from),field(t('تا تاریخ','To'),to),el('button',{class:'primary',type:'submit'},t('اعمال','Apply')),customAlert);
+  selected,el('button',{class:'primary',type:'submit'},t('اعمال','Apply')),customAlert);
  const filters=el('form',{class:'filters'},field(t('بازهٔ زمانی به وقت UTC','Date range in UTC'),range),custom);
  range.addEventListener('change',()=>{
-  if(range.value==='custom')custom.hidden=false;
+  if(range.value==='custom'){custom.hidden=false;void import('./rooz-admin-picker.js').catch(()=>{customAlert.hidden=false;customAlert.textContent=t('بارگذاری تقویم انجام نشد.','Calendar could not load.')});}
   else refresh(new URLSearchParams({range:range.value}));
  });
  filters.addEventListener('submit',event=>{
   event.preventDefault();
-  const start=Date.parse(from.value),end=Date.parse(to.value);
+  const start=Date.parse(selected.dataset.from),end=Date.parse(selected.dataset.to);
   const valid=start<=end&&end-start<90*dayMs&&end<=data.range.today*dayMs;
   customAlert.hidden=valid;
-  if(valid)refresh(new URLSearchParams({range:'custom',from:from.value,to:to.value}));
+  if(valid)refresh(new URLSearchParams({range:'custom',from:selected.dataset.from,to:selected.dataset.to}));
  });
  const {population,registered,pending,analytics,health}=data;
  const current=t('بازهٔ تقویمی جاری','Current calendar period');

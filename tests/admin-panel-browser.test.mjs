@@ -1,3 +1,4 @@
+import {buildAdminPicker} from '../scripts/build-admin-picker.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:https';
@@ -25,7 +26,8 @@ const password='browser-admin-synthetic-test';
 const secret=Uint8Array.from(Buffer.from('local-test-seed-0001'));
 const dayMs=86400000;
 const widths=[320,375,390,430,768,1024,1440];
-const assets=new Set(['favicon.svg','rooz-ops.css','rooz-ops.js','rooz-ops-common.js','rooz-ops-dashboard.js','rooz-ops-views.js']);
+await buildAdminPicker();
+const assets=new Set(['rooz-admin-picker.js','rooz-pickers.css','favicon.svg','rooz-ops.css','rooz-ops.js','rooz-ops-common.js','rooz-ops-dashboard.js','rooz-ops-views.js']);
 
 async function serverFixture(t) {
  const {sql,db}=database();
@@ -105,6 +107,15 @@ test('real admin Worker routes, MFA, RTL and responsive UI in both themes', {tim
  await page.locator('.metric').first().waitFor();
  assert.equal((await context.cookies()).find(cookie=>cookie.name==='__Host-rooz_admin')?.httpOnly,true);
  assert.equal(await page.locator('.metric').count(),8);
+ await page.getByLabel('بازهٔ زمانی به وقت UTC').selectOption('custom');
+ await page.locator('rooz-date-range button').click();
+ await page.getByRole('dialog').getByRole('button',{name:/شروع/}).click();
+ assert.equal(await page.locator('dialog[open]').count(),2);
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('dialog[open]').count(),1);
+ await page.keyboard.press('Escape');
+ await page.getByLabel('بازهٔ زمانی به وقت UTC').selectOption('30');
+ await page.locator('svg.chart').first().waitFor();
  const screenshots=process.env.ROOZ_ADMIN_SCREENSHOTS;
  if(screenshots)await mkdir(screenshots,{recursive:true});
  for(const width of widths){

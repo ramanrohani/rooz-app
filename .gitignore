@@ -53,3 +53,5 @@ deployment/wrangler.staging.local.json
 staging-backup-*.sql
 
 /.cache/
+
+/public/rooz-admin-picker.js

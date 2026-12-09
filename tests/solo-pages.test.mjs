@@ -9,7 +9,7 @@ const require=createRequire(import.meta.url),dir=mkdtempSync(tmpdir()+'/rooz-pag
 try{
  await build({entryPoints:['app/calendar-app.tsx'],bundle:true,platform:'node',format:'cjs',jsx:'automatic',external:['react','react-dom','react/jsx-runtime'],outfile:dir+'/app.cjs'});
  // Resolve React from the project in the transient module without copying dependencies.
- const paths=Object.fromEntries(['react','react/jsx-runtime'].map(id=>[id,require.resolve(id)]));
+ const paths=Object.fromEntries(['react','react-dom','react/jsx-runtime'].map(id=>[id,require.resolve(id)]));
  const Module=require('node:module'),original=Module._resolveFilename;
  Module._resolveFilename=function(id,...args){return paths[id]?paths[id]:original.call(this,id,...args)};
  const App=require(dir+'/app.cjs').default;Module._resolveFilename=original;
