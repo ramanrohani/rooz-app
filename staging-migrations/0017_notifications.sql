@@ -24,6 +24,7 @@ CREATE TABLE mu_notices(
  created INTEGER NOT NULL,
  seen INTEGER,
  expires INTEGER NOT NULL,
+ in_app INTEGER NOT NULL DEFAULT 1 CHECK(in_app IN (0,1)),
  hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1))
 );
 CREATE INDEX mu_notice_history ON mu_notices(user_id,hidden,created DESC,id);

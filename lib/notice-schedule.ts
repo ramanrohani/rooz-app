@@ -38,14 +38,14 @@ export async function runNoticeSchedule(env:MultiEnv,now:number){
   const statements=[];
   if(recent!==undefined){
    const key=await digest(JSON.stringify([row.source,recent]));
-   statements.push(db.prepare(`INSERT OR IGNORE INTO mu_notices(id,user_id,category,source,space,created,expires)
-    SELECT ?||':'||u.id,u.id,?,q.source,r.space_id,?,? FROM mu_notice_schedule q JOIN mu_records r ON r.id=q.source
+   statements.push(db.prepare(`INSERT OR IGNORE INTO mu_notices(id,user_id,category,source,space,created,expires,in_app)
+    SELECT ?||':'||u.id,u.id,?,q.source,r.space_id,?,?,COALESCE(json_extract(p.settings,'$.inApp'),1) FROM mu_notice_schedule q JOIN mu_records r ON r.id=q.source
     JOIN mu_spaces s ON s.id=r.space_id AND s.active=1 JOIN mu_members m ON m.space_id=r.space_id
     JOIN mu_users u ON u.id=m.user_id AND u.verified=1 LEFT JOIN ops_user_state a ON a.user_id=u.id
     LEFT JOIN mu_notice_preferences p ON p.user_id=u.id WHERE q.source=? AND q.revision=? AND q.next_check=?
     AND (m.user_id=r.owner_id OR (r.kind='events' AND json_extract(r.body,'$.shared') AND json_extract(r.body,'$.invitation_status')='accepted'))
     AND COALESCE(a.suspended,0)=0 AND NOT EXISTS(SELECT 1 FROM mu_account_deletions d WHERE d.user_id=u.id OR d.user_id=r.owner_id)
-    AND COALESCE(json_extract(p.settings,'$.inApp'),1)=1 AND EXISTS(SELECT 1 FROM json_each(COALESCE(json_extract(p.settings,'$.categories'),?)) WHERE value=?)`)
+    AND (COALESCE(json_extract(p.settings,'$.inApp'),1)=1 OR json_extract(p.settings,'$.push')=1) AND EXISTS(SELECT 1 FROM json_each(COALESCE(json_extract(p.settings,'$.categories'),?)) WHERE value=?)`)
     .bind(key,category,recent,now+30*day,row.source,row.revision,row.next_check,JSON.stringify(defaultPreferences.categories),category));
   }
   statements.push(db.prepare('UPDATE mu_notice_schedule SET next_check=? WHERE source=? AND revision=? AND next_check=?').bind(next,row.source,row.revision,row.next_check));

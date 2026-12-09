@@ -25,7 +25,7 @@ export async function noticePreferences(db:D1Database,user:string){
  const row=await db.prepare('SELECT settings FROM mu_notice_preferences WHERE user_id=?').bind(user).first<{settings:string}>();
  return row&&parsePreferences(JSON.parse(row.settings))||defaultPreferences;
 }
-const visible=`n.user_id=? AND n.hidden=0 AND n.expires>? AND (n.space IS NULL OR EXISTS(
+const visible=`n.user_id=? AND n.in_app=1 AND n.hidden=0 AND n.expires>? AND (n.space IS NULL OR EXISTS(
  SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id
  WHERE m.space_id=n.space AND m.user_id=n.user_id AND s.active=1))`;
 export async function notificationsRequest(req:Request,env:MultiEnv){
@@ -58,7 +58,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
   const single=body.action==='read'||body.action==='delete';
   if(single&&(typeof body.id!=='string'||body.id.length>128))return reply({},400);
   const mark=body.action==='read'||body.action==='readAll';
-  const sql='UPDATE mu_notices SET '+(mark?'seen=COALESCE(seen,?)':'hidden=1')+' WHERE user_id=? AND hidden=0'+(single?' AND id=?':'');
+  const sql='UPDATE mu_notices SET '+(mark?'seen=COALESCE(seen,?)':'hidden=1')+' WHERE user_id=? AND in_app=1 AND hidden=0'+(single?' AND id=?':'');
   await env.DB.prepare(sql).bind(...(mark?[now]:[]),user.id,...(single?[body.id]:[])).run();
  }else return reply({},400);
  return reply({ok:true});

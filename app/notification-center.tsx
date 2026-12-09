@@ -1,4 +1,5 @@
 'use client';
+import {PushSettings} from './push-settings';
 import {Bell,Check,Trash2,X} from 'lucide-react';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {TimePicker} from './pickers';
@@ -35,6 +36,14 @@ export default function NotificationCenter({account,navigate}:{account:string;na
   window.addEventListener('focus',reload);window.addEventListener('online',reload);window.addEventListener('offline',reload);
   return ()=>{active=false;sequence.current++;channel.current?.close();channel.current=null;window.removeEventListener('focus',reload);window.removeEventListener('online',reload);window.removeEventListener('offline',reload)};
  },[account,reload]);
+ useEffect(()=>{
+  const show=()=>{setOpen(true);setSettings(false);void reload()};
+  const onMessage=(e:MessageEvent)=>{if(e.data?.type==='open-notifications')show()};
+  const url=new URL(location.href);
+  if(url.searchParams.get('notifications')==='1'){url.searchParams.delete('notifications');history.replaceState(history.state,'',url);queueMicrotask(show)}
+  navigator.serviceWorker?.addEventListener('message',onMessage);
+  return ()=>navigator.serviceWorker?.removeEventListener('message',onMessage);
+ },[reload]);
  useEffect(()=>{if(!open)return;dialog.current?.showModal();const opener=trigger.current;const old=document.body.style.overflow;document.body.style.overflow='hidden';return ()=>{document.body.style.overflow=old;opener?.focus({preventScroll:true})}},[open]);
  async function act(action:string,extra:Record<string,unknown>={}){
   if(pending)return false;setPending(true);
@@ -61,7 +70,7 @@ export default function NotificationCenter({account,navigate}:{account:string;na
  <fieldset><legend>{t('دسته‌ها','Categories')}</legend>{(Object.keys(names) as Notice['category'][]).filter((c):c is NoticeCategory=>c!=='test').map(c=><label key={c}><input type="checkbox" checked={editing.categories.includes(c)} onChange={e=>setEditing({...editing,categories:e.target.checked?[...editing.categories,c]:editing.categories.filter(v=>v!==c)})}/>{names[c][en?1:0]}</label>)}</fieldset>
  <label>{t('منطقهٔ زمانی','Time zone')}<input value={editing.timezone} onChange={e=>setEditing({...editing,timezone:e.target.value})}/></label>
  <fieldset><legend>{t('ساعت سکوت','Quiet hours')}</legend><TimePicker label={t('شروع','Start')} value={editing.quietStart} onChange={quietStart=>setEditing({...editing,quietStart})}/><TimePicker label={t('پایان','End')} value={editing.quietEnd} onChange={quietEnd=>setEditing({...editing,quietEnd})}/></fieldset>
- <button className="primary" disabled={pending}>{t('ذخیره','Save')}</button><button type="button" disabled={pending||!inbox.preferences.inApp} onClick={()=>void act('test')}>{t('اعلان آزمایشی','Test notification')}</button></form>:<>
+ <PushSettings account={account} en={en} enabled={editing.push} changeEnabled={push=>setEditing({...editing,push})} onRegistered={async()=>{const preferences={...editing,push:true};if(!await act('preferences',{preferences}))throw Error();setEditing(preferences)}}/><button className="primary" disabled={pending}>{t('ذخیره','Save')}</button><button type="button" disabled={pending||!inbox.preferences.inApp} onClick={()=>void act('test')}>{t('اعلان آزمایشی','Test notification')}</button></form>:<>
  {!!inbox.history.length&&<div className="choice-row"><button disabled={pending||!inbox.unread} onClick={()=>void act('readAll')}>{t('خواندن همه','Mark all read')}</button><button disabled={pending} onClick={()=>setClear(true)}>{t('پاک کردن تاریخچه','Clear history')}</button></div>}
  {clear&&<div><p>{t('همهٔ اعلان‌ها پاک شوند؟','Clear all notifications?')}</p><button disabled={pending} onClick={async()=>{if(await act('clear'))setClear(false)}}>{t('تأیید','Confirm')}</button><button onClick={()=>setClear(false)}>{t('انصراف','Cancel')}</button></div>}
  {!groups.size&&<p>{t('هنوز اعلانی نداری.','No notifications yet.')}</p>}
