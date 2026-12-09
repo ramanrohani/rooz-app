@@ -31,7 +31,7 @@ jobs:
           ROOZ_VIDEO_DIR: ${{ runner.temp }}/glass-motion-video
       - name: Save Liquid Glass screenshots and motion recording
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: liquid-glass-visuals
           path: |
