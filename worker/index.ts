@@ -1,3 +1,5 @@
+import {runNoticeSchedule} from '../lib/notice-schedule';
+import {notificationsRequest} from '../lib/notifications';
 import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/analytics';
 import {featureEnabled} from '../lib/admin/flags';
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
@@ -35,6 +37,7 @@ const worker = {
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
 
+    if(multi.NOTIFICATIONS_ENABLED==='true')ctx.waitUntil(runNoticeSchedule(multi,event.scheduledTime));
     const minute=Math.floor(event.scheduledTime/60000);
     const sample=adminConfigured(admin)&&minute%5===0;
     if(sample){
@@ -111,6 +114,7 @@ const worker = {
         return response;
        }
        if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
+       if(path==='/api/notifications')return await notificationsRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
