@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './helpers/d1.mjs';
 import {importTestBundle} from './helpers/coverage.mjs';
-const {deviceRequest,runWebPush,pushEndpoint,digest,defaultPreferences}=await importTestBundle("export * from './lib/web-push'; export {digest} from './lib/multiuser-auth'; export {defaultPreferences} from './lib/notifications'");
+const {deviceRequest,runWebPush,pushEndpoint,digest,defaultPreferences,publishCampaignBatch}=await importTestBundle("export * from './lib/web-push'; export {digest} from './lib/multiuser-auth'; export {defaultPreferences} from './lib/notifications'; export {publishCampaignBatch} from './lib/campaign-delivery'");
 test('VAPID wake-ups use a valid audience signature and the current account and session',async t=>{
  const {db,sql}=database();t.after(()=>sql.close());
  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
@@ -29,6 +29,21 @@ test('VAPID wake-ups use a valid audience signature and the current account and 
  insert('one');await runWebPush(env,now);await runWebPush(env,now);
  assert.equal(calls,1);assert.equal(sql.prepare('SELECT status FROM mu_push_jobs').get().status,'accepted');
  assert.deepEqual(await (await deviceRequest(req({action:'wake',endpoint}),env)).json(),{show:true});
+ const wake=async()=>await (await deviceRequest(req({action:'wake',endpoint}),env)).json();
+ sql.prepare("INSERT INTO ops_campaigns(id,name,content,state,created,updated,publish_at,expires) VALUES('c','Wake regression','{}','published',?,?,?,?)").run(now,now,now,now+3600000);
+ sql.exec("UPDATE mu_notices SET campaign='c' WHERE id='one'; INSERT INTO ops_campaign_recipients(campaign,user_id,telegram_status) VALUES('c','u','failed')");
+ await publishCampaignBatch({...env,APP_ENV:'staging',CAMPAIGNS_ENABLED:'true'},now);
+ assert.equal(sql.prepare("SELECT state FROM ops_campaigns WHERE id='c'").get().state,'failed');
+ assert.deepEqual(await wake(),{show:true});
+ for(const state of ['cancelled','expired']){
+  sql.prepare("UPDATE ops_campaigns SET state=? WHERE id='c'").run(state);
+  assert.deepEqual(await wake(),{show:false});
+ }
+ sql.prepare("UPDATE ops_campaigns SET state='failed',expires=? WHERE id='c'").run(now-1);
+ assert.deepEqual(await wake(),{show:false});
+ sql.prepare("UPDATE ops_campaigns SET expires=? WHERE id='c'").run(now+3600000);
+ sql.prepare("UPDATE mu_notices SET expires=? WHERE id='one'").run(now-1);
+ assert.deepEqual(await wake(),{show:false});
  status=503;insert('two');await runWebPush(env,now);await runWebPush(env,now);
  assert.equal(calls,2);assert.equal(sql.prepare("SELECT status FROM mu_push_jobs WHERE notice='two'").get().status,'ambiguous');
  status=410;insert('three');await runWebPush(env,now);
