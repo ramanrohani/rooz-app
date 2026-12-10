@@ -14,7 +14,7 @@ import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
 let browser,server;
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','onboarding','appearance']){
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(dir+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }

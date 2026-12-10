@@ -33,8 +33,11 @@ try{
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){
     const filter=page.locator('.day-availability>.person-filters').first();
-     await filter.waitFor({state:'visible'});
-    const filterBox=await filter.boundingBox(),mainBox=await page.locator('main').boundingBox(),timelineBox=await page.locator('.day-timeline').boundingBox();
+    await filter.waitFor({state:'visible'});
+    const [filterBox,mainBox,timelineBox]=await page.evaluate(()=>['.day-availability>.person-filters','main','.day-timeline'].map(selector=>{
+     const node=document.querySelector(selector);
+     return node?.getClientRects().length?node.getBoundingClientRect().toJSON():null;
+    }));
     assert.ok(filterBox&&mainBox&&Math.abs((filterBox.x+filterBox.width/2)-(mainBox.x+mainBox.width/2))<=1,`centered day filter ${width}`);
     assert.ok(timelineBox&&timelineBox.y-filterBox.y-filterBox.height>=12&&timelineBox.y-filterBox.y-filterBox.height<=16,`filter gap ${width}`);
     assert.ok(await filter.evaluate(el=>getComputedStyle(el).borderRadius==='999px'),`pill shape ${width}`);

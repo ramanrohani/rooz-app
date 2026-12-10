@@ -1,0 +1,14 @@
+.rooz-picker{position:fixed;inset:0;margin:auto;width:min(26rem,100%);height:fit-content;max-height:90dvh;overflow:auto;overscroll-behavior:contain;padding:1rem;border-radius:1rem;color:inherit;background:var(--panel,Canvas);color:var(--ink,CanvasText)}
+.rooz-picker::backdrop{background:#12101770}
+.rooz-picker header,.rooz-picker footer,.rooz-wheels{display:flex;align-items:center;justify-content:space-between;gap:.25rem}
+.rooz-picker footer{margin-block-start:1rem;flex-wrap:wrap}
+.rooz-picker button{min-height:44px}
+.rooz-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:2px}
+.rooz-days [aria-current=date]{text-decoration:underline}
+.rooz-days [aria-pressed=true],.rooz-wheel .selected{outline:2px solid currentColor;outline-offset:-3px;font-weight:bold}
+.rooz-wheels{justify-content:center;margin-block:1rem}
+.rooz-wheel{height:132px;width:5rem;overflow:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;padding-block:44px;box-sizing:border-box}
+.rooz-wheel button{display:block;width:100%;height:44px;scroll-snap-align:center}
+@media(max-width:600px){dialog.rooz-picker{inset:auto 0 0;margin:0 auto;width:100%;max-width:100%;box-sizing:border-box;border-radius:1rem 1rem 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom))}}
+
+.rooz-month-select{display:flex;gap:.5rem;margin-block:.6rem}

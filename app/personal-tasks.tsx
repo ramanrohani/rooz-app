@@ -1,4 +1,5 @@
 'use client';
+import {DateTimePicker} from './pickers';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {Check,Trash2} from 'lucide-react';
 import {PersonalTask} from '../lib/features';
@@ -37,7 +38,7 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
   <label>تعداد یادآوری<select ref={reminderControl} value={count} onChange={e=>{anchor.current=e.target.getBoundingClientRect().top;setCount(Number(e.target.value))}}>
    <option value={0}>خاموش</option>{Array.from({length:10},(_,i)=><option key={i} value={i+1}>{fa(i+1)} بار</option>)}
   </select></label>
-  {count>0&&<><div className="form-row"><label>تاریخ اولین یادآوری<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label><label>ساعت تهران<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label></div>
+  {count>0&&<><DateTimePicker label="زمان اولین یادآوری (تهران)" value={[date,time]} onChange={([d,t])=>{setDate(d);setTime(t)}}/>
   {count>1&&<label>فاصلهٔ یادآوری‌ها<select value={interval} onChange={e=>setInterval(Number(e.target.value))}>{[[15,'۱۵ دقیقه'],[30,'۳۰ دقیقه'],[60,'۱ ساعت'],[120,'۲ ساعت'],[1440,'۱ روز']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
   <p className="helper">با انجام دادن یا حذف کار، یادآوری‌های بعدی متوقف می‌شوند.</p></>}
   <button type="submit" className="primary" disabled={pending}>ذخیره کار شخصی</button>

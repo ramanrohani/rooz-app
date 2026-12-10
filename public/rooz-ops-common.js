@@ -42,6 +42,7 @@ export function icon(name) {
 }
 
 export const labels={
+ campaigns:t('مرکز ارتباط با کاربران','Campaign Center'),
  overview:t('نمای کلی','Overview'),users:t('کاربران','Users'),feedback:t('بازخورد و پشتیبانی','Feedback & Support'),
  health:t('سلامت سرویس‌ها','Service health'),flags:t('پرچم قابلیت‌ها','Feature flags'),audit:t('گزارش ممیزی','Audit log'),
  administrators:t('مدیران','Administrators'),super:t('مدیر ارشد','Super Admin'),support:t('پشتیبانی','Support'),

@@ -1,5 +1,6 @@
+import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
@@ -21,18 +22,9 @@ try{
  assert.ok(!filters(false).includes('همراه'));
  assert.ok(filters(true).includes('هردومون'));
  assert.ok(filters(true).includes('همراه'));
- for(const folder of ['app','lib'])mkdirSync(temp+'/'+folder);
- for(const name of ['calendar','features']){
-  writeFileSync(temp+'/lib/'+name+'.js',ts.transpileModule(readFileSync('lib/'+name+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
- }
- let modalDialog=readFileSync('app/modal-dialog.tsx','utf8');
- modalDialog=modalDialog.replaceAll("from 'react'","from "+JSON.stringify(require.resolve('react')));
- modalDialog="import * as React from "+JSON.stringify(require.resolve('react'))+";\n"+modalDialog;
- writeFileSync(temp+'/app/modal-dialog.js',ts.transpileModule(modalDialog,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText);
- let panels=readFileSync('app/feature-panels.tsx','utf8');
- for(const mod of ['react','lucide-react'])panels=panels.replaceAll("from '"+mod+"'","from "+JSON.stringify(require.resolve(mod)));
- panels="import * as React from "+JSON.stringify(require.resolve('react'))+";\n"+panels;
- writeFileSync(temp+'/app/feature-panels.js',ts.transpileModule(panels,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText);
+ await build({entryPoints:['app/feature-panels.tsx'],bundle:true,platform:'node',format:'cjs',jsx:'automatic',
+  plugins:[{name:'project-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:require.resolve(args.path),external:true}))}}],
+  outfile:temp+'/app/feature-panels.js'});
  const {PlannerBoard}=require(temp+'/app/feature-panels.js');
  const base={personal:React.createElement('span',null,'کارهای خودم'),tasks:[],milestones:[],me:'a',act:async()=>{},toast:()=>{}};
  const solo=renderToStaticMarkup(React.createElement(PlannerBoard,{...base,members:[{id:'a',name:'الف'}]}));

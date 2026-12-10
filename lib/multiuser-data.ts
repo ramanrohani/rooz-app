@@ -1,3 +1,6 @@
+import {campaignsEnabled} from './campaigns';
+import {noticePreferences} from './notifications';
+import {parseEventReminders} from './event-reminders';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
@@ -55,7 +58,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
    const goalRows=(await db.prepare("SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.revision,g.title,g.icon,g.color,g.owner_id,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE s.status='scheduled' AND ((g.owner_id=? AND g.space_id=?) OR (g.space_id=? AND EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=? AND m.space_id=g.space_id AND m.kind='couple')) OR (g.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members v WHERE v.space_id=mu_members.space_id AND v.user_id=?)) AND g.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) ORDER BY s.date,s.start LIMIT 500").bind(user.id,solo.space_id,couple?.space_id||'',user.id,couple?.space_id||'',user.id).all<Record<string,unknown>>()).results;
    goal_sessions=await Promise.all(goalRows.map(async(s)=>{const shared=!!couple&&s.space_id===couple.space_id,own=s.owner_id===user.id;if(!own&&!shared)return {id:await busyAlias('goal_session',s.id),title:'زمان مشغول',date:s.date,start:s.start,end:s.end,color:'#ACC8B0',owner_id:s.owner_id,shared:0,visibility:'busy',status:s.status};return {id:s.id,goal_id:s.goal_id,title:`${String(s.icon)} ${String(s.title)}`,date:s.date,start:s.start,end:s.end,color:s.color||'#ACC8B0',owner_id:s.owner_id,shared:shared?1:0,visibility:'details',source:s.source,revision:s.revision,status:s.status}}));
   }catch{}
-  const page=records.slice(0,500),data:any={me:user.id,cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
+  const page=records.slice(0,500),data:any={me:user.id,notificationsEnabled:env.NOTIFICATIONS_ENABLED==='true',campaignsEnabled:campaignsEnabled(env),...(env.NOTIFICATIONS_ENABLED==='true'?{defaultReminderMinutes:(await noticePreferences(db,user.id)).defaultMinutes}:{}),cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
    if(record.kind==='events'&&record.owner_id!==user.id){
@@ -116,6 +119,14 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(![0,30,60,120,180].includes(b.minutes))return reply({error:'زمان نامعتبر'},400);
   await db.prepare('UPDATE mu_users SET free_until=? WHERE id=?').bind(b.minutes?new Date(now+b.minutes*60000).toISOString():'',user.id).run();return reply({ok:true});
  }
+ const suggestion=typeof b.suggestion==='string'?b.suggestion:null;
+ if(suggestion&&(!campaignsEnabled(env)||b.action!=='save'||b.event?.id||b.suggestionAccount!==user.id||suggestion.length>64))return reply({error:'پیشنهاد نامعتبر است.'},400);
+ if(suggestion){
+  const row=await db.prepare(`SELECT r.state,r.event_id FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
+   WHERE r.user_id=? AND r.campaign=? AND json_extract(c.content,'$.type')='suggestion'`).bind(user.id,suggestion).first<{state:string;event_id:string}>();
+  if(row?.state==='accepted')return reply({ok:true,id:row.event_id});
+  if(row?.state!=='offered'||await db.prepare('SELECT 1 FROM ops_user_state WHERE user_id=? AND suspended=1').bind(user.id).first())return reply({error:'پیشنهاد در دسترس نیست.'},409);
+ }
  let kind='',value:any={},id=b.id,scope=solo.space_id;
  let releaseSessions:D1PreparedStatement|undefined;
  const saveRecord=async(statement:D1PreparedStatement)=>releaseSessions?(await db.batch([statement,releaseSessions]))[0]:statement.run();
@@ -127,9 +138,12 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(e.end_date!==undefined&&e.end_date!==''&&(!validDate(e.end_date)||e.end_date<e.date||Date.parse(e.end_date)-Date.parse(e.date)>366*86400000))return reply({error:'تاریخ پایان رویداد معتبر نیست'},400);
   const allowedRule=['none','daily','daily_except_friday','weekly','monthly','custom_rrule'].includes(e.repeat_rule||'none');
   if(!allowedRule||e.repeat_rule&&!['none','custom_rrule'].includes(e.repeat_rule)&&(!validDate(e.repeat_until)||e.repeat_until<e.date||Date.parse(e.repeat_until)-Date.parse(e.date)>366*86400000))return reply({error:'تکرار نامعتبر'},400);
-  if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
+  const reminders=e.reminders===undefined?undefined:parseEventReminders(e.reminders);
+  if(e.reminders!==undefined&&(env.NOTIFICATIONS_ENABLED!=='true'||!reminders))return reply({error:'یادآوری نامعتبر است.'},400);
+  if(reminders?.custom&&Date.parse(reminders.custom)>Date.parse(e.date+'T'+startVal+':00+03:30'))return reply({error:'یادآوری باید پیش از شروع رویداد باشد.'},400);
+  if(![0,5,10,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
   kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
-  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
+  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,...(reminders?{reminders}:{}),invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
   const goalConflicts:{session_id?:string;goal_id?:string;title:string;date:string;start:string;end:string;source?:string;revision?:number;can_reschedule:boolean}[]=[];
   try{
    const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.end_date||value.date;
@@ -222,7 +236,23 @@ export async function dataRequest(req:Request,env:MultiEnv){
   }
   // Server IDs prevent overwriting or probing another tenant's object.
   id=kind==='moods'?'mood:'+scope+':'+user.id:kind==='preferences'?'preferences:'+user.id:crypto.randomUUID();
-  const result=await saveRecord(db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope));
+  let result;
+  if(suggestion){
+   const insert=db.prepare(`INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated)
+    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id AND s.active=1
+     WHERE m.user_id=? AND m.space_id=?) AND EXISTS(
+     SELECT 1 FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
+     WHERE r.campaign=? AND r.user_id=? AND r.state='offered' AND c.expires>? AND c.state IN ('publishing','published','completed','failed'))`)
+    .bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope,suggestion,user.id,now);
+   const accept=db.prepare("UPDATE ops_campaign_recipients SET state='accepted',event_id=? WHERE campaign=? AND user_id=? AND state='offered' AND changes()>0").bind(id,suggestion,user.id);
+   [result]=await db.batch([insert,accept,...(releaseSessions?[releaseSessions]:[])]);
+   if(!result.meta.changes){
+    const receipt=await db.prepare("SELECT event_id FROM ops_campaign_recipients WHERE campaign=? AND user_id=? AND state='accepted'").bind(suggestion,user.id).first<{event_id:string}>();
+    if(receipt)return reply({ok:true,id:receipt.event_id});
+   }
+  }else{
+  result=await saveRecord(db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope));
+  }
   if(!result.meta.changes)return reply({error:'دسترسی تغییر کرده است.'},409);
   if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,1);
   return reply({ok:true,id});

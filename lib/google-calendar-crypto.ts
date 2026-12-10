@@ -1,7 +1,7 @@
 // Authenticated AES-256-GCM encryption for Google OAuth tokens and PKCE verifiers.
 // Never uses fallback or hardcoded keys; binds ciphertext to userId + purpose via AAD.
 
-export type TokenPurpose = 'access_token' | 'refresh_token' | 'pkce_verifier';
+export type TokenPurpose = 'access_token' | 'refresh_token' | 'pkce_verifier' | 'push_endpoint';
 
 const VERSION = 'v1';
 const IV_BYTES = 12;
@@ -61,7 +61,8 @@ async function importAesKey(rawKey: string | undefined, usage: 'encrypt' | 'decr
 
 function buildAad(userId: string, purpose: TokenPurpose): Uint8Array {
  if (!userId) throw new Error('GOOGLE_TOKEN_AAD_USER_REQUIRED');
- return new TextEncoder().encode(`roozama-gcal:${VERSION}:${userId}:${purpose}`);
+ const domain=purpose==='push_endpoint'?'roozama-push':'roozama-gcal';
+ return new TextEncoder().encode(`${domain}:${VERSION}:${userId}:${purpose}`);
 }
 
 export function hasValidEncryptionKey(rawKey: string | undefined): boolean {

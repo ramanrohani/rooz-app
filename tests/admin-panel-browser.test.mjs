@@ -1,3 +1,4 @@
+import {buildAdminPicker} from '../scripts/build-admin-picker.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:https';
@@ -25,7 +26,8 @@ const password='browser-admin-synthetic-test';
 const secret=Uint8Array.from(Buffer.from('local-test-seed-0001'));
 const dayMs=86400000;
 const widths=[320,375,390,430,768,1024,1440];
-const assets=new Set(['favicon.svg','rooz-ops.css','rooz-ops.js','rooz-ops-common.js','rooz-ops-dashboard.js','rooz-ops-views.js']);
+await buildAdminPicker();
+const assets=new Set(['rooz-admin-picker.js','rooz-pickers.css','favicon.svg','rooz-ops.css','rooz-ops.js','rooz-ops-common.js','rooz-ops-dashboard.js','rooz-ops-views.js','rooz-ops-campaigns.js']);
 
 async function serverFixture(t) {
  const {sql,db}=database();
@@ -72,7 +74,7 @@ async function serverFixture(t) {
    for await(const chunk of req)chunks.push(chunk);
    const response=await app.worker.fetch(new Request(origin+req.url,{
     method:req.method,headers:req.headers,...(chunks.length?{body:Buffer.concat(chunks)}:{}),
-   }),{DB:db,APP_ORIGIN:origin,APP_ENV:'staging',AUTH_MODE:'multiuser',ADMIN_TOTP_KEY:key},{waitUntil(){}});
+   }),{DB:db,APP_ORIGIN:origin,APP_ENV:'staging',AUTH_MODE:'multiuser',ADMIN_TOTP_KEY:key,NOTIFICATIONS_ENABLED:'true',CAMPAIGNS_ENABLED:'true'},{waitUntil(){}});
    res.writeHead(response.status,Object.fromEntries(response.headers));
    res.end(Buffer.from(await response.arrayBuffer()));
   }catch(error){res.writeHead(500);res.end('Test server failed');console.error(error);}
@@ -105,6 +107,15 @@ test('real admin Worker routes, MFA, RTL and responsive UI in both themes', {tim
  await page.locator('.metric').first().waitFor();
  assert.equal((await context.cookies()).find(cookie=>cookie.name==='__Host-rooz_admin')?.httpOnly,true);
  assert.equal(await page.locator('.metric').count(),8);
+ await page.getByLabel('بازهٔ زمانی به وقت UTC').selectOption('custom');
+ await page.locator('rooz-date-range button').click();
+ await page.getByRole('dialog').getByRole('button',{name:/شروع/}).click();
+ assert.equal(await page.locator('dialog[open]').count(),2);
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('dialog[open]').count(),1);
+ await page.keyboard.press('Escape');
+ await page.getByLabel('بازهٔ زمانی به وقت UTC').selectOption('30');
+ await page.locator('svg.chart').first().waitFor();
  const screenshots=process.env.ROOZ_ADMIN_SCREENSHOTS;
  if(screenshots)await mkdir(screenshots,{recursive:true});
  for(const width of widths){
@@ -116,6 +127,20 @@ test('real admin Worker routes, MFA, RTL and responsive UI in both themes', {tim
    await page.screenshot({path:join(screenshots,width===390?'mobile.png':'desktop.png'),fullPage:true,animations:'disabled'});
   }
  }
+ await page.locator('nav a[href="#campaigns"]').click();
+ await page.getByRole('heading',{name:'مرکز ارتباط با کاربران'}).waitFor();
+ await page.getByLabel('نام',{exact:true}).fill('کارزار آزمایشی');
+ await page.getByLabel('عنوان فارسی').fill('اطلاعیهٔ آزمایشی');
+ await page.getByLabel('پیام فارسی').fill('متن آزمایشی');
+ await page.getByLabel('عنوان انگلیسی').fill('Synthetic announcement');
+ await page.getByLabel('پیام انگلیسی').fill('Synthetic content');
+ await page.getByRole('button',{name:'ذخیره پیش‌نویس'}).click();
+ await page.getByRole('button',{name:'پیش‌نمایش و انتشار'}).click();
+ await page.getByRole('dialog',{name:'تأیید انتشار'}).waitFor({timeout:4000}).catch(async error=>{throw Error((await page.locator('#content').innerText()).slice(0,800),{cause:error})});
+ if(screenshots&&engine==='chromium')await page.screenshot({path:join(screenshots,'campaign-desktop-fa.png'),fullPage:true,animations:'disabled'});
+ await page.getByRole('dialog',{name:'تأیید انتشار'}).getByRole('button',{name:'انصراف'}).click();
+ await page.locator('nav a[href="#overview"]').click();
+ await page.locator('svg.chart').first().waitFor();
  const slider=page.getByRole('slider').first();
  await slider.focus();
  const initial=await slider.inputValue();
@@ -141,6 +166,16 @@ test('real admin Worker routes, MFA, RTL and responsive UI in both themes', {tim
  await page.getByRole('button',{name:'RZ-TEST01'}).click();
  await page.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
  assert.equal(await page.locator('img[src=x]').count(),0);
+ await page.getByRole('link',{name:'Campaign Center'}).click();
+ await page.getByRole('heading',{name:'Campaign Center'}).waitFor();
+ for(const width of [320,375,390,393,402,430,768,1024,1440]){
+  await page.setViewportSize({width,height:890});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'campaign width '+width);
+ }
+ if(screenshots&&engine==='chromium'){
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:join(screenshots,'campaign-mobile-en.png'),fullPage:true,animations:'disabled'});
+ }
  await page.getByRole('button',{name:'Sign out',exact:true}).click();
  await page.getByRole('heading',{name:'Administrator sign-in'}).waitFor();
  assert.equal((await context.request.get(origin+'/api/admin/dashboard')).status(),401);

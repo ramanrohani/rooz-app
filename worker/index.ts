@@ -1,3 +1,10 @@
+import {sendCampaignTelegram} from '../lib/campaign-telegram';
+import {suggestionsRequest} from '../lib/suggestions';
+import {publishCampaignBatch} from '../lib/campaign-delivery';
+import {insertPersonalDigests} from '../lib/notice-digests';
+import {deviceRequest,runWebPush} from '../lib/web-push';
+import {runNoticeSchedule} from '../lib/notice-schedule';
+import {notificationsRequest} from '../lib/notifications';
 import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/analytics';
 import {featureEnabled} from '../lib/admin/flags';
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
@@ -35,6 +42,16 @@ const worker = {
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
 
+    if(multi.NOTIFICATIONS_ENABLED==='true'){
+     const guarded=withDeletionAccessGuard(multi);
+     ctx.waitUntil((async()=>{
+      await runNoticeSchedule(guarded,event.scheduledTime);
+      await insertPersonalDigests(guarded,event.scheduledTime);
+      await runWebPush(guarded,event.scheduledTime);
+      await publishCampaignBatch(guarded,event.scheduledTime);
+      await sendCampaignTelegram({...guarded,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId)},event.scheduledTime);
+     })().catch(()=>recordStagingFailure('notifications_job_failed')));
+    }
     const minute=Math.floor(event.scheduledTime/60000);
     const sample=adminConfigured(admin)&&minute%5===0;
     if(sample){
@@ -48,7 +65,7 @@ const worker = {
     }
     const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
      (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
-    const telegram={...multi,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
+    const telegram={...withDeletionAccessGuard(multi),OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
     ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
@@ -111,6 +128,9 @@ const worker = {
         return response;
        }
        if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
+       if(path==='/api/suggestions')return await suggestionsRequest(request,multi);
+       if(path==='/api/notifications/devices')return await deviceRequest(request,multi);
+       if(path==='/api/notifications')return await notificationsRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
