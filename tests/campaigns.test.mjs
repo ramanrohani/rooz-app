@@ -1,10 +1,12 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './helpers/d1.mjs';
 import {importTestBundle} from './helpers/coverage.mjs';
-const {campaignContent,publishCampaignBatch,campaignRequest,suggestionsRequest,dataRequest,digest}=await importTestBundle(`
+const {campaignContent,publishCampaignBatch,campaignRequest,suggestionsRequest,dataRequest,digest,sendCampaignTelegram,defaultPreferences}=await importTestBundle(`
  export {campaignContent} from './lib/campaigns';export {publishCampaignBatch} from './lib/campaign-delivery';
  export {campaignRequest} from './lib/admin/campaigns';export {suggestionsRequest} from './lib/suggestions';
+ export {sendCampaignTelegram} from './lib/campaign-telegram';export {defaultPreferences} from './lib/notifications';
  export {dataRequest} from './lib/multiuser-data';export {digest} from './lib/multiuser-auth';
 `);
 test('campaign drafts require review, batch eligibility and explicit idempotent event acceptance',async t=>{
@@ -26,14 +28,20 @@ test('campaign drafts require review, batch eligibility and explicit idempotent 
  const saved=await admin({action:'save',name:'Synthetic',content,publishAt:now,expires:now+3600000});
  assert.equal(saved.status,200);const {id}=await saved.json();
  assert.equal((await (await admin({action:'preview',content})).json()).estimate,44);
- assert.equal((await admin({action:'publish',id,revision:1,estimate:44})).status,403);
- assert.equal((await admin({action:'publish',id,revision:1,estimate:44,confirm:true})).status,200);
- assert.equal((await admin({action:'publish',id,revision:1,estimate:44,confirm:true})).status,409);
+ assert.equal((await admin({action:'image',id,revision:1,image:Buffer.from('<svg></svg>').toString('base64')})).status,400);
+ const upload=await admin({action:'image',id,revision:1,image:readFileSync('public/icons/icon-192.png').toString('base64')});
+ assert.equal(upload.status,200);
+ assert.equal((await admin({action:'publish',id,revision:2,estimate:44})).status,403);
+ assert.equal((await admin({action:'publish',id,revision:2,estimate:44,confirm:true})).status,200);
+ assert.equal((await admin({action:'publish',id,revision:2,estimate:44,confirm:true})).status,409);
  await publishCampaignBatch(env,now);assert.equal(sql.prepare('SELECT count(*) n FROM ops_campaign_recipients').get().n,39);
  await publishCampaignBatch(env,now);await publishCampaignBatch(env,now);
  assert.equal(sql.prepare('SELECT count(*) n FROM ops_campaign_recipients').get().n,44);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_records').get().n,0);
  const cards=await (await suggestionsRequest(request('suggestions'),env)).json();
+ const image=await suggestionsRequest(request('suggestions?image='+id),env);
+ assert.equal(image.headers.get('Content-Type'),'image/png');
+ assert.equal(image.headers.get('Cache-Control'),'private, no-store');
  assert.equal(cards.campaigns[0].event.date,'2027-03-21');assert.equal(cards.campaigns[0].users,undefined);
  const body={action:'save',suggestion:id,suggestionAccount:'u00',event:{title:'Customized',date:'2027-03-21',start:'09:00',end:'10:30',category:'personal',notes:'',visibility:'details',shared:false}};
  const first=await (await dataRequest(request('calendar',body),env)).json();
@@ -48,4 +56,26 @@ test('campaign wall times reject DST gaps and folds and retain Tehran date seman
  assert.equal(localInstant('2026-03-08','02:30','America/New_York'),NaN);
  assert.equal(localInstant('2026-11-01','01:30','America/New_York'),NaN);
  assert.equal(localInstant('2026-03-21','00:00','Asia/Tehran'),Date.parse('2026-03-20T20:30Z'));
+});
+
+test('campaign Telegram sends only opted-in linked recipients and suppresses duplicate provider requests',async t=>{
+ const {db,sql}=database();t.after(()=>sql.close());
+ const now=Date.now();
+ const env={APP_ENV:'staging',NOTIFICATIONS_ENABLED:'true',CAMPAIGNS_ENABLED:'true',CAMPAIGN_TELEGRAM_ENABLED:'true',
+  APP_ORIGIN:'https://synthetic.invalid',DB:db,TELEGRAM_BOT_TOKEN:'synthetic-fixture'};
+ const content={type:'general',fa:{title:'Title',message:'Message'},en:{title:'Title',message:'Message'},audience:'all',users:[],channels:['telegram'],action:'',timezone:'UTC'};
+ sql.exec("INSERT INTO mu_users(id,email,name,password,verified) VALUES('u','u@synthetic.invalid','u','dummy',1),('v','v@synthetic.invalid','v','dummy',1);INSERT INTO mu_telegram(user_id,chat_id) VALUES('u','123'),('v','456')");
+ sql.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?)').run('u',JSON.stringify(defaultPreferences));
+ sql.prepare("INSERT INTO ops_campaigns(id,name,content,state,created,updated,publish_at,expires) VALUES('c','Campaign',?,'scheduled',?,?,?,?)")
+  .run(JSON.stringify(content),now,now,now,now+60000);
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  assert.match(String(url),/^https:\/\/api\.telegram\.org\//);
+  assert.equal(JSON.parse(init.body).chat_id,'123');
+  return Response.json({ok:true,result:{message_id:1}});
+ });
+ await publishCampaignBatch(env,now);
+ await sendCampaignTelegram(env,now);
+ await sendCampaignTelegram(env,now);
+ assert.equal(fetch.mock.callCount(),1);
+ assert.deepEqual(sql.prepare('SELECT user_id,telegram_status FROM ops_campaign_recipients').all().map(row=>[row.user_id,row.telegram_status]),[['u','accepted']]);
 });

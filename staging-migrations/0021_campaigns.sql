@@ -27,3 +27,21 @@ CREATE TRIGGER mu_push_enqueue AFTER INSERT ON mu_notices WHEN NEW.push_allowed=
  SELECT NEW.id,d.id,'pending',NEW.created FROM mu_push_devices d JOIN mu_notice_preferences p ON p.user_id=d.user_id
  WHERE d.user_id=NEW.user_id AND json_extract(p.settings,'$.push')=1;
 END;
+
+CREATE TABLE ops_campaign_images(
+ campaign TEXT PRIMARY KEY REFERENCES ops_campaigns(id) ON DELETE CASCADE,
+ mime TEXT NOT NULL CHECK(mime IN ('image/png','image/jpeg','image/webp')),
+ data BLOB NOT NULL CHECK(length(data)<=131072)
+);
+
+ALTER TABLE ops_campaign_recipients ADD COLUMN telegram_status TEXT CHECK(telegram_status IN ('pending','claimed','accepted','failed','ambiguous','skipped'));
+ALTER TABLE ops_campaign_recipients ADD COLUMN telegram_claimed INTEGER;
+CREATE INDEX ops_campaign_telegram_due ON ops_campaign_recipients(telegram_status,telegram_claimed,campaign);
+ALTER TABLE mu_push_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX mu_push_priority_due ON mu_push_jobs(status,priority,next_attempt);
+DROP TRIGGER mu_push_enqueue;
+CREATE TRIGGER mu_push_enqueue AFTER INSERT ON mu_notices WHEN NEW.push_allowed=1 BEGIN
+ INSERT INTO mu_push_jobs(notice,device,status,next_attempt,priority)
+ SELECT NEW.id,d.id,'pending',NEW.created,NEW.campaign IS NOT NULL FROM mu_push_devices d JOIN mu_notice_preferences p ON p.user_id=d.user_id
+ WHERE d.user_id=NEW.user_id AND json_extract(p.settings,'$.push')=1;
+END;

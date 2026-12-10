@@ -79,3 +79,9 @@ Campaign publication and expiration use application-owned controls with a config
 ## Phase 4 verification plan
 
 Run typecheck, baseline lint, full unit suite, both browser suites, dependency audit, built Worker smoke, local migration validation and targeted review. Confirm the branch is based on current Staging before GitHub delivery. Release actions (flags, secrets, remote migrations, merge and deployment) require explicit owner approval.
+
+## Phase 3 milestone 3 and Phase 4 progress
+
+Campaigns now support bounded push, in-app and Telegram channels. Telegram has a separate default-off flag. Image upload reuses the feedback raster validator, strips metadata, and serves the image through a recipient-authorized route. Aggregate views are recorded for visible or opened cards. Provider outcomes and user actions have separate counts. Added tests for DST folds and gaps, validated cover images, mocked Telegram targeting, and explicit in-app browser permissions.
+
+Release and operator steps are in docs/notification-campaign-release.md. Local isolated migration smoke completed with no foreign-key violations. The dependency audit reported eight moderate findings in unchanged dependencies and passed the high severity gate. Latest fetched Staging remained at 31ec4c5. A consistent minified esbuild measurement of the calendar entry was 339,122 bytes before and 371,498 bytes after, or 76,630 and 85,413 bytes with gzip. Full final reruns and remote gate verification are tracked below.

@@ -853,3 +853,15 @@ dialog p {
     height: 13px;
   }
 }
+
+.campaign-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem}
+.campaign-form fieldset,.campaign-form .filters{grid-column:1/-1;min-width:0}
+.campaign-form label{gap:.35rem}
+.campaign-form input:not([type=checkbox]),.campaign-form textarea,.campaign-form select{min-height:44px;width:100%;border:1px solid var(--line);border-radius:.5rem;padding:.5rem}
+.campaign-channels{display:flex;gap:1rem;flex-wrap:wrap}
+.campaign-channels label{display:flex;flex-direction:row;align-items:center}
+.campaign-history button{margin-inline-end:.5rem}
+.campaign-review{width:min(35rem,95vw);max-height:85dvh;overflow:auto}
+.campaign-review p{white-space:pre-wrap;overflow-wrap:anywhere}
+rooz-date-time>button{min-height:44px;padding:.5rem 1rem;margin-block:.25rem}
+@media(max-width:600px){.campaign-form{grid-template-columns:minmax(0,1fr)}}

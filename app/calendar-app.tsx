@@ -156,7 +156,10 @@ export default function CalendarApp(){
   const mobileTabs=navItems.slice(0,-1);
   const bottomItems=cycleEligible?[...mobileTabs,cycleTab]:mobileTabs;
   const desktopItems=cycleEligible?[...navItems.slice(0,-1),cycleTab,navItems[navItems.length-1]]:navItems;
- const navigateTab=(id:string)=>{setPage(id)};
+ const navigateTab=(id:string,source?:string|null)=>{setPage(id);if(source){
+  const row=data?.events.find(event=>event.id===source);
+  if(row){setSelected(row.date);setCursor(parse(row.date));openEvent(row)}
+ }};
  const openContextualErrorReport=(errorCode:string)=>{setContextualFeedback({category:'bug',pageId:page,errorCode});setPage('settings');setSettingsSubpage('report-bug')};
  const gettingAction=!data?.events.length?{label:'اولین رویدادت را بساز',run:()=>openEvent()}:featureOn('tasks')&&!data?.personal_tasks?.length?{label:'اولین کارت را اضافه کن',run:()=>setPage('board')}:featureOn('goals')?{label:'یک هدف هوشمند بساز',run:()=>setPage('goals')}:featureOn('couple')&&!hasPartner?{label:'پارتنرت را دعوت کن',run:()=>setPage('settings')}:{label:'یادآوری‌ها را تنظیم کن',run:()=>setPage('settings')};
  return <PickerCalendar.Provider value={cal}><div className="app-shell"><aside className="sidebar"><a className="brand" href="/" aria-label="روز"><span className="brand-mark"><CalendarDays/></span><strong>روز<span>ROOZ TOGETHER</span></strong></a><p className="brand-caption">{hasPartner?'دو نفر. یک ریتم مشترک.':'روزت را با ریتم خودت بساز.'}</p><button className="primary" onClick={()=>openEvent()}><Plus size={18}/>رویداد جدید</button><nav>{desktopItems.map(n=><button key={n.id} className={page===n.id?'active':''} onClick={()=>setPage(n.id)}><n.icon size={19}/>{n.label}{n.id==='partner'&&hasPartner&&<span className="nav-badge">۲</span>}</button>)}</nav>{hasPartner&&<div className="sidebar-note"><Users size={25}/><h3>کنار هم، حتی در روزهای شلوغ.</h3><p>برای زمان‌های مشترکتان جا باز کنید.</p><span className="tiny-avatars"><i><UserRound size={16}/></i><i><UserRound size={16}/></i></span></div>}<div className="sidebar-profile"><span className="avatar me"><UserRound size={19}/></span><div>{me?.name||'حساب من'}<small><ShieldCheck size={11}/>{hasPartner?'خصوصی · فضای دونفره':'خصوصی · فضای شخصی'}</small></div></div></aside>

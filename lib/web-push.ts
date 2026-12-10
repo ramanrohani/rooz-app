@@ -25,7 +25,7 @@ export async function deviceRequest(req:Request,env:MultiEnv){
    JOIN mu_notices n ON n.id=j.notice JOIN mu_notice_preferences p ON p.user_id=n.user_id
    WHERE d.endpoint_hash=? AND d.session_hash=? AND d.user_id=? AND n.user_id=d.user_id
    AND (n.campaign IS NULL OR EXISTS(SELECT 1 FROM ops_campaigns c WHERE c.id=n.campaign AND c.state IN ('publishing','published','completed')))
-   AND j.status IN ('accepted','claimed','ambiguous') AND n.created>? AND n.hidden=0 AND n.seen IS NULL
+   AND j.status IN ('accepted','claimed','ambiguous') AND j.next_attempt>? AND n.hidden=0 AND n.seen IS NULL
    AND json_extract(p.settings,'$.push')=1 AND (n.category='test' OR EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value=n.category))
    AND (n.space IS NULL OR EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=d.user_id AND s.active=1 AND m.space_id=n.space))
    ORDER BY n.created DESC LIMIT 1`).bind(await digest(endpoint),hash,user.id,Date.now()-900000).first();
@@ -60,25 +60,25 @@ async function authorization(env:MultiEnv,endpoint:string,now:number){
  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(token));
  return 'vapid t='+token+'.'+toBase64Url(new Uint8Array(sig))+', k='+env.VAPID_PUBLIC_KEY;
 }
-type Job={notice:string;device:string;attempts:number;user_id:string;endpoint_enc:string;category:string;created:number;eligible:number;owner_id:string|null};
+type Job={notice:string;device:string;attempts:number;user_id:string;endpoint_enc:string;category:string;created:number;campaign:string|null;eligible:number;owner_id:string|null};
 export async function runWebPush(env:MultiEnv,now:number){
  if(!configured(env))return;
  const db=env.DB;
  await db.prepare("UPDATE mu_push_jobs SET status='ambiguous' WHERE rowid IN (SELECT rowid FROM mu_push_jobs WHERE status='claimed' AND next_attempt<? LIMIT 24)").bind(now).run();
  await db.prepare("DELETE FROM mu_push_devices WHERE id IN (SELECT d.id FROM mu_push_devices d JOIN mu_sessions s ON s.hash=d.session_hash WHERE s.expires<=? ORDER BY s.expires LIMIT 24)").bind(now).run();
- const jobs=await db.prepare(`SELECT j.notice,j.device,j.attempts,d.user_id,d.endpoint_enc,n.category,n.created,r.owner_id,
+ const jobs=await db.prepare(`SELECT j.notice,j.device,j.attempts,d.user_id,d.endpoint_enc,n.category,n.created,n.campaign,r.owner_id,
   (n.user_id=d.user_id AND n.hidden=0 AND n.seen IS NULL AND s.expires>? AND n.expires>? AND COALESCE(a.suspended,0)=0
   AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id IN (d.user_id,r.owner_id))
   AND (n.space IS NULL OR EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces sp ON sp.id=m.space_id WHERE m.space_id=n.space AND m.user_id=n.user_id AND sp.active=1))) AS eligible
   FROM mu_push_jobs j JOIN mu_push_devices d ON d.id=j.device JOIN mu_sessions s ON s.hash=d.session_hash JOIN mu_notices n ON n.id=j.notice
   LEFT JOIN mu_records r ON r.id=n.source LEFT JOIN ops_user_state a ON a.user_id=d.user_id
-  WHERE j.status='pending' AND j.next_attempt<=? ORDER BY j.next_attempt LIMIT 8`).bind(now,now,now).all<Job>();
+  WHERE j.status='pending' AND j.next_attempt<=? ORDER BY j.priority,j.next_attempt LIMIT 8`).bind(now,now,now).all<Job>();
  for(const j of jobs.results){
   const claim=await db.prepare("UPDATE mu_push_jobs SET status='claimed',attempts=attempts+1,next_attempt=? WHERE notice=? AND device=? AND status='pending' AND next_attempt<=?").bind(now+120000,j.notice,j.device,now).run();
   if(!claim.meta.changes)continue;
   const finish=(status:string,next=now)=>db.prepare("UPDATE mu_push_jobs SET status=?,next_attempt=? WHERE notice=? AND device=? AND status='claimed'").bind(status,next,j.notice,j.device).run();
   const p=await noticePreferences(db,j.user_id);
-  if(!j.eligible||!p.push||now-j.created>900000||quietAt(p,now)||(j.category!=='test'&&!p.categories.some(c=>c===j.category))||
+  if(!j.eligible||!p.push||(!j.campaign&&now-j.created>900000)||quietAt(p,now)||(j.category!=='test'&&!p.categories.some(c=>c===j.category))||
    await env.DELETION_ACCESS_GUARD?.(j.user_id)||(j.owner_id&&j.owner_id!==j.user_id&&await env.DELETION_ACCESS_GUARD?.(j.owner_id))){await finish('skipped');continue}
   let attempted=false;
   try{

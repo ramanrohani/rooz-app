@@ -3,7 +3,7 @@ import {appOrigin,type MultiEnv} from './multiuser-auth';
 export const types=['general','individual','scheduled','feature','maintenance','welcome','suggestion','seasonal'] as const;
 type Audience='all'|'selected'|'solo'|'couple'|'recent'|'fa'|'en';
 type Translation={title:string;message:string};
-export type CampaignContent={type:typeof types[number];fa:Translation;en:Translation;audience:Audience;users:string[];channels:('inApp'|'push')[];
+export type CampaignContent={type:typeof types[number];fa:Translation;en:Translation;audience:Audience;users:string[];channels:('inApp'|'push'|'telegram')[];
  action:string;image?:string;timezone:string;event?:{date:string;start:string;end:string;allDay:boolean;color:string;reminder:number;location:string}};
 const text=(v:unknown,max:number)=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x08\x0B-\x1F]/.test(v);
 const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -15,7 +15,7 @@ export function campaignContent(raw:unknown):CampaignContent|null{
  if(!types.includes(v.type)||!v.fa||!v.en||![v.fa,v.en].every(t=>text(t.title,100)&&text(t.message,2000)))return null;
  if(!['all','selected','solo','couple','recent','fa','en'].includes(v.audience)||!Array.isArray(v.users)||
  v.users.length>100||v.users.some(u=>typeof u!=='string'||!id.test(u))||v.audience==='selected'&&!v.users.length||v.type==='individual'&&(v.audience!=='selected'||v.users.length!==1))return null;
- if(!Array.isArray(v.channels)||!v.channels.length||v.channels.length>2||v.channels.some(c=>!['inApp','push'].includes(c)))return null;
+ if(!Array.isArray(v.channels)||!v.channels.length||v.channels.length>3||v.channels.some(c=>!['inApp','push','telegram'].includes(c)))return null;
  if(v.image!==undefined&&!['','/icons/icon-512.png'].includes(v.image))return null;
  if(!['','/?page=calendar','/?page=board','/?page=settings','/?page=goals'].includes(v.action)||!text(v.timezone,64))return null;
  try{new Intl.DateTimeFormat('en',{timeZone:v.timezone})}catch{return null}
@@ -48,10 +48,16 @@ export function audienceFilter(c:CampaignContent,now:number){
   AND (${filter.sql})
   AND (p.settings IS NULL OR EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value=?))
   AND ((? AND COALESCE(json_extract(p.settings,'$.inApp'),1)=1) OR
-       (? AND json_extract(p.settings,'$.push')=1 AND EXISTS(SELECT 1 FROM mu_push_devices d JOIN mu_sessions s ON s.hash=d.session_hash WHERE d.user_id=u.id AND s.expires>?)))`,
-  args:[...filter.args,campaignCategory(c),Number(c.channels.includes('inApp')),Number(c.channels.includes('push')),now]
+       (? AND json_extract(p.settings,'$.push')=1 AND EXISTS(SELECT 1 FROM mu_push_devices d JOIN mu_sessions s ON s.hash=d.session_hash WHERE d.user_id=u.id AND s.expires>?)) OR
+       (? AND json_extract(p.settings,'$.telegram')=1 AND EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=u.id AND t.chat_id IS NOT NULL)))`,
+  args:[...filter.args,campaignCategory(c),Number(c.channels.includes('inApp')),Number(c.channels.includes('push')),now,Number(c.channels.includes('telegram'))]
  };
 }
 export const audienceTables='FROM mu_users u LEFT JOIN ops_user_state a ON a.user_id=u.id LEFT JOIN mu_notice_preferences p ON p.user_id=u.id';
 export const campaignsEnabled=(env:MultiEnv)=>env.APP_ENV==='staging'&&env.NOTIFICATIONS_ENABLED==='true'&&env.CAMPAIGNS_ENABLED==='true';
 export const sameCampaignOrigin=(request:Request,env:MultiEnv)=>request.headers.get('Origin')===appOrigin(env);
+
+export function availableCampaignChannels(c:CampaignContent,env:MultiEnv){
+ return {...c,channels:c.channels.filter(ch=>ch==='inApp'||(ch==='push'?env.WEB_PUSH_ENABLED==='true':
+  env.CAMPAIGN_TELEGRAM_ENABLED==='true'&&!!env.TELEGRAM_BOT_TOKEN))};
+}

@@ -1,3 +1,4 @@
+import {imageResponse} from './campaign-image';
 import {campaignsEnabled,type CampaignContent} from './campaigns';
 import {currentUser,readBody,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 
@@ -5,17 +6,25 @@ export async function suggestionsRequest(req:Request,env:MultiEnv){
  if(!campaignsEnabled(env))return reply({},404);
  const user=await currentUser(req.headers.get('Cookie')||'',env);
  if(!user)return reply({},401);
- if(req.headers.get('X-Rooz-Account')!==user.id)return reply({},409);
+ if(!new URL(req.url).searchParams.get('image')||req.method!=='GET'){
+  if(req.headers.get('X-Rooz-Account')!==user.id)return reply({},409);
+ }
  const {DB:db}=env;
  if(await db.prepare("SELECT 1 FROM ops_user_state WHERE user_id=? AND suspended=1").bind(user.id).first())return reply({},403);
  if(req.method==='GET'){
-  const {results}=await db.prepare(`SELECT c.id,c.content,c.expires,r.notice FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
+  const image=new URL(req.url).searchParams.get('image');
+  if(image)return imageResponse(await db.prepare(`SELECT i.mime,i.data FROM ops_campaign_images i JOIN ops_campaigns c ON c.id=i.campaign
+   JOIN ops_campaign_recipients r ON r.campaign=c.id JOIN mu_notices n ON n.id=r.notice
+   WHERE i.campaign=? AND r.user_id=? AND r.state='offered' AND n.in_app=1 AND n.hidden=0 AND c.expires>?
+   AND c.state IN ('publishing','published','completed')`).bind(image,user.id,Date.now()).first<{mime:string;data:ArrayBuffer}>());
+
+  const {results}=await db.prepare(`SELECT c.id,c.content,c.expires,r.notice,EXISTS(SELECT 1 FROM ops_campaign_images i WHERE i.campaign=c.id) AS hasImage FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
    JOIN mu_notices n ON n.id=r.notice AND n.in_app=1 AND n.hidden=0
    WHERE r.user_id=? AND r.state='offered' AND c.state IN ('publishing','published','completed') AND c.expires>?
-   ORDER BY n.created DESC LIMIT 25`).bind(user.id,Date.now()).all<{id:string;content:string;expires:number;notice:string}>();
-  return reply({campaigns:results.map(({id,content,expires,notice})=>{
+   ORDER BY n.created DESC LIMIT 25`).bind(user.id,Date.now()).all<{id:string;content:string;expires:number;notice:string;hasImage:number}>();
+  return reply({campaigns:results.map(({id,content,expires,notice,hasImage})=>{
    const {fa,en,action,event,image}=JSON.parse(content) as CampaignContent;
-   return {id,fa,en,action,event,image,expires,notice};
+   return {id,fa,en,action,event,image:hasImage?'/api/suggestions?image='+encodeURIComponent(id):image,expires,notice};
   })});
  }
  if(req.method!=='POST'||req.headers.get('Origin')!==appOrigin(env))return reply({},403);

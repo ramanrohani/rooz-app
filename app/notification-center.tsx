@@ -5,14 +5,14 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {TimePicker} from './pickers';
 import type {NoticePreferences,NoticeCategory} from '../lib/notifications';
 
-type Notice={id:string;category:NoticeCategory|'test';created:number;seen:number|null};
+type Notice={id:string;category:NoticeCategory|'test';created:number;seen:number|null;source?:string|null};
 type Inbox={history:Notice[];unread:number;preferences:NoticePreferences};
 const names:Record<Notice['category'],[string,string]>={
  events:['رویداد تقویم','Calendar event'],tasks:['یادآوری کار','Task reminder'],goals:['جلسهٔ هدف','Goal session'],
  couple:['فعالیت مشترک','Couple activity'],anniversaries:['مناسبت','Special date'],cycle:['یادآوری خصوصی','Private reminder'],
  summaries:['خلاصه','Summary'],announcements:['اطلاعیه','Announcement'],suggestions:['پیشنهاد رویداد','Suggested event'],test:['اعلان آزمایشی','Test notification']
 };
-export default function NotificationCenter({account,navigate,children}:{account:string;navigate:(page:string)=>void;children?:ReactNode}){
+export default function NotificationCenter({account,navigate,children}:{account:string;navigate:(page:string,source?:string|null)=>void;children?:ReactNode}){
  const en=typeof document!=='undefined'&&document.documentElement.lang.startsWith('en');
  const t=(fa:string,eng:string)=>en?eng:fa,locale=en?'en':'fa';
  const [inbox,setInbox]=useState<Inbox|null>(null),[open,setOpen]=useState(false),[settings,setSettings]=useState(false);
@@ -50,6 +50,11 @@ export default function NotificationCenter({account,navigate,children}:{account:
   navigator.serviceWorker?.addEventListener('message',onMessage);
   return ()=>navigator.serviceWorker?.removeEventListener('message',onMessage);
  },[reload]);
+ useEffect(()=>{
+  if(!open)return;
+  const interval=window.setInterval(()=>{if(document.visibilityState==='visible')void reload()},60000);
+  return ()=>window.clearInterval(interval);
+ },[open,reload]);
  useEffect(()=>{if(!open)return;dialog.current?.showModal();const opener=trigger.current;const old=document.body.style.overflow;document.body.style.overflow='hidden';return ()=>{document.body.style.overflow=old;opener?.focus({preventScroll:true})}},[open]);
  async function act(action:string,extra:Record<string,unknown>={}){
   if(pending)return false;setPending(true);
@@ -80,12 +85,12 @@ export default function NotificationCenter({account,navigate,children}:{account:
  <label>{t('زمان پیش‌فرض یادآوری رویداد','Default event reminder')}<select value={editing.defaultMinutes} onChange={e=>setEditing({...editing,defaultMinutes:Number(e.target.value)})}>
  {[0,5,10,15,30,60,1440].map(n=><option key={n} value={n}>{n?n.toLocaleString(locale)+' '+t('دقیقه قبل','minutes before'):t('زمان رویداد','At event time')}</option>)}</select></label>
  <fieldset><legend>{t('ساعت سکوت','Quiet hours')}</legend><TimePicker label={t('شروع','Start')} value={editing.quietStart} onChange={quietStart=>setEditing({...editing,quietStart})}/><TimePicker label={t('پایان','End')} value={editing.quietEnd} onChange={quietEnd=>setEditing({...editing,quietEnd})}/></fieldset>
- <PushSettings account={account} en={en} enabled={editing.push} changeEnabled={push=>setEditing({...editing,push})} onRegistered={async()=>{const preferences={...editing,push:true};if(!await act('preferences',{preferences}))throw Error();setEditing(preferences)}}/><button className="primary" disabled={pending}>{t('ذخیره','Save')}</button><button type="button" disabled={pending||!inbox.preferences.inApp} onClick={()=>void act('test')}>{t('اعلان آزمایشی','Test notification')}</button></form>:<>
+ <PushSettings account={account} en={en} enabled={editing.push} changeEnabled={push=>setEditing({...editing,push})} onRegistered={async()=>{const preferences={...editing,push:true};if(!await act('preferences',{preferences}))throw Error();setEditing(preferences)}}/><button className="primary" disabled={pending}>{t('ذخیره','Save')}</button><button type="button" disabled={pending||(!inbox.preferences.inApp&&!inbox.preferences.push)} onClick={()=>void act('test')}>{t('اعلان آزمایشی','Test notification')}</button></form>:<>
  {!!inbox.history.length&&<div className="choice-row"><button disabled={pending||!inbox.unread} onClick={()=>void act('readAll')}>{t('خواندن همه','Mark all read')}</button><button disabled={pending} onClick={()=>setClear(true)}>{t('پاک کردن تاریخچه','Clear history')}</button></div>}
  {clear&&<div><p>{t('همهٔ اعلان‌ها پاک شوند؟','Clear all notifications?')}</p><button disabled={pending} onClick={async()=>{if(await act('clear'))setClear(false)}}>{t('تأیید','Confirm')}</button><button onClick={()=>setClear(false)}>{t('انصراف','Cancel')}</button></div>}
  {children}{!groups.size&&<p>{t('هنوز اعلانی نداری.','No notifications yet.')}</p>}
  {Array.from(groups,([title,items])=><section key={title}><h3>{title}</h3>{items.map(item=><div className="notice-row" key={item.id}><span>{new Intl.DateTimeFormat(locale,{timeZone:inbox.preferences.timezone,timeStyle:'short'}).format(item.created)} · {item.seen?t('خوانده‌شده','Read'):t('جدید','Unread')}</span>
- {(['tasks','events','goals','couple','anniversaries','cycle'].includes(item.category))&&<button onClick={async()=>{if(await act('read',{id:item.id})){setOpen(false);navigate(({tasks:'board',events:'calendar',goals:'goals',couple:'partner',anniversaries:'board',cycle:'cycle'} as Partial<Record<Notice['category'],string>>)[item.category]||'today')}}}>{t('مشاهده','Open')}</button>}
+ {(['tasks','events','goals','couple','anniversaries','cycle'].includes(item.category))&&<button onClick={async()=>{if(await act('read',{id:item.id})){setOpen(false);navigate(({tasks:'board',events:'calendar',goals:'goals',couple:'partner',anniversaries:'board',cycle:'cycle'} as Partial<Record<Notice['category'],string>>)[item.category]||'today',item.source)}}}>{t('مشاهده','Open')}</button>}
  {!item.seen&&<button aria-label={t('خواندم','Mark read')} disabled={pending} onClick={()=>void act('read',{id:item.id})}><Check/></button>}
  <button aria-label={t('حذف','Delete')} disabled={pending} onClick={()=>void act('delete',{id:item.id})}><Trash2/></button></div>)}</section>)}</>}</>}</dialog>}</>
 }

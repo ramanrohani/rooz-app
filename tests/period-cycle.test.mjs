@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','onboarding','appearance','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
+ for(const name of ['calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }

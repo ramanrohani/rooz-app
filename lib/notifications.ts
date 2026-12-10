@@ -37,7 +37,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
  const now=Date.now();
  if(req.method==='GET'){
   const [history,count,preferences]=await Promise.all([
-   env.DB.prepare('SELECT n.id,n.category,n.created,n.seen FROM mu_notices n WHERE '+visible+' ORDER BY n.created DESC,n.id LIMIT 100').bind(user.id,now).all(),
+   env.DB.prepare("SELECT n.id,n.category,n.created,n.seen,CASE WHEN n.category IN ('events','couple') THEN n.source END AS source FROM mu_notices n WHERE "+visible+' ORDER BY n.created DESC,n.id LIMIT 100').bind(user.id,now).all(),
    env.DB.prepare('SELECT COUNT(*) AS count FROM mu_notices n WHERE '+visible+' AND seen IS NULL').bind(user.id,now).first<{count:number}>(),
    noticePreferences(env.DB,user.id)
   ]);
@@ -52,8 +52,10 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
   await env.DB.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings,next_digest_check=0').bind(user.id,JSON.stringify(preferences)).run();
  }else if(body?.action==='test'){
   if(!await rateLimit(env,'notice-test:'+user.id,3,60000))return reply({},429);
-  if(!(await noticePreferences(env.DB,user.id)).inApp)return reply({},409);
-  await env.DB.prepare("INSERT INTO mu_notices(id,user_id,category,created,expires) VALUES(?,?,'test',?,?)").bind(crypto.randomUUID(),user.id,now,now+86400000).run();
+  const preferences=await noticePreferences(env.DB,user.id);
+  if(!preferences.inApp&&!(preferences.push&&env.WEB_PUSH_ENABLED==='true'))return reply({},409);
+  await env.DB.prepare("INSERT INTO mu_notices(id,user_id,category,created,expires,in_app) VALUES(?,?,'test',?,?,?)")
+   .bind(crypto.randomUUID(),user.id,now,now+86400000,Number(preferences.inApp)).run();
  }else if(['read','delete','readAll','clear'].includes(body?.action)){
   const single=body.action==='read'||body.action==='delete';
   if(single&&(typeof body.id!=='string'||body.id.length>128))return reply({},400);

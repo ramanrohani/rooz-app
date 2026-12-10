@@ -38,6 +38,9 @@ function telegramConnectionFailure(error:unknown){
  return reply({error:'تلگرام پاسخ مورد انتظار را نداد؛ کمی بعد دوباره تلاش کن.',code:'TELEGRAM_API_ERROR'},502);
 }
 const errorCode=(error:unknown)=>error instanceof Error&&error.message==='TELEGRAM_POLL_CONFLICT'?409:error instanceof Error&&/^TELEGRAM_API_\d{3}$/.test(error.message)?Number(error.message.slice(-3)):500;
+export function sendTelegramCampaign(env:MultiEnv,chat_id:string,text:string){
+ return call(env,'sendMessage',{chat_id,text,link_preview_options:{is_disabled:true}});
+}
 async function call<T=unknown>(env:MultiEnv,method:string,body:unknown){
  const startedAt=Date.now();let code=0;
  let stage='request_setup',httpStatus:number|null=null;

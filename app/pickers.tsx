@@ -44,7 +44,7 @@ function Picker({kind,...field}:Field & {kind:'date'|'time'}){
  const valid=(v:string)=>(!date||!field.isDateDisabled?.(v))&&(!field.min||v>=field.min)&&(!field.max||v<=field.max);
  function stage(v:string){setDraft(v);if(date&&v)setCursor(parse(v))}
  const trigger=<button type="button" className="outline-button rooz-picker-trigger" aria-label={field['aria-label']} disabled={field.disabled} aria-haspopup="dialog" aria-expanded={open}
- onClick={e=>{e.currentTarget.focus({preventScroll:true});stage(field.value);if(!field.value)setCursor(parse(localDay));setOpen(true)}}>{field.label&&field.label+' · '}{field.value?(date?format(parse(field.value),{year:'numeric',month:'long',day:'numeric'}):field.value.replace(/\d/g,d=>Number(d).toLocaleString(locale))):label}</button>;
+ onClick={e=>{e.currentTarget.focus({preventScroll:true});stage(field.value);if(!field.value)setCursor(parse(localDay));setOpen(true)}}>{field.value&&field.label&&field.label+' · '}{field.value?(date?format(parse(field.value),{year:'numeric',month:'long',day:'numeric'}):field.value.replace(/\d/g,d=>Number(d).toLocaleString(locale))):label}</button>;
  if(!open)return trigger;
  const first=startMonth(cursor,cal),next=startMonth(add(first,32),cal),begin=startWeek(first);
  const yearStart=calendarYearStart(first,cal),current=parts(first,cal);

@@ -9,15 +9,29 @@ function picker(label,stamp,zone){
 }
 const stamp=picker=>localInstant(picker.dataset.date,picker.dataset.time,picker.dataset.zone);
 const option=(items,value)=>select(items.map(v=>Array.isArray(v)?v:[v,v]),value);
+const types=[
+ ['general',t('اطلاعیه عمومی','General announcement')],['individual',t('پیام فردی','Individual message')],
+ ['scheduled',t('اطلاعیه زمان‌بندی‌شده','Scheduled announcement')],['feature',t('قابلیت جدید','Feature announcement')],
+ ['maintenance',t('نگهداری','Maintenance')],['welcome',t('خوش‌آمدگویی','Welcome message')],
+ ['suggestion',t('رویداد پیشنهادی','Suggested event')],['seasonal',t('مناسبت','Seasonal campaign')]
+];
+const audiences=[
+ ['all',t('همهٔ کاربران واجد شرایط','All eligible users')],['selected',t('کاربران انتخاب‌شده','Selected users')],
+ ['solo',t('حالت شخصی','Solo Mode')],['couple',t('حالت دونفره','Couple Mode')],['recent',t('ثبت‌نام‌های اخیر','Recently registered')],
+ ['fa',t('فارسی','Persian')],['en',t('انگلیسی','English')]
+];
+const states={draft:t('پیش‌نویس','Draft'),scheduled:t('زمان‌بندی‌شده','Scheduled'),publishing:t('در حال انتشار','Publishing'),
+ published:t('منتشرشده','Published'),completed:t('پایان‌یافته','Completed'),cancelled:t('لغوشده','Cancelled'),
+ expired:t('منقضی‌شده','Expired'),failed:t('ناموفق','Failed')};
 export async function campaignsView(root,params,refresh){
  const data=await api('campaigns');
  const selected=data.campaigns.find(c=>c.id===params.get('id'));
  const content=selected?.content||blank,event=content.event||template;
  const status=el('p',{role:'status'}),problem=error=>{status.textContent=error.message};
- root.replaceChildren(el('h1',{},t('مرکز ارتباط با کاربران','Campaign Center')),status);
- const history=el('section',{class:'frame'},el('h2',{},t('کارزارها','Campaigns')));
+ root.replaceChildren(el('header',{class:'page-head'},el('h1',{},t('مرکز ارتباط با کاربران','Campaign Center'))),status);
+ const history=el('section',{class:'frame campaign-history'},el('h2',{},t('کارزارها','Campaigns')));
  for(const row of data.campaigns){
-  history.append(button(row.name+' · '+row.state,()=>refresh(new URLSearchParams({id:row.id}))));
+  history.append(button(row.name+' · '+states[row.state],()=>refresh(new URLSearchParams({id:row.id}))));
  }
  root.append(history);
  if(selected){
@@ -28,7 +42,7 @@ export async function campaignsView(root,params,refresh){
    const result=await api('campaigns',{action:'analytics',id:selected.id});
    const labels={recipients:t('گیرندگان','Recipients'),views:t('بازدیدها','In-app views'),accepted:t('پذیرفته‌شده','Accepted'),dismissed:t('رد شده','Dismissed'),in_app:t('اعلان های درون برنامه','In-app notices')};
    status.replaceChildren(...Object.entries(result.metrics).map(([k,v])=>el('span',{},labels[k]+' '+v+' · ')),
-    ...result.providers.map(p=>el('span',{},p.status+' '+p.requests+' · ')));
+    ...result.providers.map(p=>el('span',{},'Push '+p.status+' '+p.requests+' · ')),...result.telegram.map(p=>el('span',{},'Telegram '+p.status+' '+p.requests+' · ')));
   }catch(e){problem(e)}}));
   for(const [action,enabled,label] of [
    ['cancel',data.cancel&&['scheduled','publishing','published','completed'].includes(selected.state),t('توقف ارسال','Stop unsent delivery')],
@@ -37,8 +51,8 @@ export async function campaignsView(root,params,refresh){
   ])if(enabled)actions.append(button(label,()=>void sensitive(label,selected.name,()=>run(action,{confirm:true}))));
   if(data.publish&&selected.state==='draft')actions.append(button(t('پیش‌نمایش و انتشار','Review and publish'),async()=>{try{
    const preview=await api('campaigns',{action:'preview',content});
-   const box=el('dialog',{'aria-label':t('تأیید انتشار','Confirm publication')},
-    el('h2',{},selected.name),content.image?el('img',{src:content.image,width:64,height:64,alt:''}):null,el('p',{},t('گیرندگان برآورد شده','Estimated recipients')+' '+preview.estimate),
+   const box=el('dialog',{class:'campaign-review','aria-label':t('تأیید انتشار','Confirm publication')},
+    el('h2',{},selected.name),(selected.hasImage||content.image)?el('img',{src:selected.hasImage?'/api/admin/campaigns?image='+encodeURIComponent(selected.id):content.image,width:64,height:64,alt:''}):null,el('p',{},t('گیرندگان برآورد شده','Estimated recipients')+' '+preview.estimate),
     el('p',{},preview.content.channels.join(', ')+' · '+new Date(selected.publish_at).toISOString()),
     el('h3',{},content.fa.title),el('p',{},content.fa.message),el('h3',{},content.en.title),el('p',{},content.en.message));
    box.append(button(t('انصراف','Cancel'),()=>box.close()),button(t('تأیید و انتشار','Confirm publication'),async()=>{
@@ -55,10 +69,10 @@ export async function campaignsView(root,params,refresh){
  const name=control('input',selected?.name,{maxlength:100,required:''});
  const faTitle=control('input',content.fa.title,{maxlength:100,required:''}),enTitle=control('input',content.en.title,{maxlength:100,required:''});
  const faBody=control('textarea',content.fa.message,{maxlength:2000,required:''}),enBody=control('textarea',content.en.message,{maxlength:2000,required:''});
- const type=option(['general','individual','scheduled','feature','maintenance','welcome','suggestion','seasonal'],content.type);
- const audience=option(['all','selected','solo','couple','recent','fa','en'],content.audience);
+ const type=option(types,content.type);
+ const audience=option(audiences,content.audience);
  const users=control('input',content.users.join(', '),{maxlength:5000,dir:'ltr'});
- const inApp=el('input',{type:'checkbox'}),push=el('input',{type:'checkbox'});inApp.checked=content.channels.includes('inApp');push.checked=content.channels.includes('push');
+ const inApp=el('input',{type:'checkbox'}),push=el('input',{type:'checkbox'});const telegram=el('input',{type:'checkbox'});telegram.checked=content.channels.includes('telegram');inApp.checked=content.channels.includes('inApp');push.checked=content.channels.includes('push');
  const link=option([['',t('بدون پیوند','No link')],'/?page=calendar','/?page=board','/?page=settings','/?page=goals'],content.action);
  const timezone=option([...new Set(['UTC','Asia/Tehran',Intl.DateTimeFormat().resolvedOptions().timeZone,content.timezone])],content.timezone);
  const schedule=el('div',{class:'filters'});
@@ -85,18 +99,35 @@ export async function campaignsView(root,params,refresh){
  const eventFields=el('fieldset',{},el('legend',{},t('رویداد پیشنهادی','Suggested event')),eventDate,eventEnd,field(t('تمام روز','All day'),allDay),
   field(t('رنگ','Color'),color),field(t('دقیقه یادآوری','Reminder minutes'),reminder),field(t('مکان','Location'),loc));
  const toggle=()=>{eventFields.hidden=type.value!=='suggestion'};type.addEventListener('change',toggle);toggle();
- const form=el('form',{class:'frame'},field(t('نام','Campaign name'),name),field(t('نوع','Type'),type),
+ const upload=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp'});
+ async function saveImage(data){
+  try{await api('campaigns',{action:'image',id:selected.id,revision:selected.revision,image:data});refresh(new URLSearchParams({id:selected.id}))}catch(e){problem(e)}
+ }
+ upload.addEventListener('change',async()=>{
+  const file=upload.files?.[0];if(!file)return;
+  if(file.size>131072){problem(Error(t('حداکثر حجم تصویر ۱۲۸ کیبی‌بایت است.','Maximum image size is 128 KiB.')));return}
+  const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+  for(const byte of bytes)binary+=String.fromCharCode(byte);
+  await saveImage(btoa(binary));
+ });
+ if(selected){
+  const cover=el('section',{class:'frame'},field(t('بارگذاری تصویر','Upload cover image'),upload));
+  if(selected.hasImage)cover.append(el('img',{src:'/api/admin/campaigns?image='+encodeURIComponent(selected.id),width:64,height:64,alt:''}),
+   button(t('حذف تصویر','Remove image'),()=>void saveImage(null)));
+  root.append(cover);
+ }
+ const form=el('form',{class:'frame campaign-form'},field(t('نام','Campaign name'),name),field(t('نوع','Type'),type),
   field(t('عنوان فارسی','Persian title'),faTitle),field(t('پیام فارسی','Persian message'),faBody),
   field(t('عنوان انگلیسی','English title'),enTitle),field(t('پیام انگلیسی','English message'),enBody),
   field(t('مخاطبان','Audience'),audience),field(t('شناسهٔ کاربران (با ویرگول)','User IDs (comma separated)'),users),
-  field(t('داخل برنامه','In app'),inApp),field(t('اعلان دستگاه','Web Push'),push),field(t('پیوند','Action link'),link),field(t('تصویر','Image'),image),field(t('منطقهٔ زمانی','Publication time zone'),timezone),schedule,eventFields,
+  field(t('داخل برنامه','In app'),inApp),field(t('اعلان دستگاه','Web Push'),push),field('Telegram',telegram),field(t('پیوند','Action link'),link),field(t('تصویر','Image'),image),field(t('منطقهٔ زمانی','Publication time zone'),timezone),schedule,eventFields,
   el('button',{class:'primary',type:'submit'},t('ذخیره پیش‌نویس','Save draft')));
  form.addEventListener('submit',async e=>{
   e.preventDefault();
   try{
    if(type.value==='suggestion'&&!allDay.checked&&eventDate.dataset.date!==eventEnd.dataset.date)throw Error(t('شروع و پایان باید در یک روز باشند.','Choose the same day for start and end.'));
    const draft={type:type.value,fa:{title:faTitle.value,message:faBody.value},en:{title:enTitle.value,message:enBody.value},
-    audience:audience.value,users:users.value.split(',').map(s=>s.trim()).filter(Boolean),channels:[...(inApp.checked?['inApp']:[]),...(push.checked?['push']:[])],
+    audience:audience.value,users:users.value.split(',').map(s=>s.trim()).filter(Boolean),channels:[...(inApp.checked?['inApp']:[]),...(push.checked?['push']:[]),...(telegram.checked?['telegram']:[])],
     timezone:timezone.value,image:image.value,action:link.value,event:{date:eventDate.dataset.date,start:eventDate.dataset.time,end:eventEnd.dataset.time,allDay:allDay.checked,color:color.value,reminder:Number(reminder.value),location:loc.value}};
    if(!Number.isFinite(stamp(from))||!Number.isFinite(stamp(until)))throw Error(t('زمان انتخاب‌شده در این منطقه معتبر یا یکتا نیست.','Choose an unambiguous date and time in this time zone.'));
    const saved=await api('campaigns',{action:'save',id:selected?.id,revision:selected?.revision,name:name.value,content:draft,publishAt:stamp(from),expires:stamp(until)});

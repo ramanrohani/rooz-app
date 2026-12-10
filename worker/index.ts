@@ -1,3 +1,4 @@
+import {sendCampaignTelegram} from '../lib/campaign-telegram';
 import {suggestionsRequest} from '../lib/suggestions';
 import {publishCampaignBatch} from '../lib/campaign-delivery';
 import {insertPersonalDigests} from '../lib/notice-digests';
@@ -48,6 +49,7 @@ const worker = {
       await insertPersonalDigests(guarded,event.scheduledTime);
       await runWebPush(guarded,event.scheduledTime);
       await publishCampaignBatch(guarded,event.scheduledTime);
+      await sendCampaignTelegram({...guarded,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId)},event.scheduledTime);
      })().catch(()=>recordStagingFailure('notifications_job_failed')));
     }
     const minute=Math.floor(event.scheduledTime/60000);
