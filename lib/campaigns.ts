@@ -4,7 +4,7 @@ export const types=['general','individual','scheduled','feature','maintenance','
 type Audience='all'|'selected'|'solo'|'couple'|'recent'|'fa'|'en';
 type Translation={title:string;message:string};
 export type CampaignContent={type:typeof types[number];fa:Translation;en:Translation;audience:Audience;users:string[];channels:('inApp'|'push')[];
- action:string;timezone:string;event?:{date:string;start:string;end:string;allDay:boolean;color:string;reminder:number;location:string}};
+ action:string;image?:string;timezone:string;event?:{date:string;start:string;end:string;allDay:boolean;color:string;reminder:number;location:string}};
 const text=(v:unknown,max:number)=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x08\x0B-\x1F]/.test(v);
 const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const id=/^[\w-]{1,128}$/;
@@ -16,6 +16,7 @@ export function campaignContent(raw:unknown):CampaignContent|null{
  if(!['all','selected','solo','couple','recent','fa','en'].includes(v.audience)||!Array.isArray(v.users)||
  v.users.length>100||v.users.some(u=>typeof u!=='string'||!id.test(u))||v.audience==='selected'&&!v.users.length||v.type==='individual'&&(v.audience!=='selected'||v.users.length!==1))return null;
  if(!Array.isArray(v.channels)||!v.channels.length||v.channels.length>2||v.channels.some(c=>!['inApp','push'].includes(c)))return null;
+ if(v.image!==undefined&&!['','/icons/icon-512.png'].includes(v.image))return null;
  if(!['','/?page=calendar','/?page=board','/?page=settings','/?page=goals'].includes(v.action)||!text(v.timezone,64))return null;
  try{new Intl.DateTimeFormat('en',{timeZone:v.timezone})}catch{return null}
  let event:CampaignContent['event'];
@@ -28,7 +29,7 @@ export function campaignContent(raw:unknown):CampaignContent|null{
   event={date:e.date,start:e.allDay?'00:00':e.start,end:e.allDay?'23:59':e.end,allDay:e.allDay,color:e.color.toLowerCase(),reminder:e.reminder,location:e.location};
  }
  return {type:v.type,fa:{title:v.fa.title.trim(),message:v.fa.message.trim()},en:{title:v.en.title.trim(),message:v.en.message.trim()},
-  audience:v.audience,users:v.audience==='selected'?[...new Set(v.users)]:[],channels:[...new Set(v.channels)],action:v.action,timezone:v.timezone,...(event?{event}:{})};
+  audience:v.audience,users:v.audience==='selected'?[...new Set(v.users)]:[],channels:[...new Set(v.channels)],action:v.action,image:v.image||'',timezone:v.timezone,...(event?{event}:{})};
 }
 
 export const campaignCategory=(c:CampaignContent)=>c.type==='suggestion'?'suggestions':'announcements';

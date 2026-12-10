@@ -71,3 +71,11 @@ Migration 0021 adds campaigns, recipient state and notice attribution. An existi
 Campaign Center extends the bilingual operations console. Published suggestions appear in the inbox and at the end of the dashboard. Accept uses the ordinary calendar validation, membership, collision and sync path. A single D1 batch writes both the calendar event and acceptance receipt. Existing accepted events survive cancellation. Synthetic fixtures passed for a 45-account audience, suspension, reviewed publication, duplicate publication, batch continuation, explicit acceptance and cancellation.
 
 Next improve campaign composer scheduling time zones, safe images, engagement accounting and provider behavior. Add admin browser tests, campaign lifecycle and acceptance races before the final integrated verification pass. Existing runtime flags remain unset.
+
+## Phase 3 milestone 2
+
+Campaign publication and expiration use application-owned controls with a configurable time zone. The conversion rejects nonexistent or ambiguous wall times. Campaign images currently use the allowlisted Roozama illustration, and the composer uses the existing reauthentication prompt. Cancellation gates unsent push requests without an unbounded update. The Chromium admin route fixture saved and previewed a synthetic draft. The local backend phase tests passed.
+
+## Phase 4 verification plan
+
+Run typecheck, baseline lint, full unit suite, both browser suites, dependency audit, built Worker smoke, local migration validation and targeted review. Confirm the branch is based on current Staging before GitHub delivery. Release actions (flags, secrets, remote migrations, merge and deployment) require explicit owner approval.

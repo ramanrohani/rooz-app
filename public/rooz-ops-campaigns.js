@@ -1,13 +1,13 @@
-import {api,t,el,field,button,announce,select} from './rooz-ops-common.js';
-import './rooz-admin-picker.js';
+import {api,t,el,field,button,announce,select,sensitive} from './rooz-ops-common.js';
+import {localInstant,zonedFields} from './rooz-admin-picker.js';
 
-const blank={type:'general',audience:'all',users:[],channels:['inApp'],action:'',timezone:'UTC',fa:{title:'',message:''},en:{title:'',message:''}};
+const blank={type:'general',audience:'all',users:[],channels:['inApp'],action:'',image:'',timezone:'UTC',fa:{title:'',message:''},en:{title:'',message:''}};
 const template={date:'',start:'09:00',end:'10:00',allDay:false,color:'#baa6da',reminder:15,location:''};
-function picker(label,stamp){
- const instant=new Date(stamp).toISOString();
- return el('rooz-date-time',{'data-label':label,'data-date':instant.slice(0,10),'data-time':instant.slice(11,16)});
+function picker(label,stamp,zone){
+ const f=zonedFields(stamp,zone);
+ return el('rooz-date-time',{'data-label':label,'data-zone':zone,'data-date':f.year+'-'+f.month+'-'+f.day,'data-time':f.hour+':'+f.minute});
 }
-const stamp=picker=>Date.parse(picker.dataset.date+'T'+picker.dataset.time+'Z');
+const stamp=picker=>localInstant(picker.dataset.date,picker.dataset.time,picker.dataset.zone);
 const option=(items,value)=>select(items.map(v=>Array.isArray(v)?v:[v,v]),value);
 export async function campaignsView(root,params,refresh){
  const data=await api('campaigns');
@@ -31,20 +31,20 @@ export async function campaignsView(root,params,refresh){
     ...result.providers.map(p=>el('span',{},p.status+' '+p.requests+' · ')));
   }catch(e){problem(e)}}));
   for(const [action,enabled,label] of [
-   ['cancel',data.cancel&&['scheduled','publishing','published'].includes(selected.state),t('توقف ارسال','Stop unsent delivery')],
+   ['cancel',data.cancel&&['scheduled','publishing','published','completed'].includes(selected.state),t('توقف ارسال','Stop unsent delivery')],
    ['archive',data.cancel&&['published','completed','cancelled','expired','failed'].includes(selected.state),t('بایگانی','Archive')],
    ['test',data.publish&&selected.state==='draft',t('ارسال به حساب آزمایشی','Send to configured test account')]
-  ])if(enabled)actions.append(button(label,()=>{if(confirm(label+'?'))void run(action,{confirm:true}).catch(problem)}));
+  ])if(enabled)actions.append(button(label,()=>void sensitive(label,selected.name,()=>run(action,{confirm:true}))));
   if(data.publish&&selected.state==='draft')actions.append(button(t('پیش‌نمایش و انتشار','Review and publish'),async()=>{try{
    const preview=await api('campaigns',{action:'preview',content});
    const box=el('dialog',{'aria-label':t('تأیید انتشار','Confirm publication')},
-    el('h2',{},selected.name),el('p',{},t('گیرندگان برآورد شده','Estimated recipients')+' '+preview.estimate),
+    el('h2',{},selected.name),content.image?el('img',{src:content.image,width:64,height:64,alt:''}):null,el('p',{},t('گیرندگان برآورد شده','Estimated recipients')+' '+preview.estimate),
     el('p',{},preview.content.channels.join(', ')+' · '+new Date(selected.publish_at).toISOString()),
     el('h3',{},content.fa.title),el('p',{},content.fa.message),el('h3',{},content.en.title),el('p',{},content.en.message));
    box.append(button(t('انصراف','Cancel'),()=>box.close()),button(t('تأیید و انتشار','Confirm publication'),async()=>{
-    try{await run('publish',{confirm:true,estimate:preview.estimate});box.close()}catch(e){problem(e);box.close()}
+    box.close();await sensitive(t('تأیید انتشار','Confirm publication'),selected.name,()=>run('publish',{confirm:true,estimate:preview.estimate}));
    },'primary'));
-   box.addEventListener('close',()=>box.remove(),{once:true});root.append(box);box.showModal();
+   box.addEventListener('close',()=>box.remove(),{once:true});document.body.append(box);box.showModal();
   }catch(e){problem(e)}}));
   root.append(actions);
  }
@@ -60,8 +60,22 @@ export async function campaignsView(root,params,refresh){
  const users=control('input',content.users.join(', '),{maxlength:5000,dir:'ltr'});
  const inApp=el('input',{type:'checkbox'}),push=el('input',{type:'checkbox'});inApp.checked=content.channels.includes('inApp');push.checked=content.channels.includes('push');
  const link=option([['',t('بدون پیوند','No link')],'/?page=calendar','/?page=board','/?page=settings','/?page=goals'],content.action);
- const from=picker(t('انتشار (UTC)','Publication (UTC)'),selected?.publish_at??Date.now());
- const until=picker(t('انقضا (UTC)','Expiration (UTC)'),selected?.expires??Date.now()+604800000);
+ const timezone=option([...new Set(['UTC','Asia/Tehran',Intl.DateTimeFormat().resolvedOptions().timeZone,content.timezone])],content.timezone);
+ const schedule=el('div',{class:'filters'});
+ let from,until;
+ const init=(start,end)=>{
+  from=picker(t('انتشار','Publication'),start,timezone.value);
+  until=picker(t('انقضا','Expiration'),end,timezone.value);
+  schedule.replaceChildren(from,until);
+ };
+ init(selected?.publish_at??Date.now(),selected?.expires??Date.now()+604800000);
+ timezone.addEventListener('change',()=>{
+  let start=stamp(from),end=stamp(until);
+  if(!Number.isFinite(start))start=Date.now();
+  if(!Number.isFinite(end))end=start+604800000;
+  init(start,end);
+ });
+ const image=option([['',t('بدون تصویر','No image')],['/icons/icon-512.png',t('نشان روزاما','Roozama illustration')]],content.image||'');
  const eventDate=el('rooz-date-time',{'data-label':t('تاریخ و شروع (تهران)','Event date and start (Tehran)'),'data-date':event.date,'data-time':event.start,'data-zone':'Asia/Tehran'});
  const eventEnd=el('rooz-date-time',{'data-label':t('تاریخ و پایان (تهران)','Event date and end (Tehran)'),'data-date':event.date,'data-time':event.end,'data-zone':'Asia/Tehran'});
  const allDay=el('input',{type:'checkbox'});allDay.checked=event.allDay;
@@ -75,7 +89,7 @@ export async function campaignsView(root,params,refresh){
   field(t('عنوان فارسی','Persian title'),faTitle),field(t('پیام فارسی','Persian message'),faBody),
   field(t('عنوان انگلیسی','English title'),enTitle),field(t('پیام انگلیسی','English message'),enBody),
   field(t('مخاطبان','Audience'),audience),field(t('شناسهٔ کاربران (با ویرگول)','User IDs (comma separated)'),users),
-  field(t('داخل برنامه','In app'),inApp),field(t('اعلان دستگاه','Web Push'),push),field(t('پیوند','Action link'),link),from,until,eventFields,
+  field(t('داخل برنامه','In app'),inApp),field(t('اعلان دستگاه','Web Push'),push),field(t('پیوند','Action link'),link),field(t('تصویر','Image'),image),field(t('منطقهٔ زمانی','Publication time zone'),timezone),schedule,eventFields,
   el('button',{class:'primary',type:'submit'},t('ذخیره پیش‌نویس','Save draft')));
  form.addEventListener('submit',async e=>{
   e.preventDefault();
@@ -83,7 +97,8 @@ export async function campaignsView(root,params,refresh){
    if(type.value==='suggestion'&&!allDay.checked&&eventDate.dataset.date!==eventEnd.dataset.date)throw Error(t('شروع و پایان باید در یک روز باشند.','Choose the same day for start and end.'));
    const draft={type:type.value,fa:{title:faTitle.value,message:faBody.value},en:{title:enTitle.value,message:enBody.value},
     audience:audience.value,users:users.value.split(',').map(s=>s.trim()).filter(Boolean),channels:[...(inApp.checked?['inApp']:[]),...(push.checked?['push']:[])],
-    timezone:'UTC',action:link.value,event:{date:eventDate.dataset.date,start:eventDate.dataset.time,end:eventEnd.dataset.time,allDay:allDay.checked,color:color.value,reminder:Number(reminder.value),location:loc.value}};
+    timezone:timezone.value,image:image.value,action:link.value,event:{date:eventDate.dataset.date,start:eventDate.dataset.time,end:eventEnd.dataset.time,allDay:allDay.checked,color:color.value,reminder:Number(reminder.value),location:loc.value}};
+   if(!Number.isFinite(stamp(from))||!Number.isFinite(stamp(until)))throw Error(t('زمان انتخاب‌شده در این منطقه معتبر یا یکتا نیست.','Choose an unambiguous date and time in this time zone.'));
    const saved=await api('campaigns',{action:'save',id:selected?.id,revision:selected?.revision,name:name.value,content:draft,publishAt:stamp(from),expires:stamp(until)});
    announce(t('پیش‌نویس ذخیره شد.','Draft saved.'));refresh(new URLSearchParams({id:saved.id}));
   }catch(e){problem(e)}

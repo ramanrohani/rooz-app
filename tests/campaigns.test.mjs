@@ -42,3 +42,10 @@ test('campaign drafts require review, batch eligibility and explicit idempotent 
  assert.equal((await admin({action:'cancel',id,confirm:true})).status,200);
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_records').get().n,1);
 });
+
+test('campaign wall times reject DST gaps and folds and retain Tehran date semantics',async()=>{
+ const {localInstant}=await importTestBundle("export * from './lib/campaign-time'");
+ assert.equal(localInstant('2026-03-08','02:30','America/New_York'),NaN);
+ assert.equal(localInstant('2026-11-01','01:30','America/New_York'),NaN);
+ assert.equal(localInstant('2026-03-21','00:00','Asia/Tehran'),Date.parse('2026-03-20T20:30Z'));
+});

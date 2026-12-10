@@ -14,8 +14,8 @@ export async function suggestionsRequest(req:Request,env:MultiEnv){
    WHERE r.user_id=? AND r.state='offered' AND c.state IN ('publishing','published','completed') AND c.expires>?
    ORDER BY n.created DESC LIMIT 25`).bind(user.id,Date.now()).all<{id:string;content:string;expires:number;notice:string}>();
   return reply({campaigns:results.map(({id,content,expires,notice})=>{
-   const {fa,en,action,event}=JSON.parse(content) as CampaignContent;
-   return {id,fa,en,action,event,expires,notice};
+   const {fa,en,action,event,image}=JSON.parse(content) as CampaignContent;
+   return {id,fa,en,action,event,image,expires,notice};
   })});
  }
  if(req.method!=='POST'||req.headers.get('Origin')!==appOrigin(env))return reply({},403);

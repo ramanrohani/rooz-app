@@ -26,3 +26,5 @@ class AdminDateTime extends HTMLElement{
  }
 }
 customElements.define('rooz-date-time',AdminDateTime);
+
+export {localInstant,zonedFields} from '../lib/campaign-time';

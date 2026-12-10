@@ -27,8 +27,3 @@ CREATE TRIGGER mu_push_enqueue AFTER INSERT ON mu_notices WHEN NEW.push_allowed=
  SELECT NEW.id,d.id,'pending',NEW.created FROM mu_push_devices d JOIN mu_notice_preferences p ON p.user_id=d.user_id
  WHERE d.user_id=NEW.user_id AND json_extract(p.settings,'$.push')=1;
 END;
-CREATE TRIGGER ops_campaign_cancel_push AFTER UPDATE OF state ON ops_campaigns
-WHEN NEW.state IN ('cancelled','expired') AND OLD.state<>NEW.state BEGIN
- UPDATE mu_push_jobs SET status='skipped' WHERE status IN ('pending','claimed')
-  AND notice IN (SELECT id FROM mu_notices WHERE campaign=NEW.id);
-END;

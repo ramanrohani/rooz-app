@@ -7,6 +7,9 @@ export async function publishCampaignBatch(env:MultiEnv,now:number){
  const db=env.DB;
  await db.prepare(`UPDATE ops_campaigns SET state='expired' WHERE id IN (SELECT id FROM ops_campaigns
   WHERE state IN ('scheduled','publishing','published','completed') AND expires<=? LIMIT 20)`).bind(now).run();
+ await db.prepare(`UPDATE ops_campaigns SET state='completed' WHERE id IN (SELECT c.id FROM ops_campaigns c
+  WHERE c.state='published' AND NOT EXISTS(SELECT 1 FROM mu_notices n JOIN mu_push_jobs j ON j.notice=n.id
+   WHERE n.campaign=c.id AND j.status IN ('pending','claimed')) LIMIT 20)`).run();
  const c=await db.prepare(`SELECT id,cursor,state,content,expires FROM ops_campaigns
   WHERE state IN ('scheduled','publishing') AND publish_at<=? AND expires>? ORDER BY publish_at,id LIMIT 1`).bind(now,now).first<Campaign>();
  if(!c)return;

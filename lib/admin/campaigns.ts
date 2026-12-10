@@ -30,9 +30,10 @@ export async function campaignRequest(req:Request,env:AdminEnv,actor:Actor){
   return json({metrics,providers:providers.results});
  }
  if(action==='cancel'||action==='archive'){
-  if(!source||body.confirm!==true||!recent(actor))return problem('confirmation_required',403);
+  if(!recent(actor))return problem('reauthentication_required',403);
+  if(!source||body.confirm!==true)return problem('confirmation_required',403);
   const change=action==='cancel'
-   ?"UPDATE ops_campaigns SET state='cancelled',revision=revision+1,updated=? WHERE id=? AND state IN ('scheduled','publishing','published')"
+   ?"UPDATE ops_campaigns SET state='cancelled',revision=revision+1,updated=? WHERE id=? AND state IN ('scheduled','publishing','published','completed')"
    :"UPDATE ops_campaigns SET archived=1,revision=revision+1,updated=? WHERE id=? AND state IN ('completed','cancelled','expired','failed','published')";
   const updated=await db.batch([db.prepare(change+' AND '+activeActor).bind(now,source.id,...activeActorArgs(actor)),audit(db,actor.id,'campaign_'+action,source.id,'ok',true)]);
   return updated[0].meta.changes?json({ok:true}):problem('campaign_conflict',409);
@@ -44,13 +45,14 @@ export async function campaignRequest(req:Request,env:AdminEnv,actor:Actor){
  const audience=async()=>Number((await db.prepare('SELECT COUNT(*) AS n '+audienceTables+' WHERE '+filter.sql).bind(...filter.args).first<{n:number}>())?.n||0);
  if(action==='preview')return json({estimate:await audience(),content:filtered});
  if(action==='publish'||action==='test'){
-  if(!source||body.confirm!==true||!recent(actor))return problem('confirmation_required',403);
+  if(!recent(actor))return problem('reauthentication_required',403);
+  if(!source||body.confirm!==true)return problem('confirmation_required',403);
   if(source.state!=='draft'||body.revision!==source.revision||source.expires<=now)return problem('campaign_conflict',409);
   if(action==='test'){
    const user=env.CAMPAIGN_TEST_USER_ID;
    if(!user)return problem('test_account_missing',409);
    const id=crypto.randomUUID();
-   const test={...content,type:'individual',audience:'selected',users:[user]};
+   const test={...content,audience:'selected',users:[user]};
    const result=await db.batch([db.prepare(`INSERT INTO ops_campaigns(id,name,content,state,created,updated,publish_at,expires,estimate)
     SELECT ?,?,?,'scheduled',?,?,?,?,1 WHERE ${activeActor}`).bind(id,'Test · '+source.name,JSON.stringify(test),now,now,now,now+3600000,...activeActorArgs(actor)),
     audit(db,actor.id,'campaign_test',id,'ok',true)]);
