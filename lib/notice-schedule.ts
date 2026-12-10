@@ -11,7 +11,7 @@ type Source={source:string;revision:number;next_check:number;owner_id:string;spa
 type ReminderBody=CalendarEvent & {done?:boolean;remind_at?:string;reminder_count?:number;interval_minutes?:number;due?:string;annual?:boolean;assignee?:string};
 
 function dueTimes(kind:string,body:ReminderBody,now:number){
- if(kind==='milestones')return [milestoneDue(body as unknown as Milestone,now)??NaN];
+ if(kind==='milestones')return [milestoneDue(body as unknown as Milestone,now)??Number.NaN];
  if(kind==='tasks')return body.done||!body.due?[]:[tehranInstant(body.due,'09:00')];
  if(kind==='personal_tasks'){
   if(body.done||!body.remind_at)return [];
