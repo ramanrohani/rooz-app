@@ -4,7 +4,7 @@ export function zonedFields(instant:number,zone:string){
 }
 export function localInstant(date:string,time:string,zone:string){
  const target=Date.parse(date+'T'+time+'Z');
- if(!Number.isFinite(target))return NaN;
+ if(!Number.isFinite(target))return Number.NaN;
  const offsets=new Set<number>();
  for(const day of [-2,0,2]){
   const instant=target+day*86400000;
@@ -15,5 +15,5 @@ export function localInstant(date:string,time:string,zone:string){
   const f=zonedFields(instant,zone);
   return f.year+'-'+f.month+'-'+f.day===date&&f.hour+':'+f.minute===time;
  });
- return matches.length===1?matches[0]:NaN;
+ return matches.length===1?matches[0]:Number.NaN;
 }
