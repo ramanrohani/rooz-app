@@ -34,9 +34,11 @@ export async function campaignRequest(req:Request,env:AdminEnv,actor:Actor){
    .bind(source.id,image.mimeType,image.cleanBytes,source.id,source.revision):
    db.prepare(`DELETE FROM ops_campaign_images WHERE campaign=? AND EXISTS(
     SELECT 1 FROM ops_campaigns WHERE id=? AND state='draft' AND revision=?)`).bind(source.id,source.id,source.revision);
-  await db.batch([change,db.prepare('UPDATE ops_campaigns SET revision=revision+1,updated=? WHERE id=? AND changes()>0').bind(now,source.id),
+  const [changed,bumped]=await db.batch([change,db.prepare('UPDATE ops_campaigns SET revision=revision+1,updated=? WHERE id=? AND changes()>0').bind(now,source.id),
    audit(db,actor.id,'campaign_image',source.id,'ok',true)]);
-  return json({ok:true});
+  if(changed.meta.changes&&bumped.meta.changes)return json({ok:true});
+  if(body.image===null&&!changed.meta.changes&&await db.prepare("SELECT 1 FROM ops_campaigns WHERE id=? AND state='draft' AND revision=?").bind(source.id,source.revision).first())return json({ok:true});
+  return problem('campaign_conflict',409);
  }
  if(action==='analytics'){
   if(!source)return problem('not_found',404);
