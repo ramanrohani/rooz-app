@@ -16,11 +16,11 @@ export async function suggestionsRequest(req:Request,env:MultiEnv){
   if(image)return imageResponse(await db.prepare(`SELECT i.mime,i.data FROM ops_campaign_images i JOIN ops_campaigns c ON c.id=i.campaign
    JOIN ops_campaign_recipients r ON r.campaign=c.id JOIN mu_notices n ON n.id=r.notice
    WHERE i.campaign=? AND r.user_id=? AND r.state='offered' AND n.in_app=1 AND n.hidden=0 AND c.expires>?
-   AND c.state IN ('publishing','published','completed')`).bind(image,user.id,Date.now()).first<{mime:string;data:ArrayBuffer}>());
+   AND c.state IN ('publishing','published','completed','failed')`).bind(image,user.id,Date.now()).first<{mime:string;data:ArrayBuffer}>());
 
   const {results}=await db.prepare(`SELECT c.id,c.content,c.expires,r.notice,EXISTS(SELECT 1 FROM ops_campaign_images i WHERE i.campaign=c.id) AS hasImage FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
    JOIN mu_notices n ON n.id=r.notice AND n.in_app=1 AND n.hidden=0
-   WHERE r.user_id=? AND r.state='offered' AND c.state IN ('publishing','published','completed') AND c.expires>?
+   WHERE r.user_id=? AND r.state='offered' AND c.state IN ('publishing','published','completed','failed') AND c.expires>?
    ORDER BY n.created DESC LIMIT 25`).bind(user.id,Date.now()).all<{id:string;content:string;expires:number;notice:string;hasImage:number}>();
   return reply({campaigns:results.map(({id,content,expires,notice,hasImage})=>{
    const {fa,en,action,event,image}=JSON.parse(content) as CampaignContent;
@@ -33,7 +33,7 @@ export async function suggestionsRequest(req:Request,env:MultiEnv){
  if(typeof body?.id!=='string'||body.id.length>64||!['view','dismiss'].includes(body.action))return reply({},400);
  const assign=body.action==='view'?'viewed=COALESCE(viewed,?)':"state='dismissed'";
  await db.prepare(`UPDATE ops_campaign_recipients SET ${assign} WHERE campaign=? AND user_id=? AND state='offered'
-  AND EXISTS(SELECT 1 FROM ops_campaigns c WHERE c.id=campaign AND c.state IN ('publishing','published','completed') AND c.expires>?)`)
+  AND EXISTS(SELECT 1 FROM ops_campaigns c WHERE c.id=campaign AND c.state IN ('publishing','published','completed','failed') AND c.expires>?)`)
   .bind(...(body.action==='view'?[Date.now()]:[]),body.id,user.id,Date.now()).run();
  return reply({ok:true});
 }

@@ -81,4 +81,8 @@ test('campaign Telegram sends only opted-in linked recipients and suppresses dup
  await sendCampaignTelegram(env,now);
  assert.equal(fetch.mock.callCount(),1);
  assert.deepEqual(sql.prepare('SELECT user_id,telegram_status FROM ops_campaign_recipients').all().map(row=>[row.user_id,row.telegram_status]),[['u','accepted']]);
+ sql.exec("UPDATE ops_campaign_recipients SET telegram_status='ambiguous' WHERE campaign='c'");
+ await publishCampaignBatch(env,now);
+ assert.equal(sql.prepare("SELECT state FROM ops_campaigns WHERE id='c'").get().state,'failed');
+
 });

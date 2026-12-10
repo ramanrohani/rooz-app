@@ -242,7 +242,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
     SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id AND s.active=1
      WHERE m.user_id=? AND m.space_id=?) AND EXISTS(
      SELECT 1 FROM ops_campaign_recipients r JOIN ops_campaigns c ON c.id=r.campaign
-     WHERE r.campaign=? AND r.user_id=? AND r.state='offered' AND c.expires>? AND c.state IN ('publishing','published','completed'))`)
+     WHERE r.campaign=? AND r.user_id=? AND r.state='offered' AND c.expires>? AND c.state IN ('publishing','published','completed','failed'))`)
     .bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope,suggestion,user.id,now);
    const accept=db.prepare("UPDATE ops_campaign_recipients SET state='accepted',event_id=? WHERE campaign=? AND user_id=? AND state='offered' AND changes()>0").bind(id,suggestion,user.id);
    [result]=await db.batch([insert,accept,...(releaseSessions?[releaseSessions]:[])]);

@@ -22,7 +22,7 @@ const audiences=[
 ];
 const states={draft:t('پیش‌نویس','Draft'),scheduled:t('زمان‌بندی‌شده','Scheduled'),publishing:t('در حال انتشار','Publishing'),
  published:t('منتشرشده','Published'),completed:t('پایان‌یافته','Completed'),cancelled:t('لغوشده','Cancelled'),
- expired:t('منقضی‌شده','Expired'),failed:t('ناموفق','Failed')};
+ expired:t('منقضی‌شده','Expired'),failed:t('ارسال ناقص یا ناموفق','Failed or partially sent')};
 export async function campaignsView(root,params,refresh){
  const data=await api('campaigns');
  const selected=data.campaigns.find(c=>c.id===params.get('id'));
@@ -40,8 +40,9 @@ export async function campaignsView(root,params,refresh){
   if(data.edit)actions.append(button(t('کپی پیش‌نویس','Duplicate as draft'),()=>void run('duplicate').catch(problem)));
   if(data.analytics)actions.append(button(t('آمار','Analytics'),async()=>{try{
    const result=await api('campaigns',{action:'analytics',id:selected.id});
+   const rate=result.metrics.recipients?new Intl.NumberFormat(document.documentElement.lang,{style:'percent',maximumFractionDigits:1}).format(result.metrics.accepted/result.metrics.recipients):'—';
    const labels={recipients:t('گیرندگان','Recipients'),views:t('بازدیدها','In-app views'),accepted:t('پذیرفته‌شده','Accepted'),dismissed:t('رد شده','Dismissed'),in_app:t('اعلان های درون برنامه','In-app notices')};
-   status.replaceChildren(...Object.entries(result.metrics).map(([k,v])=>el('span',{},labels[k]+' '+v+' · ')),
+   status.replaceChildren(el('span',{},t('درصد پذیرش','Acceptance rate')+' '+rate+' · '),...Object.entries(result.metrics).map(([k,v])=>el('span',{},labels[k]+' '+v+' · ')),
     ...result.providers.map(p=>el('span',{},'Push '+p.status+' '+p.requests+' · ')),...result.telegram.map(p=>el('span',{},'Telegram '+p.status+' '+p.requests+' · ')));
   }catch(e){problem(e)}}));
   for(const [action,enabled,label] of [

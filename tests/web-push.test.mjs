@@ -16,7 +16,7 @@ test('VAPID wake-ups use a valid audience signature and the current account and 
  const req=body=>new Request(env.APP_ORIGIN+'/api/notifications/devices',{method:'POST',headers:{Origin:env.APP_ORIGIN,Cookie:'__Host-rooz_staging='+token,'X-Rooz-Account':'u'},body:JSON.stringify(body)});
  assert.equal(pushEndpoint('https://fcm.googleapis.com.synthetic.invalid/path'),null);
  assert.equal((await deviceRequest(req({action:'register',endpoint}),env)).status,200);
- assert.ok(!sql.prepare('SELECT endpoint_enc FROM mu_push_devices').get().endpoint_enc.includes(endpoint));
+ assert.match(sql.prepare('SELECT endpoint_enc FROM mu_push_devices').get().endpoint_enc,/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
  let status=201,calls=0;
  t.mock.method(globalThis,'fetch',async(url,init)=>{
   calls++;assert.equal(url,endpoint);assert.equal(init.redirect,'manual');

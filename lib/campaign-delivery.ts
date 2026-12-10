@@ -7,8 +7,12 @@ export async function publishCampaignBatch(env:MultiEnv,now:number){
  const db=env.DB;
  await db.prepare(`UPDATE ops_campaigns SET state='expired' WHERE id IN (SELECT id FROM ops_campaigns
   WHERE state IN ('scheduled','publishing','published','completed') AND expires<=? LIMIT 20)`).bind(now).run();
- await db.prepare(`UPDATE ops_campaigns SET state='completed' WHERE id IN (SELECT c.id FROM ops_campaigns c
-  WHERE c.state='published' AND NOT EXISTS(SELECT 1 FROM ops_campaign_recipients r WHERE r.campaign=c.id AND r.telegram_status IN ('pending','claimed')) AND NOT EXISTS(SELECT 1 FROM mu_notices n JOIN mu_push_jobs j ON j.notice=n.id
+ await db.prepare(`UPDATE ops_campaigns AS campaign SET state=CASE WHEN
+  EXISTS(SELECT 1 FROM ops_campaign_recipients r WHERE r.campaign=campaign.id AND r.telegram_status IN ('failed','ambiguous'))
+  OR EXISTS(SELECT 1 FROM mu_notices n JOIN mu_push_jobs j ON j.notice=n.id WHERE n.campaign=campaign.id AND j.status IN ('failed','ambiguous'))
+  THEN 'failed' ELSE 'completed' END WHERE id IN (SELECT c.id FROM ops_campaigns c
+  WHERE c.state='published' AND NOT EXISTS(SELECT 1 FROM ops_campaign_recipients r WHERE r.campaign=c.id AND r.telegram_status IN ('pending','claimed'))
+  AND NOT EXISTS(SELECT 1 FROM mu_notices n JOIN mu_push_jobs j ON j.notice=n.id
    WHERE n.campaign=c.id AND j.status IN ('pending','claimed')) LIMIT 20)`).run();
  await db.prepare(`DELETE FROM ops_campaign_images WHERE campaign IN (SELECT i.campaign FROM ops_campaign_images i
   JOIN ops_campaigns c ON c.id=i.campaign WHERE c.state='expired' AND c.expires<? LIMIT 10)`).bind(now-30*86400000).run();
