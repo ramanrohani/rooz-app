@@ -1,3 +1,4 @@
+import {insertPersonalDigests} from '../lib/notice-digests';
 import {deviceRequest,runWebPush} from '../lib/web-push';
 import {runNoticeSchedule} from '../lib/notice-schedule';
 import {notificationsRequest} from '../lib/notifications';
@@ -38,7 +39,14 @@ const worker = {
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
 
-    if(multi.NOTIFICATIONS_ENABLED==='true')ctx.waitUntil(runNoticeSchedule(withDeletionAccessGuard(multi),event.scheduledTime).then(()=>runWebPush(withDeletionAccessGuard(multi),event.scheduledTime)));
+    if(multi.NOTIFICATIONS_ENABLED==='true'){
+     const guarded=withDeletionAccessGuard(multi);
+     ctx.waitUntil((async()=>{
+      await runNoticeSchedule(guarded,event.scheduledTime);
+      await insertPersonalDigests(guarded,event.scheduledTime);
+      await runWebPush(guarded,event.scheduledTime);
+     })().catch(()=>recordStagingFailure('notifications_job_failed')));
+    }
     const minute=Math.floor(event.scheduledTime/60000);
     const sample=adminConfigured(admin)&&minute%5===0;
     if(sample){

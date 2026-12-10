@@ -57,3 +57,9 @@ Resumed from clean 857709f in C:/Users/raman/rooz-campaigns. Fetch of feature/mu
 Migration 0019 projects shared task deadlines to the assignee, anniversaries to active space members, and opted-in Smart Goal sessions to their active space. Goal edits or cancellation remove obsolete notices and pending deliveries. Default event reminder settings feed new calendar drafts. Push revalidates the device, session, notice, preferences and active membership after preparing the VAPID header and before calling the provider. Four focused notification and mocked Web Push tests passed, including goal rescheduling and task routing.
 
 Resume with in-app cycle reminders under explicit consent, daily/weekly summaries, and privacy-safe Couple activity sources. Add focused account switching and deletion races, browser verification, and refinements to settings and badge behavior. Then continue Phase 3. Migrations 0017–0019 remain local; flags remain off.
+
+## Phase 2 resumed milestone 7
+
+Migration 0020 adds an indexed digest check cursor. The notification Cron now projects fresh partner invitations, optional summary entries for unread recent activity, and generic cycle notices for users who opt into the category and have an active tracker. The existing Telegram-specific cycle consent still applies to Telegram. Digest and cycle processing use each user's time zone with an 08:00 local window. The Staging notification flag gates processing.
+
+Next add focused synthetic fixtures for partner invitations, cycle opt-in and summary scheduling. Verify delivery races in the local Worker, notification settings in Chromium and WebKit, app badging and deep links. Then proceed with Phase 3. No remote operations were performed.

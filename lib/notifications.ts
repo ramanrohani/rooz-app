@@ -49,7 +49,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
  const body=await readBody(req,4096);
  if(body?.action==='preferences'){
   const preferences=parsePreferences(body.preferences);if(!preferences)return reply({},400);
-  await env.DB.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings').bind(user.id,JSON.stringify(preferences)).run();
+  await env.DB.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings,next_digest_check=0').bind(user.id,JSON.stringify(preferences)).run();
  }else if(body?.action==='test'){
   if(!await rateLimit(env,'notice-test:'+user.id,3,60000))return reply({},429);
   if(!(await noticePreferences(env.DB,user.id)).inApp)return reply({},409);

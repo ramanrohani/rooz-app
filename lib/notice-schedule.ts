@@ -1,4 +1,4 @@
-import {insertGoalNotices,milestoneDue} from './notice-sources';
+import {insertGoalNotices,milestoneDue,partnerInvitation} from './notice-sources';
 import type {Milestone} from './features';
 import {eventReminderTimes,reminderDay,tehranInstant} from './event-reminders';
 import type {Event as CalendarEvent} from './calendar';
@@ -37,6 +37,7 @@ export async function runNoticeSchedule(env:MultiEnv,now:number){
   const recurring=row.kind==='events'&&body.repeat_rule&&body.repeat_rule!=='none'&&(!body.repeat_until||body.repeat_until>=reminderDay(now));
   const next=Math.min(...times.filter(t=>t>now),recurring?now+7*day:row.kind==='milestones'&&body.annual?now+day:Number.MAX_SAFE_INTEGER);
   const statements=[];
+  if(row.kind==='events'&&row.revision===1&&body.shared&&body.invitation_status==='pending')statements.push(partnerInvitation(db,row.source,now));
   for(const at of recent){
    const key=await digest(JSON.stringify([row.source,at]));
    statements.push(db.prepare(`INSERT OR IGNORE INTO mu_notices(id,user_id,category,source,space,created,expires,in_app)

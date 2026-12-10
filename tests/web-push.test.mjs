@@ -12,7 +12,7 @@ test('VAPID wake-ups use a valid audience signature and the current account and 
  const now=Date.now(),token='a'.repeat(64),endpoint='https://fcm.googleapis.com/fcm/send/synthetic';
  sql.exec("INSERT INTO mu_users(id,email,name,password,verified) VALUES('u','u@synthetic.invalid','u','dummy',1)");
  sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await digest(token),'u',now+360000);
- sql.prepare('INSERT INTO mu_notice_preferences VALUES(?,?)').run('u',JSON.stringify({...defaultPreferences,push:true}));
+ sql.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?)').run('u',JSON.stringify({...defaultPreferences,push:true}));
  const req=body=>new Request(env.APP_ORIGIN+'/api/notifications/devices',{method:'POST',headers:{Origin:env.APP_ORIGIN,Cookie:'__Host-rooz_staging='+token,'X-Rooz-Account':'u'},body:JSON.stringify(body)});
  assert.equal(pushEndpoint('https://fcm.googleapis.com.synthetic.invalid/path'),null);
  assert.equal((await deviceRequest(req({action:'register',endpoint}),env)).status,200);
