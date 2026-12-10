@@ -38,7 +38,7 @@ const worker = {
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
 
-    if(multi.NOTIFICATIONS_ENABLED==='true')ctx.waitUntil(runNoticeSchedule(multi,event.scheduledTime).then(()=>runWebPush(withDeletionAccessGuard(multi),event.scheduledTime)));
+    if(multi.NOTIFICATIONS_ENABLED==='true')ctx.waitUntil(runNoticeSchedule(withDeletionAccessGuard(multi),event.scheduledTime).then(()=>runWebPush(withDeletionAccessGuard(multi),event.scheduledTime)));
     const minute=Math.floor(event.scheduledTime/60000);
     const sample=adminConfigured(admin)&&minute%5===0;
     if(sample){

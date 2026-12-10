@@ -35,3 +35,13 @@ test('staging reminder projection and inbox isolate users, reject stale writes a
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_notices').get().n,0);
  assert.equal(quietAt({...defaultPreferences,timezone:'America/New_York',quietStart:'22:00',quietEnd:'07:00'},Date.parse('2026-03-08T07:01Z')),true);
 });
+
+test('multiple reminders cover minute offsets, at-time and absolute instants without expanding excluded dates',async()=>{
+ const {eventReminderTimes,parseEventReminders}=await importTestBundle("export * from './lib/event-reminders'");
+ const date='2026-03-21',at=Date.parse(date+'T09:00:00+03:30');
+ const event={date,start:'09:00',repeat_rule:'daily',repeat_until:'2026-03-22',
+  excluded_occurrence_dates:['2026-03-22'],reminders:{offsets:[0,5,10],custom:new Date(at-60000).toISOString()}};
+ assert.deepEqual(eventReminderTimes(event,at-3600000,at+86400000).map(r=>r.at).sort(),[at-600000,at-300000,at-60000,at]);
+ assert.equal(parseEventReminders({offsets:[Infinity],custom:''}),null);
+ assert.deepEqual(parseEventReminders({offsets:[5,0,5],custom:''}),{offsets:[0,5],custom:''});
+});

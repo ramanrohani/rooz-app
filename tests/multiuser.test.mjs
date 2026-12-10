@@ -7,7 +7,7 @@ import ts from 'typescript';
 import {coverageSource} from './helpers/coverage.mjs';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-pages','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
+ for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-pages','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','event-reminders','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }

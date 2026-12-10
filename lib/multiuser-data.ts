@@ -1,3 +1,4 @@
+import {parseEventReminders} from './event-reminders';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
@@ -127,9 +128,12 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(e.end_date!==undefined&&e.end_date!==''&&(!validDate(e.end_date)||e.end_date<e.date||Date.parse(e.end_date)-Date.parse(e.date)>366*86400000))return reply({error:'تاریخ پایان رویداد معتبر نیست'},400);
   const allowedRule=['none','daily','daily_except_friday','weekly','monthly','custom_rrule'].includes(e.repeat_rule||'none');
   if(!allowedRule||e.repeat_rule&&!['none','custom_rrule'].includes(e.repeat_rule)&&(!validDate(e.repeat_until)||e.repeat_until<e.date||Date.parse(e.repeat_until)-Date.parse(e.date)>366*86400000))return reply({error:'تکرار نامعتبر'},400);
-  if(![0,5,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
+  const reminders=e.reminders===undefined?undefined:parseEventReminders(e.reminders);
+  if(e.reminders!==undefined&&(env.NOTIFICATIONS_ENABLED!=='true'||!reminders))return reply({error:'یادآوری نامعتبر است.'},400);
+  if(reminders?.custom&&Date.parse(reminders.custom)>Date.parse(e.date+'T'+startVal+':00+03:30'))return reply({error:'یادآوری باید پیش از شروع رویداد باشد.'},400);
+  if(![0,5,10,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
   kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
-  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
+  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,...(reminders?{reminders}:{}),invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
   const goalConflicts:{session_id?:string;goal_id?:string;title:string;date:string;start:string;end:string;source?:string;revision?:number;can_reschedule:boolean}[]=[];
   try{
    const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.end_date||value.date;

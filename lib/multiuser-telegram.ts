@@ -1,3 +1,4 @@
+import {eventReminderTimes} from './event-reminders';
 import {telegramNoticePolicy} from './notifications';
 import {currentUser,readBody,digest,randomToken,rateLimit,reply,sessionToken,type MultiEnv} from './multiuser-auth';
 import {coupleFor,dataRequest} from './multiuser-data';
@@ -262,7 +263,13 @@ export async function runTelegramReminders(env:MultiEnv){
     const at=Date.parse(body.remind_at)+i*body.interval_minutes*60000;
     deliveries.push({id:row.id+':'+i,at,text:'کار شخصی '+digits(String(i+1))+' از '+digits(String(body.reminder_count))+'\n'+body.title});
    }
-   if(row.kind==='events'&&body.reminder_minutes&&body.invitation_status!=='declined')for(const e of expandEvents([{...body,id:row.id}],day(now-86400000),day(now+86400000))){
+   if(row.kind==='events'&&env.NOTIFICATIONS_ENABLED==='true'){
+    for(const {at,occurrence:e} of eventReminderTimes({...body,id:row.id},now-900000,now)){
+     const id=body.reminders?row.id+':due:'+at:row.id+':'+e.date+':'+e.start+':'+e.reminder_minutes;
+     deliveries.push({id,at,text:e.title+'\n'+telegramDate(e.date)+'، ساعت '+digits(e.start)});
+    }
+   }
+   else if(row.kind==='events'&&body.reminder_minutes&&body.invitation_status!=='declined')for(const e of expandEvents([{...body,id:row.id}],day(now-86400000),day(now+86400000))){
     const at=Date.parse(e.date+'T'+e.start+':00+03:30')-e.reminder_minutes!*60000;
     deliveries.push({id:row.id+':'+e.date+':'+e.start+':'+e.reminder_minutes,at,text:e.title+'\n'+telegramDate(e.date)+'، ساعت '+digits(e.start)});
    }
