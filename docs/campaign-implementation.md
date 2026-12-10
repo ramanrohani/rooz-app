@@ -51,3 +51,9 @@ Next implement multiple/custom reminder configurations and the remaining in-app 
 ## Phase 2 resumed milestone 5
 
 Resumed from clean 857709f in C:/Users/raman/rooz-campaigns. Fetch of feature/multiuser-staging still pointed at the existing baseline. A shared event reminder model now projects selected offsets and one custom Tehran-time instant for in-app, push and Telegram. Legacy event reminder values remain readable. The form uses the shared date/time picker. Unified mode disables legacy foreground banner and system notifications to avoid duplicates. Focused notification, push, Telegram dispatch and webhook suites passed. Next complete remaining category projections and preferences and verify account, edit and delivery races.
+
+## Phase 2 resumed milestone 6
+
+Migration 0019 projects shared task deadlines to the assignee, anniversaries to active space members, and opted-in Smart Goal sessions to their active space. Goal edits or cancellation remove obsolete notices and pending deliveries. Default event reminder settings feed new calendar drafts. Push revalidates the device, session, notice, preferences and active membership after preparing the VAPID header and before calling the provider. Four focused notification and mocked Web Push tests passed, including goal rescheduling and task routing.
+
+Resume with in-app cycle reminders under explicit consent, daily/weekly summaries, and privacy-safe Couple activity sources. Add focused account switching and deletion races, browser verification, and refinements to settings and badge behavior. Then continue Phase 3. Migrations 0017–0019 remain local; flags remain off.

@@ -82,7 +82,17 @@ export async function runWebPush(env:MultiEnv,now:number){
   let attempted=false;
   try{
    const url=pushEndpoint(await decryptSecret(j.endpoint_enc,env.PUSH_ENCRYPTION_KEY,j.user_id,'push_endpoint'));if(!url)throw Error('push_endpoint');
-   const auth=await authorization(env,url,now);attempted=true;
+   const auth=await authorization(env,url,now);
+   const stillEligible=await db.prepare(`SELECT 1 FROM mu_push_jobs j JOIN mu_push_devices d ON d.id=j.device
+    JOIN mu_sessions s ON s.hash=d.session_hash JOIN mu_notices n ON n.id=j.notice AND n.user_id=d.user_id
+    LEFT JOIN ops_user_state a ON a.user_id=d.user_id JOIN mu_notice_preferences p ON p.user_id=d.user_id
+    WHERE j.notice=? AND j.device=? AND j.status='claimed' AND s.expires>? AND n.expires>? AND n.hidden=0 AND n.seen IS NULL
+    AND COALESCE(a.suspended,0)=0 AND json_extract(p.settings,'$.push')=1
+    AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id=d.user_id)
+    AND (n.space IS NULL OR EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces sp ON sp.id=m.space_id
+     WHERE m.space_id=n.space AND m.user_id=d.user_id AND sp.active=1))`).bind(j.notice,j.device,now,now).first();
+   if(!stillEligible){await finish('skipped');continue}
+   attempted=true;
    const res=await fetch(url,{method:'POST',headers:{Authorization:auth,TTL:'300',Urgency:'normal'},redirect:'manual',signal:AbortSignal.timeout(6000)});
    if(res.status===404||res.status===410)await db.prepare('DELETE FROM mu_push_devices WHERE id=?').bind(j.device).run();
    else if(res.status===429&&j.attempts<2){const retry=Number(res.headers.get('Retry-After'));await finish('pending',now+Math.max(30*2**j.attempts,Number.isFinite(retry)?retry:60)*1000)}

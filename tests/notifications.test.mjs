@@ -45,3 +45,21 @@ test('multiple reminders cover minute offsets, at-time and absolute instants wit
  assert.equal(parseEventReminders({offsets:[Infinity],custom:''}),null);
  assert.deepEqual(parseEventReminders({offsets:[5,0,5],custom:''}),{offsets:[0,5],custom:''});
 });
+
+test('goal and assigned task reminders respect source ownership and cancel on rescheduling',async t=>{
+ const {db,sql}=database();t.after(()=>sql.close());
+ const now=Date.parse('2026-03-21T05:30Z');
+ for(const id of ['one','two']){
+  sql.prepare("INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,'fixture',1)").run(id,id+'@synthetic.invalid',id);
+ }
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('space','couple');INSERT INTO mu_members VALUES('one','space','couple'),('two','space','couple')");
+ const goal=sql.prepare("INSERT INTO mu_goals(id,owner_id,space_id,title,target,start_date,deadline,period,session_minutes,reminders,created_at,updated_at) VALUES('g','one','space','Goal',10,'2026-03-21','2026-03-23','custom',30,1,?,?)");
+ goal.run(now,now);
+ sql.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,created_by,created_at) VALUES('s','g','2026-03-21','09:15','09:45','one',?)").run(now);
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('task','space','one','tasks',?,?)").run(JSON.stringify({due:'2026-03-21',done:0,assignee:'two'}),now);
+ await runNoticeSchedule({DB:db,NOTIFICATIONS_ENABLED:'true'},now);
+ const owners=sql.prepare('SELECT category,user_id FROM mu_notices ORDER BY category,user_id').all();
+ assert.deepEqual(owners.map(r=>[r.category,r.user_id]),[['goals','one'],['goals','two'],['tasks','two']]);
+ sql.exec("UPDATE mu_goal_sessions SET start='10:00' WHERE id='s'");
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_notices WHERE category='goals'").get().n,0);
+});
