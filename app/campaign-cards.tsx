@@ -44,7 +44,7 @@ export default function CampaignCards({account,edit,accept,dashboard=false}:{acc
  async function run(card:Suggestion,method:'accept'|'dismiss'|'edit'){
   setBusy(card.id);
   try{
-   if(method!=='dismiss')await action(card.id,'view');
+   if(method!=='dismiss')void action(card.id,'view').catch(()=>{});
    if(method==='accept')await accept(card);
    if(method==='edit')edit(card);
    if(method==='dismiss')await action(card.id,'dismiss');
