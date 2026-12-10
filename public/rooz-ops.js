@@ -62,6 +62,7 @@ async function start(){
  if(session.role!=='read')views.feedback=feedbackView;
  views.health=healthView;
  if(session.role==='super')Object.assign(views,{flags:flagsView,audit:auditView,administrators:administratorsView});
+ if(session.campaigns)views.campaigns=async(...args)=>(await import('./rooz-ops-campaigns.js')).campaignsView(...args);
  const links=new Map(Object.keys(views).map(section=>[section,
   el('a',{class:'nav-link',href:'#'+section},icon(section),name(section))]));
  navigation.replaceChildren(...links.values());

@@ -1,3 +1,5 @@
+import {suggestionsRequest} from '../lib/suggestions';
+import {publishCampaignBatch} from '../lib/campaign-delivery';
 import {insertPersonalDigests} from '../lib/notice-digests';
 import {deviceRequest,runWebPush} from '../lib/web-push';
 import {runNoticeSchedule} from '../lib/notice-schedule';
@@ -45,6 +47,7 @@ const worker = {
       await runNoticeSchedule(guarded,event.scheduledTime);
       await insertPersonalDigests(guarded,event.scheduledTime);
       await runWebPush(guarded,event.scheduledTime);
+      await publishCampaignBatch(guarded,event.scheduledTime);
      })().catch(()=>recordStagingFailure('notifications_job_failed')));
     }
     const minute=Math.floor(event.scheduledTime/60000);
@@ -123,6 +126,7 @@ const worker = {
         return response;
        }
        if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
+       if(path==='/api/suggestions')return await suggestionsRequest(request,multi);
        if(path==='/api/notifications/devices')return await deviceRequest(request,multi);
        if(path==='/api/notifications')return await notificationsRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);

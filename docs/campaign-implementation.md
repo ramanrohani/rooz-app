@@ -63,3 +63,11 @@ Resume with in-app cycle reminders under explicit consent, daily/weekly summarie
 Migration 0020 adds an indexed digest check cursor. The notification Cron now projects fresh partner invitations, optional summary entries for unread recent activity, and generic cycle notices for users who opt into the category and have an active tracker. The existing Telegram-specific cycle consent still applies to Telegram. Digest and cycle processing use each user's time zone with an 08:00 local window. The Staging notification flag gates processing.
 
 Next add focused synthetic fixtures for partner invitations, cycle opt-in and summary scheduling. Verify delivery races in the local Worker, notification settings in Chromium and WebKit, app badging and deep links. Then proceed with Phase 3. No remote operations were performed.
+
+## Phase 3 milestone 1
+
+Migration 0021 adds campaigns, recipient state and notice attribution. An existing Admin session and capability protect drafts, estimates, publication, cancellation and analytics. Publication uses a fresh MFA session, confirmation, the reviewed draft revision and the estimated audience. Cron processes one ordered 40-account batch after personal notifications. Recipient and notice IDs are idempotent. Runtime flags gate enumeration and publication.
+
+Campaign Center extends the bilingual operations console. Published suggestions appear in the inbox and at the end of the dashboard. Accept uses the ordinary calendar validation, membership, collision and sync path. A single D1 batch writes both the calendar event and acceptance receipt. Existing accepted events survive cancellation. Synthetic fixtures passed for a 45-account audience, suspension, reviewed publication, duplicate publication, batch continuation, explicit acceptance and cancellation.
+
+Next improve campaign composer scheduling time zones, safe images, engagement accounting and provider behavior. Add admin browser tests, campaign lifecycle and acceptance races before the final integrated verification pass. Existing runtime flags remain unset.

@@ -1,3 +1,5 @@
+import {campaignRequest} from './campaigns';
+import {campaignsEnabled} from '../campaigns';
 import { actorFor, authenticate, can, configured, denied, headers, json, problem, safePost, signOut, type AdminEnv } from './auth';
 import { RequestTooLarge } from '../multiuser-auth';
 
@@ -27,7 +29,8 @@ export async function adminRequest(request:Request,env:AdminEnv) {
    return adminPage(url,actor);
   }
   if (!actor) return denied(request,env,null,'admin_api');
-  if (path==='/api/admin/session' && request.method==='GET') return json({handle:actor.handle,role:actor.role});
+  if(path==='/api/admin/campaigns')return await campaignRequest(request,env,actor);
+  if (path==='/api/admin/session' && request.method==='GET') return json({handle:actor.handle,role:actor.role,...(campaignsEnabled(env)&&can(actor.role,'campaign_view')?{campaigns:true}:{})});
   if (path==='/api/admin/reauthenticate' && request.method==='POST') return await authenticate(request,env,actor);
   if (path==='/api/admin/sign-out' && request.method==='POST') return await signOut(env.DB,actor);
   if (path==='/api/admin/dashboard' && request.method==='GET') {

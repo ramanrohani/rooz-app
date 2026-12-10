@@ -3,10 +3,10 @@ import { matchTotp } from './totp';
 
 export type AdminEnv = MultiEnv & { ADMIN_TOTP_KEY?: string };
 export type Role = 'super' | 'support' | 'read';
-export type Capability = 'dashboard' | 'users' | 'identity' | 'user_write' | 'feedback' | 'health' | 'flags' | 'audit' | 'roles';
+export type Capability = 'dashboard' | 'users' | 'identity' | 'user_write' | 'feedback' | 'health' | 'flags' | 'audit' | 'roles' | 'campaign_view' | 'campaign_edit' | 'campaign_publish' | 'campaign_cancel' | 'campaign_analytics';
 const grants: Record<Role, readonly Capability[]> = {
- super:['dashboard','users','identity','user_write','feedback','health','flags','audit','roles'],
- support:['dashboard','users','identity','feedback','health'],
+ super:['dashboard','users','identity','user_write','feedback','health','flags','audit','roles','campaign_view','campaign_edit','campaign_publish','campaign_cancel','campaign_analytics'],
+ support:['dashboard','users','identity','feedback','health','campaign_view','campaign_edit'],
  read:['dashboard','users','health'],
 };
 export const can = (role:Role, capability:Capability) => grants[role]?.includes(capability) === true;

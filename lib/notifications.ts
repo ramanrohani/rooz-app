@@ -2,8 +2,8 @@ import {appOrigin,currentUser,rateLimit,readBody,reply,type MultiEnv} from './mu
 
 export const noticeCategories=['events','tasks','goals','couple','anniversaries','cycle','summaries','announcements','suggestions'] as const;
 export type NoticeCategory=typeof noticeCategories[number];
-export type NoticePreferences={inApp:boolean;push:boolean;telegram:boolean;categories:NoticeCategory[];timezone:string;quietStart:string;quietEnd:string;defaultMinutes:number;sensitivePreview:boolean};
-export const defaultPreferences:NoticePreferences={inApp:true,push:false,telegram:true,categories:['events','tasks','goals','couple','anniversaries','announcements','suggestions'],timezone:'Asia/Tehran',quietStart:'',quietEnd:'',defaultMinutes:15,sensitivePreview:false};
+export type NoticePreferences={language?:'fa'|'en';inApp:boolean;push:boolean;telegram:boolean;categories:NoticeCategory[];timezone:string;quietStart:string;quietEnd:string;defaultMinutes:number;sensitivePreview:boolean};
+export const defaultPreferences:NoticePreferences={language:'fa',inApp:true,push:false,telegram:true,categories:['events','tasks','goals','couple','anniversaries','announcements','suggestions'],timezone:'Asia/Tehran',quietStart:'',quietEnd:'',defaultMinutes:15,sensitivePreview:false};
 export function parsePreferences(value:unknown):NoticePreferences|null{
  if(!value||typeof value!=='object')return null;
  const p=value as NoticePreferences;
@@ -14,7 +14,7 @@ export function parsePreferences(value:unknown):NoticePreferences|null{
  const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
  if(!(p.quietStart===''&&p.quietEnd==='')&&!(time.test(p.quietStart)&&time.test(p.quietEnd)&&p.quietStart!==p.quietEnd))return null;
  if(![0,5,10,15,30,60,1440].includes(p.defaultMinutes))return null;
- return {inApp:p.inApp,push:p.push,telegram:p.telegram,sensitivePreview:p.sensitivePreview,categories:[...new Set(p.categories)],timezone:p.timezone,quietStart:p.quietStart,quietEnd:p.quietEnd,defaultMinutes:p.defaultMinutes};
+ return {language:p.language==='en'?'en':'fa',inApp:p.inApp,push:p.push,telegram:p.telegram,sensitivePreview:p.sensitivePreview,categories:[...new Set(p.categories)],timezone:p.timezone,quietStart:p.quietStart,quietEnd:p.quietEnd,defaultMinutes:p.defaultMinutes};
 }
 export function quietAt(p:NoticePreferences,now:number){
  if(!p.quietStart||!p.quietEnd)return false;

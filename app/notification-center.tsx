@@ -1,7 +1,7 @@
 'use client';
 import {PushSettings} from './push-settings';
 import {Bell,Check,Trash2,X} from 'lucide-react';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {TimePicker} from './pickers';
 import type {NoticePreferences,NoticeCategory} from '../lib/notifications';
 
@@ -12,7 +12,7 @@ const names:Record<Notice['category'],[string,string]>={
  couple:['فعالیت مشترک','Couple activity'],anniversaries:['مناسبت','Special date'],cycle:['یادآوری خصوصی','Private reminder'],
  summaries:['خلاصه','Summary'],announcements:['اطلاعیه','Announcement'],suggestions:['پیشنهاد رویداد','Suggested event'],test:['اعلان آزمایشی','Test notification']
 };
-export default function NotificationCenter({account,navigate}:{account:string;navigate:(page:string)=>void}){
+export default function NotificationCenter({account,navigate,children}:{account:string;navigate:(page:string)=>void;children?:ReactNode}){
  const en=typeof document!=='undefined'&&document.documentElement.lang.startsWith('en');
  const t=(fa:string,eng:string)=>en?eng:fa,locale=en?'en':'fa';
  const [inbox,setInbox]=useState<Inbox|null>(null),[open,setOpen]=useState(false),[settings,setSettings]=useState(false);
@@ -71,7 +71,7 @@ export default function NotificationCenter({account,navigate}:{account:string;na
  {error&&<p role="alert">{navigator.onLine?t('دریافت یا ذخیره انجام نشد.','Could not load or save changes.'):t('آفلاین هستی.','You are offline.')} <button onClick={()=>void reload()}>{t('تلاش دوباره','Retry')}</button></p>}
  {!inbox&&!error&&<p role="status">{t('در حال دریافت…','Loading…')}</p>}
  {inbox&&<><button className="outline-button" type="button" onClick={()=>{setEditing({...inbox.preferences});setSettings(!settings)}}>{settings?t('بازگشت به اعلان‌ها','Back to notifications'):t('تنظیمات اعلان‌ها','Notification settings')}</button>
- {settings&&editing?<form onSubmit={async e=>{e.preventDefault();if(await act('preferences',{preferences:editing}))setSettings(false)}}>
+ {settings&&editing?<form onSubmit={async e=>{e.preventDefault();if(await act('preferences',{preferences:{...editing,language:en?'en':'fa'}}))setSettings(false)}}>
  <label><input type="checkbox" checked={editing.inApp} onChange={e=>setEditing({...editing,inApp:e.target.checked})}/>{t('اعلان در برنامه','In-app notifications')}</label>
  <label><input type="checkbox" checked={editing.telegram} onChange={e=>setEditing({...editing,telegram:e.target.checked})}/>{t('یادآوری‌های تلگرام','Telegram reminders')}</label>
  <label><input type="checkbox" checked={editing.sensitivePreview} onChange={e=>setEditing({...editing,sensitivePreview:e.target.checked})}/>{t('نمایش جزئیات یادآوری خصوصی در تلگرام','Include private reminder details in Telegram')}</label>
@@ -83,7 +83,7 @@ export default function NotificationCenter({account,navigate}:{account:string;na
  <PushSettings account={account} en={en} enabled={editing.push} changeEnabled={push=>setEditing({...editing,push})} onRegistered={async()=>{const preferences={...editing,push:true};if(!await act('preferences',{preferences}))throw Error();setEditing(preferences)}}/><button className="primary" disabled={pending}>{t('ذخیره','Save')}</button><button type="button" disabled={pending||!inbox.preferences.inApp} onClick={()=>void act('test')}>{t('اعلان آزمایشی','Test notification')}</button></form>:<>
  {!!inbox.history.length&&<div className="choice-row"><button disabled={pending||!inbox.unread} onClick={()=>void act('readAll')}>{t('خواندن همه','Mark all read')}</button><button disabled={pending} onClick={()=>setClear(true)}>{t('پاک کردن تاریخچه','Clear history')}</button></div>}
  {clear&&<div><p>{t('همهٔ اعلان‌ها پاک شوند؟','Clear all notifications?')}</p><button disabled={pending} onClick={async()=>{if(await act('clear'))setClear(false)}}>{t('تأیید','Confirm')}</button><button onClick={()=>setClear(false)}>{t('انصراف','Cancel')}</button></div>}
- {!groups.size&&<p>{t('هنوز اعلانی نداری.','No notifications yet.')}</p>}
+ {children}{!groups.size&&<p>{t('هنوز اعلانی نداری.','No notifications yet.')}</p>}
  {Array.from(groups,([title,items])=><section key={title}><h3>{title}</h3>{items.map(item=><div className="notice-row" key={item.id}><span>{new Intl.DateTimeFormat(locale,{timeZone:inbox.preferences.timezone,timeStyle:'short'}).format(item.created)} · {item.seen?t('خوانده‌شده','Read'):t('جدید','Unread')}</span>
  {(['tasks','events','goals','couple','anniversaries','cycle'].includes(item.category))&&<button onClick={async()=>{if(await act('read',{id:item.id})){setOpen(false);navigate(({tasks:'board',events:'calendar',goals:'goals',couple:'partner',anniversaries:'board',cycle:'cycle'} as Partial<Record<Notice['category'],string>>)[item.category]||'today')}}}>{t('مشاهده','Open')}</button>}
  {!item.seen&&<button aria-label={t('خواندم','Mark read')} disabled={pending} onClick={()=>void act('read',{id:item.id})}><Check/></button>}
