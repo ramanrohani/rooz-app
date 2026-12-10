@@ -37,6 +37,12 @@ export default function NotificationCenter({account,navigate}:{account:string;na
   return ()=>{active=false;sequence.current++;channel.current?.close();channel.current=null;window.removeEventListener('focus',reload);window.removeEventListener('online',reload);window.removeEventListener('offline',reload)};
  },[account,reload]);
  useEffect(()=>{
+  if(!('setAppBadge' in navigator))return;
+  const count=inbox?.unread||0;
+  if(count)void navigator.setAppBadge(count).catch(()=>{});
+  return ()=>{void navigator.clearAppBadge?.().catch(()=>{})};
+ },[inbox?.unread]);
+ useEffect(()=>{
   const show=()=>{setOpen(true);setSettings(false);void reload()};
   const onMessage=(e:MessageEvent)=>{if(e.data?.type==='open-notifications')show()};
   const url=new URL(location.href);
@@ -79,7 +85,7 @@ export default function NotificationCenter({account,navigate}:{account:string;na
  {clear&&<div><p>{t('همهٔ اعلان‌ها پاک شوند؟','Clear all notifications?')}</p><button disabled={pending} onClick={async()=>{if(await act('clear'))setClear(false)}}>{t('تأیید','Confirm')}</button><button onClick={()=>setClear(false)}>{t('انصراف','Cancel')}</button></div>}
  {!groups.size&&<p>{t('هنوز اعلانی نداری.','No notifications yet.')}</p>}
  {Array.from(groups,([title,items])=><section key={title}><h3>{title}</h3>{items.map(item=><div className="notice-row" key={item.id}><span>{new Intl.DateTimeFormat(locale,{timeZone:inbox.preferences.timezone,timeStyle:'short'}).format(item.created)} · {item.seen?t('خوانده‌شده','Read'):t('جدید','Unread')}</span>
- {(item.category==='tasks'||item.category==='events')&&<button onClick={async()=>{if(await act('read',{id:item.id})){setOpen(false);navigate(item.category==='tasks'?'board':'calendar')}}}>{t('مشاهده','Open')}</button>}
+ {(['tasks','events','goals','couple','anniversaries','cycle'].includes(item.category))&&<button onClick={async()=>{if(await act('read',{id:item.id})){setOpen(false);navigate(({tasks:'board',events:'calendar',goals:'goals',couple:'partner',anniversaries:'board',cycle:'cycle'} as Partial<Record<Notice['category'],string>>)[item.category]||'today')}}}>{t('مشاهده','Open')}</button>}
  {!item.seen&&<button aria-label={t('خواندم','Mark read')} disabled={pending} onClick={()=>void act('read',{id:item.id})}><Check/></button>}
  <button aria-label={t('حذف','Delete')} disabled={pending} onClick={()=>void act('delete',{id:item.id})}><Trash2/></button></div>)}</section>)}</>}</>}</dialog>}</>
 }
