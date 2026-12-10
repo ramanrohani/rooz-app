@@ -29,11 +29,29 @@ test('campaign drafts require review, batch eligibility and explicit idempotent 
  assert.equal(saved.status,200);const {id}=await saved.json();
  assert.equal((await (await admin({action:'preview',content})).json()).estimate,44);
  assert.equal((await admin({action:'image',id,revision:1,image:Buffer.from('<svg></svg>').toString('base64')})).status,400);
- const upload=await admin({action:'image',id,revision:1,image:readFileSync('public/icons/icon-192.png').toString('base64')});
- assert.equal(upload.status,200);
- assert.equal((await admin({action:'publish',id,revision:2,estimate:44})).status,403);
- assert.equal((await admin({action:'publish',id,revision:2,estimate:44,confirm:true})).status,200);
- assert.equal((await admin({action:'publish',id,revision:2,estimate:44,confirm:true})).status,409);
+ const cover=readFileSync('public/icons/icon-192.png').toString('base64');
+ const imageAudits=()=>sql.prepare("SELECT count(*) n FROM ops_audit WHERE action='campaign_image' AND target_id=? AND outcome='ok'").get(id).n;
+ const coverCount=()=>sql.prepare('SELECT count(*) n FROM ops_campaign_images WHERE campaign=?').get(id).n;
+ const revision=()=>sql.prepare('SELECT revision FROM ops_campaigns WHERE id=?').get(id).revision;
+ const batch=db.batch.bind(db);
+ const race=async body=>{
+  db.batch=async statements=>{sql.prepare('UPDATE ops_campaigns SET revision=revision+1 WHERE id=?').run(id);return batch(statements)};
+  try{return await admin(body)}finally{db.batch=batch}
+ };
+ const staleUpload=await race({action:'image',id,revision:1,image:cover});
+ assert.equal(staleUpload.status,409);
+ assert.equal((await staleUpload.json()).code,'campaign_conflict');
+ assert.equal(coverCount(),0);assert.equal(imageAudits(),0);assert.equal(revision(),2);
+ assert.equal((await admin({action:'image',id,revision:2,image:null})).status,200);
+ assert.equal(revision(),2);assert.equal(imageAudits(),0);
+ const staleRemove=await race({action:'image',id,revision:2,image:null});
+ assert.equal(staleRemove.status,409);assert.equal((await staleRemove.json()).code,'campaign_conflict');
+ assert.equal(coverCount(),0);assert.equal(imageAudits(),0);assert.equal(revision(),3);
+ const upload=await admin({action:'image',id,revision:3,image:cover});
+ assert.equal(upload.status,200);assert.equal(coverCount(),1);assert.equal(imageAudits(),1);assert.equal(revision(),4);
+ assert.equal((await admin({action:'publish',id,revision:4,estimate:44})).status,403);
+ assert.equal((await admin({action:'publish',id,revision:4,estimate:44,confirm:true})).status,200);
+ assert.equal((await admin({action:'publish',id,revision:4,estimate:44,confirm:true})).status,409);
  await publishCampaignBatch(env,now);assert.equal(sql.prepare('SELECT count(*) n FROM ops_campaign_recipients').get().n,39);
  await publishCampaignBatch(env,now);await publishCampaignBatch(env,now);
  assert.equal(sql.prepare('SELECT count(*) n FROM ops_campaign_recipients').get().n,44);
