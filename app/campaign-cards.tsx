@@ -27,7 +27,7 @@ export default function CampaignCards({account,edit,accept,dashboard=false}:{acc
   const observer=new IntersectionObserver(entries=>{
    for(const entry of entries){
     const id=(entry.target as HTMLElement).dataset.campaignId;
-    if(!id||!entry.isIntersecting||document.visibilityState!=='visible'||viewed.current.has(id))continue;
+    if(!id||!entry.isIntersecting||entry.intersectionRatio<0.5||document.visibilityState!=='visible'||viewed.current.has(id))continue;
     viewed.current.add(id);
     void fetch('/api/suggestions',{method:'POST',headers:{'X-Rooz-Account':account,'Content-Type':'application/json'},
      body:JSON.stringify({id,action:'view'})}).then(response=>{if(!response.ok)viewed.current.delete(id)}).catch(()=>viewed.current.delete(id));

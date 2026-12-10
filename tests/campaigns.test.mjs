@@ -43,6 +43,9 @@ test('campaign drafts require review, batch eligibility and explicit idempotent 
  assert.equal(image.headers.get('Content-Type'),'image/png');
  assert.equal(image.headers.get('Cache-Control'),'private, no-store');
  assert.equal(cards.campaigns[0].event.date,'2027-03-21');assert.equal(cards.campaigns[0].users,undefined);
+ assert.equal((await suggestionsRequest(request('suggestions',{id,action:'view'},'u02'),env)).status,409);
+ assert.equal((await suggestionsRequest(request('suggestions',{id,action:'view'}),env)).status,200);
+ assert.equal(sql.prepare("SELECT COUNT(viewed) AS n FROM ops_campaign_recipients").get().n,1);
  const body={action:'save',suggestion:id,suggestionAccount:'u00',event:{title:'Customized',date:'2027-03-21',start:'09:00',end:'10:30',category:'personal',notes:'',visibility:'details',shared:false}};
  const first=await (await dataRequest(request('calendar',body),env)).json();
  const again=await (await dataRequest(request('calendar',body),env)).json();
