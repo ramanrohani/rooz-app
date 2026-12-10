@@ -63,3 +63,31 @@ test('goal and assigned task reminders respect source ownership and cancel on re
  sql.exec("UPDATE mu_goal_sessions SET start='10:00' WHERE id='s'");
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_notices WHERE category='goals'").get().n,0);
 });
+
+test('fresh partner invitations stop appearing after disconnect and opt-in digests deduplicate',async t=>{
+ const {db,sql}=database();t.after(()=>sql.close());
+ const {insertPersonalDigests}=await importTestBundle("export * from './lib/notice-digests'");
+ const now=Date.parse('2026-03-21T08:30Z');
+ for(const id of ['one','two']){
+  sql.prepare("INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,'fixture',1)").run(id,id+'@synthetic.invalid',id);
+ }
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('space','couple');INSERT INTO mu_members VALUES('one','space','couple'),('two','space','couple')");
+ const event={title:'private',start:'15:00',date:'2026-03-21',shared:1,invitation_status:'pending'};
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('invite','space','one','events',?,?)").run(JSON.stringify(event),now);
+ const env={DB:db,NOTIFICATIONS_ENABLED:'true',APP_ORIGIN:'https://synthetic.invalid'};
+ await runNoticeSchedule(env,now);
+ assert.deepEqual(sql.prepare("SELECT user_id FROM mu_notices WHERE category='couple'").all().map(row=>row.user_id),['two']);
+ sql.prepare("INSERT INTO mu_notices(id,user_id,category,created,expires) VALUES('z','two','tasks',?,?)").run(now,now+60000);
+ sql.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?)').run('two',JSON.stringify({...defaultPreferences,timezone:'UTC',categories:['summaries']}));
+ await insertPersonalDigests(env,now);
+ await insertPersonalDigests(env,now+60000);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_notices WHERE category='summaries'").get().n,1);
+ t.mock.method(Date,'now',()=>now);
+ const token='2'.repeat(64);
+ sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await digest(token),'two',Date.now()+60000);
+ const req=new Request(env.APP_ORIGIN+'/api/notifications',{headers:{Cookie:'__Host-rooz_staging='+token,'X-Rooz-Account':'two'}});
+ assert.ok((await (await notificationsRequest(req,env)).json()).history.some(n=>n.category==='couple'));
+ sql.exec("DELETE FROM mu_members WHERE user_id='two'");
+ const response=await notificationsRequest(req,env);
+ assert.ok(!(await response.json()).history.some(n=>n.category==='couple'||n.category==='cycle'));
+});
