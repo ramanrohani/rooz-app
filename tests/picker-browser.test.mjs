@@ -38,6 +38,46 @@ test('picker selections remain staged until confirmation across locales and view
  assert.match(await page.locator('output').innerText(),fa?/2025-03-21/:/2025-04-01/);
  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
  await page.getByRole('button',{name:'time',exact:true}).click();
+ const geometry=await panel.getByRole('spinbutton').evaluateAll(wheels=>wheels.map(wheel=>{
+  const bounds=wheel.getBoundingClientRect();
+  const rows=Array.from(wheel.children).filter(row=>{
+   const box=row.getBoundingClientRect();
+   return box.top>=bounds.top-1&&box.bottom<=bounds.bottom+1;
+  });
+  const selected=rows.find(row=>row.classList.contains('selected'))?.getBoundingClientRect();
+  return {height:bounds.height,width:bounds.width,values:rows.map(row=>row.textContent.trim().replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776))),
+   centerOffset:selected?Math.abs(selected.top+selected.height/2-bounds.top-bounds.height/2):null};
+ }));
+ assert.deepEqual(geometry.map(wheel=>wheel.values),[['22','23','00','01','02'],['59','00','01','02','03']]);
+ for(const wheel of geometry){
+  assert.ok(wheel.height>=220&&wheel.height<=260);
+  assert.ok(wheel.width>80);
+  assert.ok(wheel.centerOffset!==null&&wheel.centerOffset<=1);
+ }
+ assert.equal(await panel.locator('.rooz-wheel-separator').textContent(),':');
+ if(width===390&&!fa){
+  const hour=panel.getByRole('spinbutton',{name:'Hour'});
+  const minute=panel.getByRole('spinbutton',{name:'Minute'});
+  await hour.press('ArrowUp');
+  assert.equal(await hour.getAttribute('aria-valuenow'),'23');
+  await minute.evaluate(wheel=>wheel.scrollBy(0,3.25*wheel.firstElementChild.getBoundingClientRect().height));
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Minute"]')?.getAttribute('aria-valuenow')==='4');
+  assert.equal(await panel.getByRole('textbox').inputValue(),'23:04');
+  assert.ok(await minute.evaluate(wheel=>{
+   const height=wheel.firstElementChild.getBoundingClientRect().height;
+   return Math.abs(wheel.scrollTop-Math.round(wheel.scrollTop/height)*height)<=1;
+  }));
+  await page.setViewportSize({width,height:360});
+  const input=await panel.getByRole('textbox').boundingBox();
+  const confirm=await panel.getByRole('button',{name:'Confirm'}).boundingBox();
+  assert.ok(input.y>=0&&input.y+input.height<=confirm.y&&confirm.y+confirm.height<=360);
+  assert.equal(await panel.getByRole('textbox').inputValue(),'23:04');
+  assert.ok(await minute.evaluate(wheel=>{
+   const height=wheel.firstElementChild.getBoundingClientRect().height;
+   return Math.abs(wheel.scrollTop-Math.round(wheel.scrollTop/height)*height)<=1;
+  }));
+  await page.setViewportSize({width,height:800});
+ }
  await panel.getByRole('textbox').fill('2359');
  await panel.getByRole('button',{name:fa?'انصراف':'Cancel'}).click();
  assert.match(await page.locator('output').innerText(),/00:01$/);

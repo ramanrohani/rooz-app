@@ -1,14 +1,123 @@
 .rooz-picker{position:fixed;inset:0;margin:auto;width:min(26rem,100%);height:fit-content;max-height:90dvh;overflow:auto;overscroll-behavior:contain;padding:1rem;border-radius:1rem;color:inherit;background:var(--panel,Canvas);color:var(--ink,CanvasText)}
 .rooz-picker::backdrop{background:#12101770}
-.rooz-picker header,.rooz-picker footer,.rooz-wheels{display:flex;align-items:center;justify-content:space-between;gap:.25rem}
+.rooz-picker header,.rooz-picker footer{display:flex;align-items:center;justify-content:space-between;gap:.25rem}
 .rooz-picker footer{margin-block-start:1rem;flex-wrap:wrap}
 .rooz-picker button{min-height:44px}
 .rooz-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:2px}
 .rooz-days [aria-current=date]{text-decoration:underline}
-.rooz-days [aria-pressed=true],.rooz-wheel .selected{outline:2px solid currentColor;outline-offset:-3px;font-weight:bold}
-.rooz-wheels{justify-content:center;margin-block:1rem}
-.rooz-wheel{height:132px;width:5rem;overflow:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;padding-block:44px;box-sizing:border-box}
-.rooz-wheel button{display:block;width:100%;height:44px;scroll-snap-align:center}
+.rooz-days [aria-pressed=true]{outline:2px solid currentColor;outline-offset:-3px;font-weight:bold}
+dialog.rooz-picker--time {
+  box-sizing: border-box;
+  width: min(27rem, 100%);
+  max-height: calc(100dvh - 1.5rem);
+  scrollbar-gutter: auto;
+  scroll-padding: .75rem;
+}
+
+.rooz-picker--time h2 {
+  margin: 0 0 .75rem;
+}
+
+.rooz-picker--time input {
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rooz-picker--time footer {
+  gap: .5rem;
+  margin-block-start: .75rem;
+}
+
+.rooz-wheels {
+  --wheel-row: clamp(44px, 7dvh, 52px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1.25rem minmax(0, 1fr);
+  align-items: center;
+  margin-block-end: .75rem;
+  font-size: clamp(1.4rem, 6.8vw, 1.7rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.rooz-wheels::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: var(--wheel-row);
+  transform: translateY(-50%);
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--accent, currentColor) 12%, transparent);
+  pointer-events: none;
+}
+
+.rooz-wheel-separator {
+  position: relative;
+  text-align: center;
+  font-weight: 600;
+}
+
+.rooz-wheel {
+  height: calc(var(--wheel-row) * 5);
+  overflow: hidden auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 28%), rgb(0 0 0 / 62%) 29%, #000 42% 58%, rgb(0 0 0 / 62%) 71%, rgb(0 0 0 / 28%));
+}
+
+.rooz-wheel::before,
+.rooz-wheel::after {
+  content: "";
+  display: block;
+  height: calc(var(--wheel-row) * 2);
+}
+
+.rooz-picker--time .rooz-wheel button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  height: var(--wheel-row);
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  scroll-snap-align: center;
+}
+
+.rooz-picker--time .rooz-wheel .selected {
+  font-weight: 650;
+}
+
+.rooz-wheel:focus-visible {
+  outline: none;
+}
+
+.rooz-wheel:focus-visible .selected {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .22em;
+}
+
+@media (max-width: 600px) {
+  dialog.rooz-picker.rooz-picker--time {
+    max-height: calc(100dvh - max(.5rem, env(safe-area-inset-top)));
+    padding-inline: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+}
+
+@media (max-height: 400px) {
+  .rooz-wheels {
+    --wheel-row: clamp(32px, calc((100dvh - 176px) / 5), 44px);
+  }
+  dialog.rooz-picker--time {
+    padding-block-start: .625rem;
+  }
+}
 @media(max-width:600px){dialog.rooz-picker{inset:auto 0 0;margin:0 auto;width:100%;max-width:100%;box-sizing:border-box;border-radius:1rem 1rem 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom))}}
 
 .rooz-month-select{display:flex;gap:.5rem;margin-block:.6rem}
