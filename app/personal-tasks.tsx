@@ -4,6 +4,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {Check,Trash2} from 'lucide-react';
 import {PersonalTask} from '../lib/features';
 import {fa,fmt} from '../lib/calendar';
+import TaskEntry from './task-entry';
 import ModalDialog from './modal-dialog';
 
 export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];act:(body:any)=>Promise<any>;toast:(message:string)=>void}){
@@ -27,21 +28,22 @@ export default function PersonalTasks({tasks,act,toast}:{tasks:PersonalTask[];ac
   setPending(true);
   try{await act(body);return true}catch(error){toast(error instanceof Error?error.message:'ذخیره نشد؛ دوباره امتحان کن.');return false}finally{setPending(false)}
  }
- return <><form className="feature-card" noValidate onSubmit={async e=>{
+ return <><form className="task-compose" noValidate onSubmit={async e=>{
   e.preventDefault();
+  if(pending)return;
   if(!title.trim()){toast('عنوان کار را وارد کن.');return}
   if(count>0&&(!date||!time)){toast('تاریخ و ساعت یادآوری را وارد کن.');return}
   if(await perform({action:'personal_save',title,date,time,reminder_count:count,interval_minutes:interval}))setTitle('');
  }}>
-  <h3>یک کار برای خودم</h3><p className="helper">فقط خودت این کارها را می‌بینی. یادآوری‌ها به تلگرام خودت فرستاده می‌شوند.</p>
-  <label>عنوان<input required maxLength={150} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+  <TaskEntry title={title} change={setTitle} pending={pending} summary={count?fa(count)+' یادآوری'+(date?' · '+fmt(new Date(date+'T12:00:00'),{month:'long',day:'numeric'})+' · '+time.replace(/\d/g,d=>fa(d)):' · انتخاب زمان'):undefined}>
+  <p className="helper">فقط خودت این کارها را می‌بینی. یادآوری‌ها به تلگرام خودت فرستاده می‌شوند.</p>
   <label>تعداد یادآوری<select ref={reminderControl} value={count} onChange={e=>{anchor.current=e.target.getBoundingClientRect().top;setCount(Number(e.target.value))}}>
    <option value={0}>خاموش</option>{Array.from({length:10},(_,i)=><option key={i} value={i+1}>{fa(i+1)} بار</option>)}
   </select></label>
   {count>0&&<><DateTimePicker label="زمان اولین یادآوری (تهران)" value={[date,time]} onChange={([d,t])=>{setDate(d);setTime(t)}}/>
   {count>1&&<label>فاصلهٔ یادآوری‌ها<select value={interval} onChange={e=>setInterval(Number(e.target.value))}>{[[15,'۱۵ دقیقه'],[30,'۳۰ دقیقه'],[60,'۱ ساعت'],[120,'۲ ساعت'],[1440,'۱ روز']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
   <p className="helper">با انجام دادن یا حذف کار، یادآوری‌های بعدی متوقف می‌شوند.</p></>}
-  <button type="submit" className="primary" disabled={pending}>ذخیره کار شخصی</button>
+  </TaskEntry>
  </form><div className="section-heading"><h2>{fa(tasks.filter(task=>!task.done).length)} کار باقی‌مانده</h2><span className="muted-label">{fa(tasks.filter(task=>task.done).length)} انجام‌شده</span></div><div className="task-list">{tasks.map(task=><article className={'task-card '+(task.done?'done':'')} key={task.id}>
   <button aria-label={task.done?'انجام نشده':'انجام شد'} className="task-check" disabled={pending} onClick={()=>perform({action:'personal_toggle',id:task.id,revision:task.revision,done:!task.done})}>{!!task.done&&<Check className="task-checkmark" size={16}/>}</button>
   <div><strong>{task.title}</strong><small>{task.reminder_count?fa(task.reminder_count)+' یادآوری · '+fmt(new Date(task.remind_at),{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}):'بدون یادآوری'}</small></div>
