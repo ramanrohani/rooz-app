@@ -271,6 +271,12 @@ function CycleEraseInline({ onDeleted }: { onDeleted: () => Promise<void> }) {
  );
 }
 
+function searchText(text: string) {
+ return text.normalize('NFKC').toLowerCase()
+  .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
+  .replace(/[\u064B-\u065F\u200C\s]/g, '');
+}
+
 export default function SettingsHub(props: SettingsHubProps) {
  const [query, setQuery] = useState('');
  const [loggingOut, setLoggingOut] = useState(false);
@@ -316,7 +322,7 @@ export default function SettingsHub(props: SettingsHubProps) {
      id: 'partner',
      title: 'مدیریت پارتنر',
      subtitle: props.hasPartner ? `متصل به ${props.partner?.name || 'پارتنر'}` : 'دعوت یا پذیرش فضای دونفره',
-     keywords: 'پارتنر دونفره دعوت قطع ارتباط couple partner',
+     keywords: 'پارتنر همسر همراه دونفره دعوت قطع ارتباط couple partner invite',
      icon: HeartHandshake,
      badge: props.hasPartner ? 'متصل' : undefined,
      visible: true,
@@ -333,7 +339,7 @@ export default function SettingsHub(props: SettingsHubProps) {
      id: 'google-calendar',
      title: 'گوگل کلندر',
      subtitle: 'اتصال، همگام‌سازی و انتخاب تقویم‌های Google',
-     keywords: 'گوگل کلندر google calendar oauth sync',
+     keywords: 'گوگل کلندر تقویم گوگل google calendar sync',
      icon: Cloud,
      visible: true,
     },
@@ -425,15 +431,15 @@ export default function SettingsHub(props: SettingsHubProps) {
   },
  ];
 
- const normalizedQuery = query.trim().toLowerCase();
+ const terms = query.trim().split(/\s+/).map(searchText).filter(Boolean);
  const visibleGroups = groups
   .map(group => ({
    ...group,
    items: group.items.filter(item => {
     if (!item.visible) return false;
-    if (!normalizedQuery) return true;
-    const target = `${group.title} ${item.title} ${item.subtitle} ${item.keywords}`.toLowerCase();
-    return target.includes(normalizedQuery);
+    if (!terms.length) return true;
+    const target = searchText(`${group.title} ${item.title} ${item.subtitle} ${item.keywords}`);
+    return terms.every(term => target.includes(term));
    }),
   }))
   .filter(group => group.items.length > 0);
@@ -952,7 +958,7 @@ export default function SettingsHub(props: SettingsHubProps) {
     <input
      type="search"
      aria-label="جستجو در تنظیمات"
-     placeholder="جستجو در تنظیمات (مثلاً تم، پارتنر، گزارش مشکل…)"
+     placeholder="جستجو در تنظیمات"
      value={query}
      onChange={e => setQuery(e.target.value)}
     />
