@@ -88,7 +88,7 @@ async function serverFixture(t) {
 test('real admin Worker routes, MFA, RTL and responsive UI in both themes', {timeout:90000},async t=>{
  const {origin,sql,ordinary}=await serverFixture(t);
  const engine=process.env.BROWSER==='webkit'?'webkit':'chromium';
- const browser=await (engine==='webkit'?webkit.launch():chromium.launch({channel:process.env.ROOZ_ADMIN_BROWSER_CHANNEL??'chromium'}));
+ const browser=await (engine==='webkit'?webkit.launch({executablePath:process.env.WEBKIT_EXECUTABLE_PATH}):chromium.launch({channel:process.env.ROOZ_ADMIN_BROWSER_CHANNEL??'chromium'}));
  t.after(()=>browser.close());
  const context=await browser.newContext({ignoreHTTPSErrors:true,colorScheme:'dark',viewport:{width:1440,height:1000}});
  const page=await context.newPage();
