@@ -12,7 +12,8 @@ const coveredBundle=coverageBundlePath('calendar-browser.js');
 const bundle=coveredBundle||dir+'/app.js';
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:bundle,sourcemap:coveredBundle?'inline':false});
 const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
-const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(bundle))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
+const pickerStyles=readFileSync('public/rooz-pickers.css','utf8');
+const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(bundle))}else{res.setHeader('Content-Type','text/html');res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+pickerStyles+'</style><div id="root"></div><script src="/app.js"></script></html>')}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser,checks=0;
 try{
@@ -29,6 +30,15 @@ try{
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
    if(couple&&width===390){mkdirSync('docs/ui-ux-stabilization-screenshots',{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/my-day-390.png',fullPage:true});}
+   if(couple&&width===390){
+    await page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
+    const title=page.locator('.personal-pane input').first();
+    await title.fill('خرید');
+    await page.getByRole('button',{name:'کارهای مشترک',exact:true}).click();
+    await page.getByRole('button',{name:'کارهای شخصی',exact:true}).click();
+    assert.equal(await title.inputValue(),'خرید');
+    await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();
+   }
    const headerMatchesCanvas=await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor);
    assert.ok(headerMatchesCanvas,`header canvas ${width}`);
    if(width<768){
@@ -98,6 +108,41 @@ try{
    await page.locator('dialog').waitFor({state:'visible'});
    if(!active)assert.ok(!/پارتنر|دونفره/.test(await page.locator('dialog').innerText()));
    assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`modal overflow ${width}`);
+   if(width===390&&active){
+    const sheet=page.locator('.event-sheet');
+    const title=sheet.getByLabel('عنوان رویداد',{exact:true});
+    const save=sheet.getByRole('button',{name:'ذخیره رویداد'});
+    assert.ok(await save.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+    await sheet.getByRole('button',{name:/دونفره · با دعوت/}).click();
+    const sentence=sheet.getByLabel('جملهٔ رویداد');
+    await sentence.fill('فردا ساعت ۱۸ تا ۲۰ پیاده‌روی');
+    await sentence.press('Enter');
+    assert.match(await title.inputValue(),/پیاده/);
+    assert.equal(await sheet.getByRole('button',{name:/دونفره · با دعوت/}).getAttribute('aria-pressed'),'true');
+    const allDay=sheet.getByLabel('رویداد تمام‌روز');
+    await allDay.check();await allDay.uncheck();
+    const start=sheet.getByRole('button',{name:'ساعت شروع'});
+    assert.equal(await start.innerText(),'۱۸:۰۰');
+    await start.click();
+    await page.locator('.rooz-picker input').fill('1700');
+    await page.locator('.rooz-picker').getByRole('button',{name:'تأیید'}).click();
+    assert.equal(await sheet.getByRole('button',{name:'ساعت پایان'}).innerText(),'۱۹:۰۰');
+    await title.fill('');
+    await save.click();
+    assert.ok(await sheet.locator('.form-error').evaluate(el=>el===document.activeElement));
+    await title.fill('پیاده‌روی');
+    let payload;
+    await page.route('**/api/calendar',route=>{
+     payload=route.request().postDataJSON();
+     return route.fulfill({status:409,json:{error:'دوباره تلاش کن'}});
+    });
+    await save.click();
+    await sheet.getByRole('alert').waitFor();
+    assert.equal(payload.event.shared,true);
+    assert.equal(payload.event.google_sync,false);
+    assert.equal(await title.inputValue(),'پیاده‌روی');
+    await page.unroute('**/api/calendar');
+   }
    await page.getByRole('button',{name:'انصراف از رویداد'}).click();
    await page.waitForFunction(()=>!document.querySelector('dialog').open);
    if(width===375){await page.screenshot({path:dir+`/${active?'couple':'solo'}-375.png`,fullPage:true})}

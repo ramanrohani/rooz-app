@@ -159,6 +159,10 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
    // Exercise search, feedback submission, My Reports, Account Data gate, and Admin Dashboard at 390px
    if(width===390){
     const searchInput=page.getByRole('searchbox',{name:'جستجو در تنظیمات'});
+    await searchInput.fill('گوگل تقويم');
+    assert.equal(await page.getByRole('button',{name:/گوگل کلندر/}).count(),1);
+    await searchInput.fill('دعوت همسر');
+    assert.equal(await page.getByRole('button',{name:/مدیریت پارتنر/}).count(),1);
     await searchInput.fill('گزارش مشکل');
     await page.getByRole('button',{name:/گزارش مشکل/}).click();
     const form=page.locator('.feedback-form');
