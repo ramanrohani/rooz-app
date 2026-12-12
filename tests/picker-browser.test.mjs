@@ -38,6 +38,9 @@ test('picker selections remain staged until confirmation across locales and view
  assert.match(await page.locator('output').innerText(),fa?/2025-03-21/:/2025-04-01/);
  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
  await page.getByRole('button',{name:'time',exact:true}).click();
+ // The wheels mount inside a closed dialog. ResizeObserver aligns them during
+ // the first visible layout, so sample after that frame has been painted.
+ await panel.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
  const geometry=await panel.getByRole('spinbutton').evaluateAll(wheels=>wheels.map(wheel=>{
   const bounds=wheel.getBoundingClientRect();
   const rows=Array.from(wheel.children).filter(row=>{
