@@ -1,5 +1,6 @@
 'use client';
 import {createContext, useContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useSheetViewport} from '../hooks/use-sheet-viewport';
 import {createPortal} from 'react-dom';
 import {add, key, parse, parts, startMonth, startWeek, today} from '../lib/calendar';
 import {calendarMonth,calendarYearStart} from '../lib/picker-calendar';
@@ -14,6 +15,7 @@ const copy = {
 function language(){return typeof document !== 'undefined' && document.documentElement.lang.startsWith('en')?'en':'fa'}
 function Panel({label,close,children,time=false}:{label:string;close:()=>void;children:ReactNode;time?:boolean}){
  const ref=useRef<HTMLDialogElement>(null);
+ useSheetViewport(ref);
  useLayoutEffect(()=>{
   const dialog=ref.current!;
   const previous=document.activeElement;
