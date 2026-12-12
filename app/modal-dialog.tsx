@@ -1,4 +1,5 @@
 'use client';
+import {useSheetViewport} from '../hooks/use-sheet-viewport';
 import { useEffect, useRef, type ReactNode } from 'react';
 
 type ModalDialogProps = {
@@ -16,6 +17,8 @@ export default function ModalDialog({
  onClose,
  children,
 }: Readonly<ModalDialogProps>) {
+ const backdrop=useRef<HTMLDivElement>(null);
+ useSheetViewport(backdrop);
  const panelRef = useRef<HTMLDivElement>(null);
  const closeRef = useRef(onClose);
 
@@ -43,7 +46,7 @@ export default function ModalDialog({
  }, []);
 
  return (
-  <div className="goal-dialog-backdrop">
+  <div ref={backdrop} className="goal-dialog-backdrop">
    <button
     type="button"
     className="goal-dialog-scrim"

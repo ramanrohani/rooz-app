@@ -49,7 +49,9 @@ try{
   const selector=await page.locator('.board-tabs').boundingBox();
   assert.ok(selector.y>=-1&&selector.y+selector.height<=755,`board selector visible after tall tab: ${width} ${female} ${couple}`);
   const bar=await nav.boundingBox();
-  const geometry=()=>page.locator('form.feature-card').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}));
+  assert.equal(await page.getByLabel('تعداد یادآوری').isVisible(),false);
+  await page.getByRole('button',{name:'یادآوری کار',exact:true}).click();
+  const geometry=()=>page.locator('form.task-compose').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}));
   const off=await geometry();
   for(const count of ['1','0','3','0']){
    await page.getByLabel('تعداد یادآوری').selectOption(count);

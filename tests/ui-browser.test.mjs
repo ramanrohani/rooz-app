@@ -33,8 +33,17 @@ try{
    if(couple&&width===390){
     await page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
     const title=page.locator('.personal-pane input').first();
+    assert.ok((await page.locator('.personal-pane form').boundingBox()).height<=56);
     await title.fill('خرید');
     await page.getByRole('button',{name:'کارهای مشترک',exact:true}).click();
+    const shared=page.locator('form.task-compose:visible');
+    assert.ok((await shared.boundingBox()).height<=56);
+    await shared.getByRole('button',{name:'مسئول و مهلت'}).click();
+    const [assignee,deadline]=await Promise.all([shared.locator('select').boundingBox(),shared.locator('.rooz-picker-trigger').boundingBox()]);
+    assert.ok(Math.abs(assignee.y-deadline.y)<2&&Math.abs(assignee.height-deadline.height)<2);
+    await shared.locator('select').selectOption('b');
+    await shared.getByRole('button',{name:'مسئول و مهلت'}).click();
+    assert.match(await shared.locator('.task-summary').innerText(),/همراه/);
     await page.getByRole('button',{name:'کارهای شخصی',exact:true}).click();
     assert.equal(await title.inputValue(),'خرید');
     await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();
@@ -110,6 +119,46 @@ try{
    assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`modal overflow ${width}`);
    if(width===390&&active){
     const sheet=page.locator('.event-sheet');
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('.event-sheet')).opacity==='1');
+    assert.ok((await sheet.boundingBox()).height<680);
+    assert.equal(await sheet.locator('.when-values .rooz-picker-trigger').count(),3);
+    assert.equal(await sheet.locator('.event-options details[open]').count(),0);
+    const head=sheet.locator('.modal-head');
+    const original=await page.locator('html').evaluate(el=>({...el.dataset}));
+    for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light']){
+     for(const appearance of ['normal','glass']){
+      const seamless=await head.evaluate((el,state)=>{
+       Object.assign(document.documentElement.dataset,state);
+       const css=getComputedStyle(el);
+       return css.backgroundColor==='rgba(0, 0, 0, 0)'&&css.backgroundImage==='none'&&css.boxShadow==='none'&&css.borderBottomWidth==='0px'&&
+        [...el.querySelectorAll('button')].every(button=>button.offsetHeight>=44&&button.offsetWidth>=44);
+      },{theme,appearance});
+      assert.ok(seamless,theme+' '+appearance+' header and touch targets');
+     }
+    }
+    await page.locator('html').evaluate((el,state)=>Object.assign(el.dataset,state),original);
+    // Mobile keyboards can leave the layout viewport at its original height.
+    await page.evaluate(()=>{
+     Object.defineProperty(window.visualViewport,'height',{configurable:true,value:390});
+     window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    const keyboardSheet=await sheet.boundingBox();
+    assert.ok(keyboardSheet.y>=0&&keyboardSheet.y+keyboardSheet.height<=390);
+    await page.evaluate(()=>{
+     delete window.visualViewport.height;
+     window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await page.setViewportSize({width,height:450});
+    const body=sheet.locator('.event-content');
+    const top=(await head.boundingBox()).y;
+    await body.evaluate(el=>el.scrollTop=el.scrollHeight);
+    assert.ok(await body.evaluate(el=>el.scrollTop>0));
+    assert.ok(Math.abs((await head.boundingBox()).y-top)<1,'scroll keeps header in place');
+    await page.setViewportSize({width,height:950});
+    await sheet.locator('.event-repeat summary').click();
+    await sheet.locator('.event-repeat select').selectOption('weekly');
+    await sheet.locator('.event-repeat summary').click();
+    assert.match(await sheet.locator('.event-repeat summary').innerText(),/هفتگی/);
     const title=sheet.getByLabel('عنوان رویداد',{exact:true});
     const save=sheet.getByRole('button',{name:'ذخیره رویداد'});
     assert.ok(await save.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
@@ -138,6 +187,7 @@ try{
     });
     await save.click();
     await sheet.getByRole('alert').waitFor();
+    assert.equal(payload.event.repeat_rule,'weekly');
     assert.equal(payload.event.shared,true);
     assert.equal(payload.event.google_sync,false);
     assert.equal(await title.inputValue(),'پیاده‌روی');
