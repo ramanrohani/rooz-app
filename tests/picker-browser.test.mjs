@@ -60,7 +60,7 @@ test('picker selections remain staged until confirmation across locales and view
   const minute=panel.getByRole('spinbutton',{name:'Minute'});
   await hour.press('ArrowUp');
   assert.equal(await hour.getAttribute('aria-valuenow'),'23');
-  await minute.evaluate(wheel=>wheel.scrollBy(0,3.25*wheel.firstElementChild.getBoundingClientRect().height));
+  await minute.evaluate(wheel=>wheel.scrollBy(0,3*wheel.firstElementChild.getBoundingClientRect().height));
   await page.waitForFunction(()=>document.querySelector('[aria-label="Minute"]')?.getAttribute('aria-valuenow')==='4');
   assert.equal(await panel.getByRole('textbox').inputValue(),'23:04');
   assert.ok(await minute.evaluate(wheel=>{

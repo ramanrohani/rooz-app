@@ -1476,3 +1476,32 @@ dialog[data-motion=closed]{pointer-events:none}
  .mood-card .mood-grid button{flex-direction:column;text-align:center;justify-content:center;gap:4px;padding:10px}
  .mood-card .mood-grid button span{font-size:30px}
 }
+
+/* Event editing stays reachable while scrolling long reminder and conflict lists. */
+dialog.event-sheet{scroll-padding-top:80px;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+.event-sheet .modal-head,:root[data-appearance=glass] .event-sheet .modal-head{background:var(--panel);gap:8px;isolation:isolate}
+.event-sheet .modal-head h2{flex:1;min-width:0;font-size:15px}
+.event-sheet .modal-head .event-save,.event-sheet .modal-head .cancel-event{min-height:44px;width:auto;padding-inline:12px;flex:none}
+.event-sheet summary{cursor:pointer;color:var(--accent);font-size:13px;font-weight:600;padding:13px 0}
+.event-sheet details{border-block:1px solid var(--line);margin-block:14px}
+.event-sheet details[open]{padding-bottom:12px}
+.event-schedule fieldset{margin:14px 0;min-width:0;border:1px solid var(--line);border-radius:14px;padding:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.event-schedule fieldset label.cycle-check{min-height:44px;margin:0;padding:4px;line-height:1.55}
+.event-schedule fieldset button{grid-column:1/-1;white-space:normal;height:auto;min-height:44px}
+.event-sheet .quick-entry .inline-form{display:flex;flex-flow:row nowrap;gap:6px}
+.event-sheet .quick-entry .inline-form input{flex:1;min-width:0}
+.event-sheet .quick-entry .inline-form button{width:auto;min-height:44px;flex:none}
+.event-sheet :is(input:not([type=checkbox],[type=radio]),select,.rooz-picker-trigger){min-height:44px}
+.event-sheet :focus-visible,.planner-board :focus-visible,.free-panel :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.free-slots bdi{direction:ltr;white-space:nowrap}
+@media(max-width:540px){
+ dialog.event-sheet{max-height:calc(100dvh - max(14px,env(safe-area-inset-top)));padding-inline:14px;scrollbar-gutter:auto}
+ .event-sheet .modal-icon,.event-sheet .cancel-event span{display:none}
+ .event-sheet .modal-head .cancel-event{min-width:44px}
+ .event-sheet .quick-entry .inline-form input::placeholder{font-size:12px}
+ .event-sheet .quick-entry .inline-form button{padding-inline:7px}
+}
+
+.date-picker-row .slot-add{flex:none;min-width:44px;min-height:44px}
+.date-picker-row .rooz-picker-trigger{min-width:0;flex:1}
+@media(min-width:768px){.date-picker-row .slot-add{display:none}}
