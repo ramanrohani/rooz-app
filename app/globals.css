@@ -1643,3 +1643,8 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 @media(min-width:768px){.app-shell .goal-dialog-backdrop{align-items:center}}
 
 @supports not (color:color-mix(in srgb,red,blue)){:root[data-appearance=glass] :is(dialog,.goal-dialog){background-color:var(--panel)}}
+
+/* A previous save may still be announced when another sheet opens. */
+.app-shell:has(.goal-dialog-backdrop)>.toast{
+ top:max(10px,env(safe-area-inset-top));bottom:auto;pointer-events:none
+}

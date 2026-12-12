@@ -137,6 +137,17 @@ try{
      }
     }
     await page.locator('html').evaluate((el,state)=>Object.assign(el.dataset,state),original);
+    // Mobile keyboards can leave the layout viewport at its original height.
+    await page.evaluate(()=>{
+     Object.defineProperty(window.visualViewport,'height',{configurable:true,value:390});
+     window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    const keyboardSheet=await sheet.boundingBox();
+    assert.ok(keyboardSheet.y>=0&&keyboardSheet.y+keyboardSheet.height<=390);
+    await page.evaluate(()=>{
+     delete window.visualViewport.height;
+     window.visualViewport.dispatchEvent(new Event('resize'));
+    });
     await page.setViewportSize({width,height:450});
     const body=sheet.locator('.event-content');
     const top=(await head.boundingBox()).y;
