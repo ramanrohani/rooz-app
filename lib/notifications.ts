@@ -14,7 +14,7 @@ export function parsePreferences(value:unknown):NoticePreferences|null{
  const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
  if(!(p.quietStart===''&&p.quietEnd==='')&&!(time.test(p.quietStart)&&time.test(p.quietEnd)&&p.quietStart!==p.quietEnd))return null;
  if(![0,5,10,15,30,60,1440].includes(p.defaultMinutes))return null;
- return {language:p.language==='en'?'en':'fa',inApp:p.inApp,push:p.push,telegram:p.telegram,sensitivePreview:p.sensitivePreview,categories:[...new Set(p.categories)],timezone:p.timezone,quietStart:p.quietStart,quietEnd:p.quietEnd,defaultMinutes:p.defaultMinutes};
+ return {language:p.language==='en'?'en':'fa',inApp:true,push:p.push,telegram:p.telegram,sensitivePreview:p.sensitivePreview,categories:[...new Set(p.categories)],timezone:p.timezone,quietStart:p.quietStart,quietEnd:p.quietEnd,defaultMinutes:p.defaultMinutes};
 }
 export function quietAt(p:NoticePreferences,now:number){
  if(!p.quietStart||!p.quietEnd)return false;
@@ -29,7 +29,7 @@ const visible=`n.user_id=? AND n.in_app=1 AND n.hidden=0 AND n.expires>? AND (n.
  SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id
  WHERE m.space_id=n.space AND m.user_id=n.user_id AND s.active=1))`;
 export async function notificationsRequest(req:Request,env:MultiEnv){
- if(env.NOTIFICATIONS_ENABLED!=='true')return reply({},404);
+ // The signed-in inbox is independent of the reminder scheduler rollout.
  const user=await currentUser(req.headers.get('cookie')||'',env);
  if(!user)return reply({},401);
  if(req.headers.get('X-Rooz-Account')!==user.id)return reply({},409);
@@ -52,10 +52,8 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
   await env.DB.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings,next_digest_check=0').bind(user.id,JSON.stringify(preferences)).run();
  }else if(body?.action==='test'){
   if(!await rateLimit(env,'notice-test:'+user.id,3,60000))return reply({},429);
-  const preferences=await noticePreferences(env.DB,user.id);
-  if(!preferences.inApp&&!(preferences.push&&env.WEB_PUSH_ENABLED==='true'))return reply({},409);
-  await env.DB.prepare("INSERT INTO mu_notices(id,user_id,category,created,expires,in_app) VALUES(?,?,'test',?,?,?)")
-   .bind(crypto.randomUUID(),user.id,now,now+86400000,Number(preferences.inApp)).run();
+  await env.DB.prepare("INSERT INTO mu_notices(id,user_id,category,created,expires,in_app) VALUES(?,?,'test',?,?,1)")
+   .bind(crypto.randomUUID(),user.id,now,now+86400000).run();
  }else if(['read','delete','readAll','clear'].includes(body?.action)){
   const single=body.action==='read'||body.action==='delete';
   if(single&&(typeof body.id!=='string'||body.id.length>128))return reply({},400);

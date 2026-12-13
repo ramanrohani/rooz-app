@@ -50,6 +50,8 @@ test('notification history, settings, and permission require explicit user actio
    const screenshots=process.env.ROOZ_NOTIFICATION_SCREENSHOTS;
    if(screenshots&&!wk){mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+(en?'desktop-en':'mobile-fa')+'.png',animations:'disabled'})}
    await panel.getByRole('button',{name:en?'Notification settings':'تنظیمات اعلان‌ها'}).click();
+   assert.equal(await panel.getByRole('checkbox',{name:en?'In-app notifications':'اعلان در برنامه'}).count(),0);
+   assert.equal(await panel.getByRole('checkbox',{name:en?'Telegram reminders':'یادآوری‌های تلگرام'}).isChecked(),true);
    assert.equal(await page.evaluate(()=>window.permissionCalls),0);
    await panel.getByRole('button',{name:en?'Enable on this device':'فعال‌سازی روی این دستگاه'}).click({timeout:4000}).catch(async error=>{throw Error(await panel.innerText(),{cause:error})});
    await panel.getByText(en?'Notification permission was declined.':'مجوز اعلان داده نشد.').waitFor();
