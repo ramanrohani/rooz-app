@@ -67,6 +67,12 @@ try{
  context.setDefaultTimeout(9000);
  const errors=[];
  context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
+ context.on('page',tab=>tab.on('console',msg=>{if(msg.text().startsWith('fixture:'))console.log(msg.text())}));
+ await context.addInitScript(()=>{
+  document.addEventListener('submit',e=>{
+   if(e.target.id==='event-editor')console.log('fixture: submitted',document.querySelector('.event-title-field input').value);
+  },true);
+ });
  let page=await context.newPage();
  async function waitFor(check){
   for(let n=0;n<120;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100))}
@@ -74,9 +80,12 @@ try{
  }
  const board=()=>page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
  const save=async title=>{
-  await page.getByLabel('عنوان رویداد').fill(title);
+  const input=page.getByLabel('عنوان رویداد');
+  await input.fill(title);
+  assert.equal(await input.inputValue(),title,'The event editor must contain the requested title');
   await page.getByRole('button',{name:'ذخیره رویداد'}).click();
-  await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
+  await input.waitFor({state:'hidden'});
+  await page.getByText(title,{exact:true}).first().waitFor();
  };
  const offline=async value=>{
   disconnected=value;
@@ -213,6 +222,9 @@ try{
  assert.equal(records('personal_tasks').length,1);
  assert.deepEqual(errors,[]);
  console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
+}catch(error){
+ for(const tab of browser?.contexts()[0]?.pages()||[])console.log('fixture:',(await tab.locator('body').innerText()).slice(-1100));
+ throw error;
 }finally{
  await browser?.close();
  server?.close();
