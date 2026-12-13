@@ -17,6 +17,7 @@ import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
 import {monitorStagingJob,recordStagingFailure} from '../lib/staging-monitoring';
 import {authRequest,currentUser,reply,RequestTooLarge,type MultiEnv} from '../lib/multiuser-auth';
+import {localCookie,needsDevice,offlineKey} from '../lib/offline-key';
 import {dataRequest} from '../lib/multiuser-data';
 import {cycleRequest} from '../lib/multiuser-cycle';
 import {goalsRequest} from '../lib/multiuser-goals';
@@ -76,6 +77,7 @@ const worker = {
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
+    let installLocal=false;
     const admin=env as unknown as AdminEnv;
     if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
     const guarded=withDeletionAccessGuard(admin);
@@ -125,9 +127,10 @@ const worker = {
        if(path.startsWith('/api/auth/')){
         const response=await authRequest(request,multi,ctx);
         if(path==='/api/auth/login'&&response.status===401)recordStagingFailure('auth_login_rejected');
-        return response;
+        return localCookie(response);
        }
-       if(path.startsWith('/api/account/'))return await accountDataRequest(request,multi,ctx);
+       if(path==='/api/offline-key')return offlineKey(request,multi);
+       if(path.startsWith('/api/account/'))return localCookie(await accountDataRequest(request,multi,ctx));
        if(path==='/api/suggestions')return await suggestionsRequest(request,multi);
        if(path==='/api/notifications/devices')return await deviceRequest(request,multi);
        if(path==='/api/notifications')return await notificationsRequest(request,multi);
@@ -155,6 +158,7 @@ const worker = {
        const user=await currentUser(request.headers.get('cookie')||'',multi);
        if(!user)return publicPage(request,multi,path);
        if(await needsOnboarding(multi,user.id))return Response.redirect(new URL('/onboarding',request.url).href,302);
+       installLocal=needsDevice(request.headers.get('cookie')||'');
       }
      }catch(error){
       if(error instanceof RequestTooLarge)return reply({error:'درخواست بزرگ است.'},413);
@@ -198,7 +202,8 @@ const worker = {
        headers.set('X-Content-Type-Options','nosniff');
        headers.set('Referrer-Policy','no-referrer');
       }
-      return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+      const page=new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+      return installLocal&&response.ok?localCookie(page,true):page;
     }
     return response;
   },

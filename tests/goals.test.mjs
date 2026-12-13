@@ -26,6 +26,10 @@ try{
  assert.equal((await post('a',createRequest)).id,created.id);assert.equal(created.status,200);
  assert.equal((await get('b')).goals.length,0,'personal goal stays private');
  assert.equal((await post('b',{action:'progress',goal_id:created.id,amount:60,entry_id:'x'})).status,404);
+ const wrongSpace=request('a');
+ wrongSpace.headers.set('X-Rooz-Space','previous');
+ assert.equal((await goalsRequest(wrongSpace,env)).status,409);
+ assert.equal((await post('a',{action:'progress',goal_id:created.id,amount:5,entry_id:'stale',revision:999})).status,409);
  const first=await get('a');assert.equal(first.goals.length,1);assert.ok(first.suggestions.length>0);
  const suggestion=first.suggestions[0];await post('a',{action:'reject',...suggestion});assert.ok(!(await get('a')).suggestions.some(s=>s.date===suggestion.date&&s.start===suggestion.start));
  assert.equal((await post('a',{action:'progress',goal_id:created.id,amount:60,entry_id:'once'})).duplicate,false);

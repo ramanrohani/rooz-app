@@ -7,6 +7,7 @@ const eslintConfig = defineConfig([
   ...nextTs,
   globalIgnores([
     "dist/**",
+    "public/offline-app.js", // Generated from app/calendar-app.tsx.
     "public/rooz-admin-picker.js", // Generated from components/admin-range.tsx.
     "rooz-app/**",
     ".next/**",

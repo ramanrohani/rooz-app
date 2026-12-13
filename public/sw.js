@@ -1,8 +1,49 @@
-const CACHE='rooz-static-v3';
-self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(['/offline.html','/icons/icon-192.png','/icons/icon-512.png'])).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('rooz-static-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
-// Private HTML and API data are never cached. The offline page holds no account data.
-self.addEventListener('fetch',event=>{if(event.request.mode==='navigate'){event.respondWith(fetch(event.request).catch(()=>caches.match('/offline.html')))}});
+const version=new URL(self.location.href).searchParams.get('v');
+const enabled=/^[a-f0-9]{40}$/.test(version);
+const CACHE='rooz-static-v4-'+(enabled?version:'fallback');
+const shell=['/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css'];
+const assets=['/offline.html','/icons/icon-192.png','/icons/icon-512.png',...(enabled?shell:[])];
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const cache=await caches.open(CACHE);
+ await cache.addAll(assets.map(url=>new Request(url,{cache:'reload',credentials:'omit'})));
+ await self.skipWaiting();
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ const keys=await caches.keys();
+ await Promise.all(keys.filter(k=>k.startsWith('rooz-static-')&&k!==CACHE).map(k=>caches.delete(k)));
+ await self.clients.claim();
+})()));
+// Cloudflare can canonicalize .html URLs. A navigation response cannot carry
+// a redirect chain. Bind the cached public shell to the current navigation.
+async function documentResponse(response){
+ if(!response)return Response.error();
+ return new Response(await response.blob(),{headers:{
+  'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+  'Content-Security-Policy':"frame-ancestors 'none'",
+  'Referrer-Policy':'no-referrer'
+ }});
+}
+async function navigate(request){
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),10000);
+ try{return await fetch(request,{signal:controller.signal})}
+ catch{
+  const cache=await caches.open(CACHE);
+  if(enabled&&new URL(request.url).pathname==='/'){
+   const entries=await Promise.all(shell.map(path=>cache.match(path)));
+   if(entries.every(Boolean))return documentResponse(entries[0]);
+  }
+  return documentResponse(await cache.match('/offline.html'));
+ }finally{clearTimeout(timer)}
+}
+self.addEventListener('fetch',event=>{
+ const request=event.request,url=new URL(request.url);
+ if(request.method!=='GET'||url.origin!==self.location.origin)return;
+ if(request.mode==='navigate')event.respondWith(navigate(request));
+ else if(enabled&&shell.includes(url.pathname)&&!url.search){
+  event.respondWith(caches.open(CACHE).then(async cache=>await cache.match(request)||fetch(request)));
+ }
+});
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
  event.waitUntil((async()=>{

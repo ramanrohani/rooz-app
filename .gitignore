@@ -55,3 +55,6 @@ staging-backup-*.sql
 /.cache/
 
 /public/rooz-admin-picker.js
+
+/public/offline-app.js
+/public/offline-app.css
