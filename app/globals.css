@@ -240,6 +240,7 @@ input::-webkit-date-and-time-value{min-width:0;text-align:center}input::-webkit-
 @media(max-width:767px){
  .topbar:not(.has-mobile-settings){display:none}
  .topbar.has-mobile-settings{height:auto;min-height:calc(52px + env(safe-area-inset-top,0px));gap:8px}
+ .has-mobile-settings .mobile-brand{flex-wrap:wrap;row-gap:0}
  .has-mobile-settings .top-actions{gap:4px;flex-shrink:0}
  .has-mobile-settings .top-actions>.header-settings{width:auto;gap:5px;padding-inline:6px}
  .has-mobile-settings .header-settings-label{display:inline;font-size:12px;color:var(--ink)}
@@ -283,8 +284,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .bottom-nav>button{min-width:0;min-height:44px}
 .bottom-nav>button>svg{flex-shrink:0}
 @media(max-width:374px){
- .has-mobile-settings .together-tag{display:none}
- .has-mobile-settings .mobile-brand{gap:4px}
+ .has-mobile-settings .mobile-brand{column-gap:4px}
 }
 .header-settings-label{display:none}
 .top-actions>.header-settings{min-width:44px;min-height:44px}
