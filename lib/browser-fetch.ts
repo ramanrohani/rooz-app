@@ -1,9 +1,9 @@
-export async function postJson(url:string,body:Record<string,unknown>){
+export async function postJson(url:string,body:Record<string,unknown>,account?:string){
  const en=navigator.language.startsWith('en');
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),15000);
  try{
-  const response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+  const response=await fetch(url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json',...(account===undefined?{}:{'X-Rooz-Account':account})},body:JSON.stringify(body),signal:controller.signal});
   if(response.status===401)throw Error(en?'Session expired. Sign in again.':'نشست پایان یافته است. دوباره وارد شو.');
   const result=await response.json() as {error?:string;ok?:boolean};
   if(!response.ok||!result||result.error||(body.action==='refresh_schedule'?!Array.isArray((result as {goals?:unknown}).goals):result.ok!==true))throw Error(en?'Request failed. Check your data and try again.':result?.error||'درخواست انجام نشد. دوباره تلاش کن.');

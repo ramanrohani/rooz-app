@@ -33,6 +33,8 @@ async function queueGoalSessionGoogleSync(db:D1Database,userId:string,sessionId:
 }
 export async function goalsRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
+ const expected=req.headers.get('X-Rooz-Account');
+ if(expected!==null&&expected!==user.id)return reply({error:errors.conflict},409);
  const db=env.DB,couple=await coupleFor(env,user.id),solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
  if(!solo)return reply({error:'فضای شخصی پیدا نشد.'},503);
  const scope=couple?.space_id||'';

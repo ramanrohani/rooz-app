@@ -7,6 +7,8 @@ import {cycleReminderPreference} from './cycle-reminders';
 export async function cycleRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);
  if(!user)return reply({error:'وارد حساب شو.'},401);
+ const expected=req.headers.get('X-Rooz-Account');
+ if(expected!==null&&expected!==user.id)return reply({error:'حساب تغییر کرده است. صفحه را تازه کن.'},409);
  const db=env.DB;
  const preference=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
  const gender=preference?.gender||'';

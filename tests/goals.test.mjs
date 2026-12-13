@@ -13,6 +13,9 @@ try{
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser'};
  const request=(user,body)=>new Request('https://test.example/api/goals',{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
  const post=async(user,body)=>{const r=await goalsRequest(request(user,body),env);return {status:r.status,...await r.json()}};
+ const staleDashboard=request('a');
+ staleDashboard.headers.set('X-Rooz-Account','b');
+ assert.equal((await goalsRequest(staleDashboard,env)).status,409);
  const get=async(user)=>(await goalsRequest(request(user),env)).json();
  const refresh=async(user)=>post(user,{action:'refresh_schedule'});
  const deadline=new Date(Date.now()+30*86400000).toISOString().slice(0,10),start=new Date().toISOString().slice(0,10);

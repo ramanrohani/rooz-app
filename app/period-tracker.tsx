@@ -6,19 +6,20 @@ import CycleRings from './cycle-rings';
 import JalaliPicker from './jalali-picker';
 import {countdown,cycleEstimate,cycleForecasts,cycleTimeline} from '../lib/period-cycle';
 import {fmt,parse,key,today,fa,add} from '../lib/calendar';
+import {postJson} from '../lib/browser-fetch';
 import ModalDialog from './modal-dialog';
 
 export type CycleData={sharing:boolean;notifications:boolean;gender:string;days:{day:string;mood:string;symptoms:string[]}[];settings:CycleSettings;logs:CycleLog[]};
 export const cycleLabels:Record<string,string>={period:'پریود ثبت‌شده','predicted-period':'پریود احتمالی',pms:'PMS احتمالی',fertile:'پنجرهٔ احتمالی باروری',ovulation:'روز احتمالی تخمک‌گذاری'};
 const symptoms=['درد شکم','سردرد','خستگی','کمردرد','تغییر خلق','بدون علامت'];
-export default function PeriodTracker({data,loading,error,reload,paired=null,onOpenSharing,onBack}:{paired?:string|null;onOpenSharing?:()=>void;onBack?:()=>void;data:CycleData|null;loading:boolean;error:string;reload:()=>Promise<void>}){
+export default function PeriodTracker({account,data,loading,error,reload,paired=null,onOpenSharing,onBack}:{account:string;paired?:string|null;onOpenSharing?:()=>void;onBack?:()=>void;data:CycleData|null;loading:boolean;error:string;reload:()=>Promise<void>}){
  const [settings,setSettings]=useState<CycleSettings>({enabled:false,show_dots:true,cycle_length:28,period_length:5});
  const [form,setForm]=useState({id:'',start_date:key(today()),end_date:'',note:'',flow:'medium',mood:'',symptoms:[] as string[]});
  const [finish,setFinish]=useState(key(today())),[dailyDate,setDailyDate]=useState(key(today())),[dailySymptoms,setDailySymptoms]=useState<string[]>([]),[dailyMood,setDailyMood]=useState('');
  const [showPeriodForm,setShowPeriodForm]=useState(false);
  const [pending,setPending]=useState(false),[message,setMessage]=useState(''),[confirmDeleteId,setConfirmDeleteId]=useState<string|null>(null);
  useEffect(()=>{if(data)setSettings(data.settings)},[data]);
- async function post(body:object){if(pending)return;setPending(true);setMessage('');try{const response=await fetch('/api/cycle',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const result:any=await response.json();if(!response.ok)throw Error(result.error||'ذخیره انجام نشد.');await reload();setMessage('تغییرات چرخه ذخیره شد.');return true}catch(error){setMessage(error instanceof Error?error.message:'ارتباط برقرار نشد.');return false}finally{setPending(false)}}
+ async function post(body:object){if(pending)return;setPending(true);setMessage('');try{await postJson('/api/cycle',{...body},account);await reload();setMessage('تغییرات چرخه ذخیره شد.');return true}catch(error){setMessage(error instanceof Error?error.message:'ارتباط برقرار نشد.');return false}finally{setPending(false)}}
  async function saveLog(e:React.FormEvent){e.preventDefault();if(await post(form.id?{action:'save',...form}:{action:'start',start_date:form.start_date})){setShowPeriodForm(false);setForm({id:'',start_date:key(today()),end_date:'',note:'',flow:'',mood:'',symptoms:[]})}}
  if(loading&&!data)return <section className="settings-card"><h2>چرخه من</h2><p className="helper">در حال بارگذاری…</p></section>;
  if(error&&!data)return <section className="settings-card"><h2>چرخه من</h2><p role="alert" className="form-error">{error}</p></section>;

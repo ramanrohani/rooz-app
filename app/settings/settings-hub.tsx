@@ -79,6 +79,7 @@ type CategoryGroup = {
 };
 
 export type SettingsHubProps = {
+ account: string;
  activeSubpage: SettingsSubpage;
  onSelectSubpage: (next: SettingsSubpage) => void;
  contextualFeedback: ContextualFeedbackSeed | null;
@@ -222,7 +223,7 @@ function SessionsSubpage({ toast, fa }: { toast: (m: string) => void; fa: (n: nu
  );
 }
 
-function CycleEraseInline({ onDeleted }: { onDeleted: () => Promise<void> }) {
+function CycleEraseInline({ account, onDeleted }: { account: string; onDeleted: () => Promise<void> }) {
  const [busy, setBusy] = useState(false);
  const [armed, setArmed] = useState(false);
  const [message, setMessage] = useState('');
@@ -233,7 +234,7 @@ function CycleEraseInline({ onDeleted }: { onDeleted: () => Promise<void> }) {
   try {
    const res = await fetch('/api/cycle', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Rooz-Account': account },
     body: JSON.stringify({ action: 'erase', confirm: true }),
    });
    if (!res.ok) throw new Error();
@@ -797,7 +798,7 @@ export default function SettingsHub(props: SettingsHubProps) {
          </button>
         </section>
        )}
-       {props.cycle?.gender === 'female' && <CycleEraseInline onDeleted={props.onCycleErased} />}
+       {props.cycle?.gender === 'female' && <CycleEraseInline account={props.account} onDeleted={props.onCycleErased} />}
       </>
      )}
 

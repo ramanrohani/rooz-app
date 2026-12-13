@@ -21,6 +21,12 @@ try{
  const pair=id=>{sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'couple')").run(id);for(const user of ['a','b'])sql.prepare("INSERT INTO mu_members VALUES(?,?,'couple')").run(user,id)};
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser'};
  const request=(user,path,body)=>new Request('https://test.example'+path,{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ for(const body of [undefined,{action:'erase',confirm:true}]){
+  const stale=request('a','/api/cycle',body);
+  stale.headers.set('X-Rooz-Account','b');
+  assert.equal((await cycleRequest(stale,env)).status,409);
+ }
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_period_cycles WHERE user_id='a'").get().n,1);
  const post=body=>cycleRequest(request('a','/api/cycle',body),env);
  const shared=async()=>{const response=await cycleRequest(request('b','/api/cycle?view=partner'),env);assert.match(response.headers.get('Cache-Control'),/no-store/);return response.json()};
  const owner=async()=>(await cycleRequest(request('a','/api/cycle'),env)).json();

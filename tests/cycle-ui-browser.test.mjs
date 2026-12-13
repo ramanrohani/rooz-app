@@ -33,7 +33,8 @@ try{
      if(body.action==='finish')cycle.logs[0].end_date=body.end_date;
      if(body.action==='start')cycle.logs.unshift({id:'started-again',start_date:body.start_date,end_date:'',start_only:1,symptoms:[],flow:'',mood:''});
     }
-    json=cycle;
+    assert.equal(route.request().headers()['x-rooz-account'],'a');
+    json=route.request().method()==='POST'?{ok:true}:cycle;
    }
    else if(url.includes('telegram'))json={configured:false,connected:false};
    else json={me:'a',cycleEligible:female,couple:shared?'pair':null,members:[{id:'a',slot:1,name:'من',available_start:'09:00',available_end:'22:00'},...(shared?[{id:'b',slot:2,name:'همراه',available_start:'09:00',available_end:'22:00'}]:[])],events:[],tasks:Array.from({length:20},(_,i)=>({...task(i),created_by:'a',assignee:'a',due:''})),personal_tasks:Array.from({length:12},(_,i)=>task(i)),milestones:[],comments:[],moods:[],preferences:[]};
