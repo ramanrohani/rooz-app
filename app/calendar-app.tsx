@@ -72,9 +72,10 @@ export default function CalendarApp(){
  const loadedAccount=useRef<string|null>(null);
  const [status,setStatus]=useState(initial);
  const [local]=useState(()=>new LocalCalendar(setData,setStatus));
+ const revalidate=useRef(false);
  const refresh=useCallback(async(quiet=false)=>{
   if(busy.current){
-   if(quiet)return;
+   if(quiet){revalidate.current=true;return}
    while(busy.current)await new Promise(resolve=>setTimeout(resolve,50));
   }
   busy.current=true;
@@ -100,7 +101,14 @@ export default function CalendarApp(){
     if(account){loadedAccount.current=account;setError('');return}
    }
    setError(e instanceof Error?e.message:'اتصال برقرار نشد.');
-  }finally{busy.current=false;setLoading(false);setSyncing(false)}
+  }finally{
+   busy.current=false;setLoading(false);setSyncing(false);
+   // Preserve a connectivity change during an in-flight read. Coalesce bursts.
+   if(revalidate.current){
+    revalidate.current=false;
+    queueMicrotask(()=>local.refresh?.());
+   }
+  }
  },[local]);
  useEffect(()=>{
   local.refresh=()=>void refresh(true);

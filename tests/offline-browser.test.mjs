@@ -122,10 +122,18 @@ try{
  assert.equal(sql.prepare('SELECT count(*) AS n FROM mu_notice_schedule').get().n,2);
  assert.equal(posts.filter(p=>p.action==='save'&&!p.event.id).length,1,JSON.stringify(posts));
  assert.ok(posts.every(p=>p.account==='a'));
+ // A database write can be observed before the winning tab persists its
+ // acknowledgement. Keep both tabs alive until the queue is confirmed clear.
+ const pending=/ذخیره روی دستگاه|در حال همگام‌سازی/;
+ for(const tab of [page,second]){
+  await tab.getByRole('button',{name:pending}).waitFor({state:'hidden'});
+ }
  await second.close();
  await offline(true);
+ await page.getByRole('button',{name:/آفلاین/}).waitFor();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).click();
  await page.getByRole('button',{name:'انجام شد',exact:true}).waitFor();
+ await page.getByRole('button',{name:pending}).waitFor();
  const sent=posts.length;
  account='expired';
  await offline(false);
