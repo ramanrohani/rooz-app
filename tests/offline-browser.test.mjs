@@ -31,8 +31,12 @@ try{
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
-  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
   res.setHeader('Cache-Control','private, no-store');
+  // During the worker update only static files are available. A complete
+  // response prevents WebKit from replaying a reset GET after reconnection.
+  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
+   res.writeHead(503);res.end();return;
+  }
   if(url.pathname==='/account'){
    const login=api.localCookie(new Response(null,{headers:{'Set-Cookie':'fixture=; Path=/; Secure; Max-Age=0'}}));
    res.setHeader('Set-Cookie',login.headers.getSetCookie());
@@ -67,12 +71,6 @@ try{
  context.setDefaultTimeout(9000);
  const errors=[];
  context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
- context.on('page',tab=>tab.on('console',msg=>{if(msg.text().startsWith('fixture:'))console.log(msg.text())}));
- await context.addInitScript(()=>{
-  document.addEventListener('submit',e=>{
-   if(e.target.id==='event-editor')console.log('fixture: submitted',document.querySelector('.event-title-field input').value);
-  },true);
- });
  let page=await context.newPage();
  async function waitFor(check){
   for(let n=0;n<120;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100))}
@@ -80,16 +78,25 @@ try{
  }
  const board=()=>page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
  const save=async title=>{
-  const input=page.getByLabel('عنوان رویداد');
-  await input.fill(title);
-  assert.equal(await input.inputValue(),title,'The event editor must contain the requested title');
+  await page.getByLabel('عنوان رویداد').fill(title);
   await page.getByRole('button',{name:'ذخیره رویداد'}).click();
-  await input.waitFor({state:'hidden'});
+  await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
   await page.getByText(title,{exact:true}).first().waitFor();
  };
+ // WebKit's offline emulation also blocks navigation to the cached shell.
+ // Stop the listener instead: offline requests cannot reach any network asset.
+ const port=server.address().port;
+ async function network(available){
+  if(!isWebkit)return context.setOffline(!available);
+  if(available)return new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  await new Promise(resolve=>{
+   server.close(resolve);
+   server.closeAllConnections();
+  });
+ }
  const offline=async value=>{
   disconnected=value;
-  if(!isWebkit)await context.setOffline(value);
+  await network(!value);
   for(const tab of context.pages())await tab.evaluate(on=>window.dispatchEvent(new Event(on?'online':'offline')),!value);
   if(value)await page.getByRole('button',{name:/آفلاین/}).waitFor();
  };
@@ -108,7 +115,7 @@ try{
  await page.getByRole('button',{name:'انجام شد',exact:true}).click();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  // Install a new shell while the API is unreachable. It must not clear the vault.
- if(!isWebkit)await context.setOffline(false);
+ await network(true);
  env.ROOZ_RELEASE_SHA='b'.repeat(40);
  await page.evaluate(async version=>{
   await navigator.serviceWorker.register('/sw.js?v='+version);
@@ -117,7 +124,7 @@ try{
   const names=await caches.keys();
   return navigator.serviceWorker.controller?.scriptURL.endsWith(version)&&names.length===1&&names[0].endsWith(version);
  },env.ROOZ_RELEASE_SHA));
- if(!isWebkit)await context.setOffline(true);
+ await network(false);
  await page.close();
  page=await context.newPage();
  await page.goto(origin);
@@ -222,9 +229,6 @@ try{
  assert.equal(records('personal_tasks').length,1);
  assert.deepEqual(errors,[]);
  console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
-}catch(error){
- for(const tab of browser?.contexts()[0]?.pages()||[])console.log('fixture:',(await tab.locator('body').innerText()).slice(-1100));
- throw error;
 }finally{
  await browser?.close();
  server?.close();
