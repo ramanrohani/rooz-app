@@ -47,8 +47,9 @@ export default function NotificationCenter({account,navigate,children}:{account:
   const onMessage=(e:MessageEvent)=>{if(e.data?.type==='open-notifications')show()};
   const url=new URL(location.href);
   if(url.searchParams.get('notifications')==='1'){url.searchParams.delete('notifications');history.replaceState(history.state,'',url);queueMicrotask(show)}
+  window.addEventListener('rooz-open-notifications',show);
   navigator.serviceWorker?.addEventListener('message',onMessage);
-  return ()=>navigator.serviceWorker?.removeEventListener('message',onMessage);
+  return ()=>{window.removeEventListener('rooz-open-notifications',show);navigator.serviceWorker?.removeEventListener('message',onMessage)};
  },[reload]);
  useEffect(()=>{
   if(!open)return;
@@ -76,8 +77,7 @@ export default function NotificationCenter({account,navigate,children}:{account:
  {error&&<p role="alert">{navigator.onLine?t('دریافت یا ذخیره انجام نشد.','Could not load or save changes.'):t('آفلاین هستی.','You are offline.')} <button onClick={()=>void reload()}>{t('تلاش دوباره','Retry')}</button></p>}
  {!inbox&&!error&&<p role="status">{t('در حال دریافت…','Loading…')}</p>}
  {inbox&&<><button className="outline-button" type="button" onClick={()=>{setEditing({...inbox.preferences});setSettings(!settings)}}>{settings?t('بازگشت به اعلان‌ها','Back to notifications'):t('تنظیمات اعلان‌ها','Notification settings')}</button>
- {settings&&editing?<form onSubmit={async e=>{e.preventDefault();if(await act('preferences',{preferences:{...editing,language:en?'en':'fa'}}))setSettings(false)}}>
- <label><input type="checkbox" checked={editing.inApp} onChange={e=>setEditing({...editing,inApp:e.target.checked})}/>{t('اعلان در برنامه','In-app notifications')}</label>
+ {settings&&editing?<form onSubmit={async e=>{e.preventDefault();if(await act('preferences',{preferences:{...editing,inApp:true,language:en?'en':'fa'}}))setSettings(false)}}>
  <label><input type="checkbox" checked={editing.telegram} onChange={e=>setEditing({...editing,telegram:e.target.checked})}/>{t('یادآوری‌های تلگرام','Telegram reminders')}</label>
  <label><input type="checkbox" checked={editing.sensitivePreview} onChange={e=>setEditing({...editing,sensitivePreview:e.target.checked})}/>{t('نمایش جزئیات یادآوری خصوصی در تلگرام','Include private reminder details in Telegram')}</label>
  <fieldset><legend>{t('دسته‌ها','Categories')}</legend>{(Object.keys(names) as Notice['category'][]).filter((c):c is NoticeCategory=>c!=='test').map(c=><label key={c}><input type="checkbox" checked={editing.categories.includes(c)} onChange={e=>setEditing({...editing,categories:e.target.checked?[...editing.categories,c]:editing.categories.filter(v=>v!==c)})}/>{names[c][en?1:0]}</label>)}</fieldset>

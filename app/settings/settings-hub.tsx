@@ -309,10 +309,10 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'notifications',
      title: 'اعلان‌ها و یادآوری‌ها',
-     subtitle: 'اعلان مرورگر و تنظیمات یادآوری',
+     subtitle: 'مرکز اعلان‌ها و تنظیمات یادآوری',
      keywords: 'اعلان یادآوری نوتیفیکیشن notifications reminders',
      icon: Sparkles,
-     visible: remindersEnabled,
+     visible: true,
     },
    ],
   },
@@ -733,8 +733,11 @@ export default function SettingsHub(props: SettingsHubProps) {
       </>
      )}
 
-     {props.activeSubpage === 'notifications' && remindersEnabled && (
-      <NotificationSettings toast={props.toast} />
+     {props.activeSubpage === 'notifications' && (
+      <>
+       <button type="button" className="outline-button" onClick={() => window.dispatchEvent(new Event('rooz-open-notifications'))}>مرکز اعلان‌ها</button>
+       {remindersEnabled && <NotificationSettings toast={props.toast} />}
+      </>
      )}
 
      {props.activeSubpage === 'partner' && (
