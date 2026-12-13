@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type {LocalCalendar,LocalState} from './local-calendar';
 import {DatePicker, TimePicker, TimeRangePicker} from './pickers';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {add,fa,fmt,key,parse,today,tehranDateKey,parts,startWeek} from '../lib/calendar';
@@ -13,7 +14,7 @@ type Goal={id:string;owner_id:string;title:string;icon:string;color:string;unit:
 type Session={id:string;goal_id:string;date:string;start:string;end:string;status:string;revision:number};
 type Progress={id:string;goal_id:string;amount:number;occurred_at:number};
 type SessionConflict={session_id:string;goal_id:string;date:string;start:string;end:string;event_title:string;event_start:string;event_end:string};
-type Payload={goals:Goal[];sessions:Session[];progress:Progress[];suggestions:GoalSuggestion[];impossible:string[];conflicts?:SessionConflict[]};
+export type Payload={goals:Goal[];sessions:Session[];progress:Progress[];suggestions:GoalSuggestion[];impossible:string[];conflicts?:SessionConflict[]};
 const empty:Payload={goals:[],sessions:[],progress:[],suggestions:[],impossible:[],conflicts:[]};
 function periodEnd(period:string,calendar:string){const current=today();if(period==='daily')return key(current);if(period==='weekly')return key(add(startWeek(current),6));if(period==='custom')return key(add(current,30));const now=parts(current,calendar);for(let i=1;i<=370;i++){const next=add(current,i),p=parts(next,calendar);if(period==='monthly'&&(p.month!==now.month||p.year!==now.year)||period==='yearly'&&p.year!==now.year)return key(add(next,-1))}return key(add(current,365))}
 const digits=(value:string)=>Array.from(value,char=>{const code=char.codePointAt(0)??0;return code>=0x6f0&&code<=0x6f9?String(code-0x6f0):code>=0x660&&code<=0x669?String(code-0x660):char}).join('');
@@ -31,24 +32,29 @@ function ManualSession({goal,busy,calendar,save}:{goal:Goal;busy:boolean;calenda
 
 function GoalHistory({goal,entries}:{goal:Goal;entries:Progress[]}){const [period,setPeriod]=useState<'daily'|'weekly'|'monthly'>('daily');if(!entries.length)return null;const bins=period==='daily'?7:period==='weekly'?8:6;const width=period==='daily'?1:period==='weekly'?7:30;const bars=Array.from({length:bins},(_,i)=>{const last=add(today(),-(bins-i-1)*width);const first=add(last,1-width),amount=entries.filter(p=>{const d=tehranDateKey(new Date(p.occurred_at));return d>=key(first)&&d<=key(last)}).reduce((n,p)=>n+p.amount,0);return{label:fmt(last,{day:'numeric',month:'short'}),amount}});const max=Math.max(1,...bars.map(b=>b.amount));return <details className="goal-history"><summary>نمودار و تاریخچهٔ پیشرفت</summary><div className="goal-periods">{[['daily','روز'],['weekly','هفته'],['monthly','ماه']].map(([id,label])=><button key={id} aria-pressed={period===id} onClick={()=>setPeriod(id as 'daily'|'weekly'|'monthly')}>{label}</button>)}</div><div className="goal-chart" role="img" aria-label="نمودار پیشرفت">{bars.map((b,i)=><div key={i} title={b.label+' · '+amountLabel(b.amount,goal.unit)}><i style={{height:Math.max(4,Math.round(b.amount/max*100))+'%'}}/><small>{b.label}</small></div>)}</div>{entries.slice(0,8).map(p=><p className="helper" key={p.id}>{fmt(new Date(p.occurred_at),{day:'numeric',month:'short'})} · {amountLabel(p.amount,goal.unit)}</p>)}</details>}
 
-export default function Goals({me,couple,hasPartner,calendar='persian',onChanged}:{me:string;couple:string|null;hasPartner:boolean;calendar?:string;onChanged?:()=>void}){
- const [data,setData]=useState<Payload>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[messageType,setMessageType]=useState<'ok'|'error'>('ok');
+export default function Goals({me,couple,hasPartner,calendar='persian',onChanged,local,status}:{local?:LocalCalendar;status?:LocalState;me:string;couple:string|null;hasPartner:boolean;calendar?:string;onChanged?:()=>void}){
+ const [live,setData]=useState<Payload>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[messageType,setMessageType]=useState<'ok'|'error'>('ok');
  const [draft,setDraft]=useState<any>(base(calendar)),[editing,setEditing]=useState<Goal|null>(null),[form,setForm]=useState(false),[formError,setFormError]=useState(''),[busy,setBusy]=useState(false),[advanced,setAdvanced]=useState(false);
  const [targetHours,setTargetHours]=useState('15'),[targetMinutes,setTargetMinutes]=useState('0');
  const [progressGoal,setProgressGoal]=useState<Goal|null>(null),[progressInput,setProgressInput]=useState(''),[progressError,setProgressError]=useState('');
  const [deleteGoal,setDeleteGoal]=useState<Goal|null>(null);
  const completing=useRef(false),progressId=useRef(''),createId=useRef(''),loadVersion=useRef(0);
  const timerKey='rooz-goal-timer:'+me;
+ const offline=status?.offline;
+ const cached=offline||status?.queue.some(op=>op.body.action==='progress');
+ const data=cached?status?.goals??empty:live;
  const call=useCallback((body:unknown)=>postJson('/api/goals',{...body as object,account:me,space:couple}),[me,couple]);
  const [timer,updateTimer]=useState<{goal_id:string;elapsed:number;started:number|null;entry_id?:string}|null>(()=>{try{return typeof window==='undefined'?null:JSON.parse(localStorage.getItem(timerKey)||'null')}catch{return null}}),[tick,setTick]=useState(0);
  const load=useCallback(async()=>{
   const version=++loadVersion.current;
   try{
+   if(offline)return;
    const value=await call({action:'refresh_schedule'}) as Payload;
+   if(version===loadVersion.current)await local?.rememberGoals(value,me,couple);
    if(version===loadVersion.current){setData(value);setError('')}
   }catch(e){if(version===loadVersion.current)setError((e as Error).message)}
   finally{if(version===loadVersion.current)setLoading(false)}
- },[call]);
+ },[call,local,me,couple,offline]);
  useEffect(()=>{const initial=setTimeout(()=>void load(),0);const handle=()=>void load();window.addEventListener('online',handle);window.addEventListener('focus',handle);return()=>{clearTimeout(initial);window.removeEventListener('online',handle);window.removeEventListener('focus',handle)}},[load]);
  function setTimer(next:typeof timer){
   updateTimer(next);
@@ -60,7 +66,14 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
  useEffect(()=>{if(!timer?.started)return;const id=setInterval(()=>setTick(Date.now()),1000);return()=>clearInterval(id)},[timer?.started]);
  useEffect(()=>{if(!message)return;const id=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(id)},[message]);
  const elapsed=timer?timer.elapsed+(timer.started?Math.max(0,tick-timer.started):0):0;
- async function act(body:unknown,success:string){setBusy(true);setMessage('');try{await call(body);await load();onChanged?.();setMessageType('ok');setMessage(success);return true}catch(e){setMessageType('error');setMessage((e as Error).message);if(form)setFormError((e as Error).message);if(progressGoal)setProgressError((e as Error).message);return false}finally{setBusy(false)}}
+ async function act(body:unknown,success:string){setBusy(true);setMessage('');try{
+  if(local?.connection&&(body as {action:string}).action==='progress'){
+   const state=await local.connection.transaction();
+   if(state.calendar.me!==me||state.calendar.couple!==couple)throw Error('حساب یا اتصال تغییر کرده است.');
+   const result=await local.write(state.calendar,body as Record<string,unknown>);
+   if('local' in result)return true;
+  }else await call(body);
+  await load();onChanged?.();setMessageType('ok');setMessage(success);return true}catch(e){setMessageType('error');setMessage((e as Error).message);if(form)setFormError((e as Error).message);if(progressGoal)setProgressError((e as Error).message);return false}finally{setBusy(false)}}
  function edit(g?:Goal){createId.current=crypto.randomUUID();setTargetHours(String(Math.floor((g?.target??900)/60)));setTargetMinutes(String((g?.target??900)%60));setEditing(g||null);setFormError('');setDraft(g?{...g,weekdays:JSON.parse(g.weekdays),excluded_dates:JSON.parse(g.excluded_dates),excluded_ranges:JSON.parse(g.excluded_ranges||'[]'),excluded_ranges_text:JSON.parse(g.excluded_ranges||'[]').map((r:{start:string;end:string})=>r.start+'-'+r.end).join(', '),reminders:!!g.reminders,custom_unit:g.unit,unit:['minute','صفحه','جلسه','درس','بار'].includes(g.unit)?g.unit:'custom',shared:!!couple&&g.space_id===couple}:base(calendar));setAdvanced(false);setForm(true);setMessage('')}
  async function save(e:React.FormEvent){
   e.preventDefault();if(busy)return;setFormError('');
@@ -80,7 +93,7 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
   e.preventDefault();if(!progressGoal||busy)return;setProgressError('');
   const amount=Number(progressInput);
   if(!Number.isInteger(amount)||amount<1||amount>1000000){setProgressError(`مقدار باید عددی صحیح و مثبت (${unitLabel(progressGoal.unit)}) باشد.`);return}
-  if(await act({action:'progress',goal_id:progressGoal.id,amount,entry_id:progressId.current},'پیشرفت ثبت شد.'))setProgressGoal(null);
+  if(await act({action:'progress',goal_id:progressGoal.id,revision:progressGoal.revision,amount,entry_id:progressId.current},'پیشرفت ثبت شد.'))setProgressGoal(null);
  }
  async function finishTimer(){if(!timer||completing.current)return;completing.current=true;try{const duration=timer.elapsed+(timer.started?Math.max(0,Date.now()-timer.started):0);if(completedFocusMinutes(duration)===0){setTimer(null);setMessageType('ok');setMessage('جلسهٔ کوتاه پایان یافت؛ پیشرفتی ثبت نشد.');return}const entry_id=timer.entry_id||crypto.randomUUID();setTimer({...timer,elapsed:duration,started:null,entry_id});const amount=completedFocusMinutes(duration);if(await act({action:'progress',goal_id:timer.goal_id,amount,entry_id},'زمان تمرکز ثبت شد.'))setTimer(null)}finally{completing.current=false}}
  const active=data.goals.filter(g=>g.status==='active'||g.status==='paused'),past=data.goals.filter(g=>g.status==='archived'||g.status==='completed');

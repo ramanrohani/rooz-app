@@ -1,5 +1,6 @@
 'use client';
 
+import {connect,forgetDevice} from '../../lib/offline-store';
 import { useState, type FormEvent } from 'react';
 import {
  AlertCircle,
@@ -449,10 +450,14 @@ export default function SettingsHub(props: SettingsHubProps) {
 
  async function handleLogout() {
   if (loggingOut) return;
+  const connection=await connect().catch(()=>undefined);
+  const state=await connection?.transaction().catch(()=>undefined);
+  if(state?.queue.length&&!confirm(document.documentElement.lang==='en'?'Unsent changes will stay locked on this device. Sign back into this account to sync. Sign out?':'تغییرات ارسال‌نشده روی این دستگاه قفل می‌شوند. برای همگام‌سازی دوباره وارد همین حساب شو. خارج می‌شوی؟'))return;
   setLoggingOut(true);
   try {
    const response = await fetch('/api/auth/logout', { method: 'POST' });
    if (!response.ok) throw new Error();
+   await forgetDevice();
    window.location.replace('/login');
   } catch {
    props.toast('ارتباط برقرار نشد.');

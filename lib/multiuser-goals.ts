@@ -117,7 +117,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
  }
  if(b.action==='progress'){
   if(!int(b.amount,1,1000000)||!name(b.entry_id,100))return reply({error:errors.invalid},400);
-  const r=await db.prepare('INSERT INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?) ON CONFLICT(id) DO NOTHING').bind(b.entry_id,g.id,user.id,b.amount,now,now,user.id,g.space_id).run();
+  const r=await db.prepare('INSERT INTO mu_goal_progress(id,goal_id,user_id,amount,occurred_at,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?) AND EXISTS(SELECT 1 FROM mu_goals WHERE id=? AND revision=?) ON CONFLICT(id) DO NOTHING').bind(b.entry_id,g.id,user.id,b.amount,now,now,user.id,g.space_id,g.id,b.revision??g.revision).run();
   if(!r.meta.changes&&!await db.prepare("SELECT 1 FROM mu_goal_progress WHERE id=? AND goal_id=? AND user_id=? AND amount=? AND source='manual'").bind(b.entry_id,g.id,user.id,b.amount).first())return reply({error:errors.conflict},409);
   return reply({ok:true,duplicate:!r.meta.changes});
  }

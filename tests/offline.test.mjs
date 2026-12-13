@@ -1,0 +1,95 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {importTestBundle} from './helpers/coverage.mjs';
+
+const {operation,check,project,acknowledge,enqueue,snapshot,head,delay,retry,localCookie,offlineKey,needsDevice,requestRecordId}=await importTestBundle(`
+ export * from './lib/offline-operations';
+ export * from './lib/offline-sync';
+ export * from './lib/offline-key';
+ export * from './lib/multiuser-data';
+`);
+function calendar(){
+ return {me:'one',couple:'pair',members:[],personal_tasks:[],
+  tasks:[{id:'shared',done:0,revision:3}],events:[{id:'event',title:'Original',owner_id:'one',revision:5}]};
+}
+test('edit and delete use the observed version, never resurrect a missing event',async()=>{
+ const data=calendar();
+ const edit=await operation(data,{action:'save',event:{...data.events[0],title:'Offline'}});
+ const state={calendar:data,queue:[edit],generation:0};
+ assert.equal(project(state).calendar.events[0].title,'Offline');
+ assert.equal(data.events[0].title,'Original');
+ const remove=await operation(data,{action:'delete',id:'event',revision:6});
+ enqueue(state,remove);
+ assert.deepEqual(project(state).calendar.events,[]);
+ data.events[0].revision++;
+ data.events[0].title='Other device';
+ assert.equal(check(data,edit),'conflict');
+ assert.equal(project(state).calendar.events[0].title,'Other device');
+ edit.conflict=true;
+ assert.equal(head(state.queue),undefined);
+ data.events=[];
+ assert.equal(check(data,edit),'conflict');
+ assert.equal(check(data,remove),'received');
+ assert.deepEqual(project(state).calendar.events,[]);
+});
+test('completion by both partners is safe, changed membership never is',async()=>{
+ const data=calendar();
+ const op=await operation(data,{action:'task_toggle',id:'shared',done:true,revision:3});
+ assert.equal(check(data,op),'send');
+ data.tasks[0]={id:'shared',revision:4,done:1};
+ assert.equal(check(data,op),'received');
+ assert.equal(check({...data,couple:null},op),'conflict');
+ assert.equal(check({...data,couple:'new'},op),'conflict');
+ assert.equal(check({...data,me:'two'},op),'conflict');
+});
+test('server and offline IDs match and acknowledgement preserves dependent edits',async()=>{
+ const data=calendar();
+ const state={calendar:data,queue:[],generation:0};
+ const create=await operation(data,{action:'personal_save',title:'Draft'});
+ assert.equal(create.record,await requestRecordId(data.me,'personal_tasks',create.id));
+ enqueue(state,create);
+ const id=create.record;
+ enqueue(state,await operation(data,{action:'personal_toggle',id,revision:1,done:true}));
+ enqueue(state,await operation(data,{action:'personal_save',id,revision:2,title:'Edit'}));
+ acknowledge(state,create);
+ assert.equal(state.queue.length,2);
+ assert.equal(data.personal_tasks.length,1);
+ const [task]=project(state).calendar.personal_tasks;
+ assert.equal(task.title,'Edit');
+ assert.equal(task.done,1);
+ assert.equal(task.revision,3);
+ const event=await operation(data,{action:'save',event:{title:'event'}});
+ assert.equal(event.record,await requestRecordId(data.me,'events',event.id));
+});
+test('duplicate goal entries and retries are bounded',async()=>{
+ const data=calendar();
+ const state={calendar:data,queue:[],goals:{goals:[{id:'g',completed:0}],progress:[]}};
+ const body={action:'progress',entry_id:'once',goal_id:'g',revision:2,amount:4};
+ enqueue(state,await operation(data,body));
+ enqueue(state,await operation(data,body));
+ assert.equal(project(state).goals.goals[0].completed,4);
+ assert.equal(state.queue.length,1);
+ state.queue[0].attempts=6;
+ assert.equal(delay(state.queue),undefined);
+ retry(state);
+ assert.equal(delay(state.queue),0);
+ assert.equal(state.queue[0].id,'once');
+});
+test('privacy boundaries and device rotation',async()=>{
+ const data=calendar();
+ for(const action of ['disconnect','delete_account','invite','profile','mood','accept','comment_add','preferences','respond']){
+  assert.equal(await operation(data,{action}),undefined);
+ }
+ for(const field of ['cycleGender','cycleEligible','partnerCycle','moods','password','token','email']){
+  assert.equal(field in snapshot({...data,[field]:'private'}),false);
+ }
+ const device=localCookie(new Response(),true).headers.get('set-cookie');
+ assert.equal(needsDevice(device),false);
+ const logout=localCookie(new Response(null,{headers:{'Set-Cookie':'session=; Max-Age=0'}}));
+ assert.match(logout.headers.get('set-cookie'),/__Host-rooz_local=;.*Max-Age=0/);
+ const origin='https://example.test';
+ const request=new Request(origin+'/api/offline-key',{method:'POST',headers:{Origin:origin,Cookie:device,'X-Rooz-Device':device.split('=')[1].split(';')[0]}});
+ assert.equal((await offlineKey(request,{})).status,401);
+ request.headers.set('Origin','https://other.test');
+ assert.equal((await offlineKey(request,{})).status,403);
+});
