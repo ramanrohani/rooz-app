@@ -31,8 +31,12 @@ try{
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
-  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
   res.setHeader('Cache-Control','private, no-store');
+  // During the worker update only static files are available. A complete
+  // response prevents WebKit from replaying a reset GET after reconnection.
+  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
+   res.writeHead(503);res.end();return;
+  }
   if(url.pathname==='/account'){
    const login=api.localCookie(new Response(null,{headers:{'Set-Cookie':'fixture=; Path=/; Secure; Max-Age=0'}}));
    res.setHeader('Set-Cookie',login.headers.getSetCookie());
@@ -77,10 +81,22 @@ try{
   await page.getByLabel('عنوان رویداد').fill(title);
   await page.getByRole('button',{name:'ذخیره رویداد'}).click();
   await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
+  await page.getByText(title,{exact:true}).first().waitFor();
  };
+ // WebKit offline emulation can block the navigation itself, while Chromium
+ // can still fetch from a worker. Stop the origin for both engines.
+ const port=server.address().port;
+ async function network(available){
+  if(available)await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  else await new Promise(resolve=>{
+   server.close(resolve);
+   server.closeAllConnections();
+  });
+  if(!isWebkit)await context.setOffline(!available);
+ }
  const offline=async value=>{
   disconnected=value;
-  if(!isWebkit)await context.setOffline(value);
+  await network(!value);
   for(const tab of context.pages())await tab.evaluate(on=>window.dispatchEvent(new Event(on?'online':'offline')),!value);
   if(value)await page.getByRole('button',{name:/آفلاین/}).waitFor();
  };
@@ -99,7 +115,7 @@ try{
  await page.getByRole('button',{name:'انجام شد',exact:true}).click();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  // Install a new shell while the API is unreachable. It must not clear the vault.
- if(!isWebkit)await context.setOffline(false);
+ await network(true);
  env.ROOZ_RELEASE_SHA='b'.repeat(40);
  await page.evaluate(async version=>{
   await navigator.serviceWorker.register('/sw.js?v='+version);
@@ -108,7 +124,7 @@ try{
   const names=await caches.keys();
   return navigator.serviceWorker.controller?.scriptURL.endsWith(version)&&names.length===1&&names[0].endsWith(version);
  },env.ROOZ_RELEASE_SHA));
- if(!isWebkit)await context.setOffline(true);
+ await network(false);
  await page.close();
  page=await context.newPage();
  await page.goto(origin);
@@ -213,6 +229,17 @@ try{
  assert.equal(records('personal_tasks').length,1);
  assert.deepEqual(errors,[]);
  console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
+}catch(error){
+ for(const tab of browser?.contexts()[0]?.pages()||[]){
+  console.log('Offline fixture',await tab.evaluate(()=>({
+   title:document.title,controlled:!!navigator.serviceWorker.controller,
+   hasDevice:document.cookie.includes('__Host-rooz_local='),
+   status:document.querySelector('[aria-live="polite"]')?.textContent,
+   events:Array.from(document.querySelectorAll('.event-title'),e=>e.textContent),
+   error:document.querySelector('.connection-error')?.textContent
+  })).catch(()=>null));
+ }
+ throw error;
 }finally{
  await browser?.close();
  server?.close();
