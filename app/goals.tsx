@@ -23,7 +23,22 @@ const unitLabel=(unit:string)=>unit==='minute'?'دقیقه':unit;
 const amountLabel=(value:number,unit:string)=>unit==='minute'?`${fa(Math.floor(value/60))} ساعت و ${fa(value%60)} دقیقه`:`${fa(value)} ${unitLabel(unit)}`;
 
 
-export function TodayGoals({open,account}:{account:string;open:()=>void}){const [goals,setGoals]=useState<Goal[]>([]);useEffect(()=>{fetch('/api/goals',{credentials:'include',cache:'no-store',headers:{'X-Rooz-Account':account}}).then(r=>r.ok?r.json():null).then(v=>setGoals((v as Payload|null)?.goals||[])).catch(()=>{})},[account]);const active=goals.filter(g=>g.status==='active').slice(0,3);return <section className="goals-today"><div className="section-heading"><h2>🎯 هدف‌های من</h2><button className="outline-button compact-btn" onClick={open}>دیدن همه</button></div>{active.length?<div className="goals-today-list">{active.map(g=><div key={g.id}><span>{g.icon} {g.title}</span><strong>{fa(Math.min(100,Math.round(g.completed/g.target*100)))}٪</strong></div>)}</div>:<p className="helper">برای چیزی که مهم است یک هدف بساز و پیشرفتت را دنبال کن.</p>}</section>}
+export function TodayGoals({open,account,couple,local,status}:{account:string;open:()=>void;couple:string|null;local:LocalCalendar;status:LocalState}){
+ const [goals,setGoals]=useState<Goal[]>([]);
+ const offline=status.offline;
+ useEffect(()=>{
+  if(offline)return;
+  let active=true;
+  fetch('/api/goals',{credentials:'include',cache:'no-store',headers:{'X-Rooz-Account':account,'X-Rooz-Space':couple||''}})
+   .then(r=>r.ok?r.json() as Promise<Payload>:null).then(value=>{
+    if(!active||!value?.goals)return;
+    setGoals(value.goals);
+    void local.rememberGoals(value,account,couple);
+   }).catch(()=>{});
+  return ()=>{active=false};
+ },[account,couple,local,offline]);
+ const rows=offline||status.queue.some(item=>item.body.action==='progress')?status.goals?.goals||[]:goals;
+ const active=rows.filter(g=>g.status==='active').slice(0,3);return <section className="goals-today"><div className="section-heading"><h2>🎯 هدف‌های من</h2><button className="outline-button compact-btn" onClick={open}>دیدن همه</button></div>{active.length?<div className="goals-today-list">{active.map(g=><div key={g.id}><span>{g.icon} {g.title}</span><strong>{fa(Math.min(100,Math.round(g.completed/g.target*100)))}٪</strong></div>)}</div>:<p className="helper">برای چیزی که مهم است یک هدف بساز و پیشرفتت را دنبال کن.</p>}</section>}
 
 function ManualSession({goal,busy,calendar,save}:{goal:Goal;busy:boolean;calendar:string;save:(body:unknown,message:string)=>Promise<boolean>}){
  const [open,setOpen]=useState(false),[date,setDate]=useState(key(today())),[start,setStart]=useState('17:00'),[end,setEnd]=useState('18:00'),[localError,setLocalError]=useState('');
@@ -41,20 +56,21 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
  const completing=useRef(false),progressId=useRef(''),createId=useRef(''),loadVersion=useRef(0);
  const timerKey='rooz-goal-timer:'+me;
  const offline=status?.offline;
- const cached=offline||status?.queue.some(op=>op.body.action==='progress');
+ const pendingProgress=status?.queue.some(op=>op.body.action==='progress');
+ const cached=offline||pendingProgress;
  const data=cached?status?.goals??empty:live;
  const call=useCallback((body:unknown)=>postJson('/api/goals',{...body as object,account:me,space:couple}),[me,couple]);
  const [timer,updateTimer]=useState<{goal_id:string;elapsed:number;started:number|null;entry_id?:string}|null>(()=>{try{return typeof window==='undefined'?null:JSON.parse(localStorage.getItem(timerKey)||'null')}catch{return null}}),[tick,setTick]=useState(0);
  const load=useCallback(async()=>{
   const version=++loadVersion.current;
   try{
-   if(offline)return;
+   if(offline||pendingProgress)return;
    const value=await call({action:'refresh_schedule'}) as Payload;
    if(version===loadVersion.current)await local?.rememberGoals(value,me,couple);
    if(version===loadVersion.current){setData(value);setError('')}
   }catch(e){if(version===loadVersion.current)setError((e as Error).message)}
   finally{if(version===loadVersion.current)setLoading(false)}
- },[call,local,me,couple,offline]);
+ },[call,local,me,couple,offline,pendingProgress]);
  useEffect(()=>{const initial=setTimeout(()=>void load(),0);const handle=()=>void load();window.addEventListener('online',handle);window.addEventListener('focus',handle);return()=>{clearTimeout(initial);window.removeEventListener('online',handle);window.removeEventListener('focus',handle)}},[load]);
  function setTimer(next:typeof timer){
   updateTimer(next);

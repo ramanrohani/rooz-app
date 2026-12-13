@@ -13,6 +13,16 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
  await Promise.all(keys.filter(k=>k.startsWith('rooz-static-')&&k!==CACHE).map(k=>caches.delete(k)));
  await self.clients.claim();
 })()));
+// Cloudflare can canonicalize .html URLs. A navigation response cannot carry
+// a redirect chain. Bind the cached public shell to the current navigation.
+async function documentResponse(response){
+ if(!response)return Response.error();
+ return new Response(await response.blob(),{headers:{
+  'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+  'Content-Security-Policy':"frame-ancestors 'none'",
+  'Referrer-Policy':'no-referrer'
+ }});
+}
 async function navigate(request){
  const controller=new AbortController();
  const timer=setTimeout(()=>controller.abort(),10000);
@@ -21,9 +31,9 @@ async function navigate(request){
   const cache=await caches.open(CACHE);
   if(enabled&&new URL(request.url).pathname==='/'){
    const entries=await Promise.all(shell.map(path=>cache.match(path)));
-   if(entries.every(Boolean))return entries[0];
+   if(entries.every(Boolean))return documentResponse(entries[0]);
   }
-  return await cache.match('/offline.html')||Response.error();
+  return documentResponse(await cache.match('/offline.html'));
  }finally{clearTimeout(timer)}
 }
 self.addEventListener('fetch',event=>{

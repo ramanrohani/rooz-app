@@ -54,7 +54,7 @@ export class LocalCalendar{
    return state.calendar.me;
   }catch{this.set({failed:true})}
  }
- async accept(data:Data){
+ async accept(data:Data,started:number){
   this.failures=0;
   this.live=data;
   if(!data.offlineRevision||!supported()){
@@ -68,16 +68,37 @@ export class LocalCalendar{
    if(!connection||connection.account!==data.me)throw Error('Account changed');
    const saved=snapshot(data);
    const state=await connection.transaction(current=>{
+    // A different tab may already have acknowledged a write since GET started.
+    if(current.generation>started&&current.calendar.couple===data.couple)return;
     if(current.calendar.couple!==data.couple)delete current.goals;
     current.calendar=saved;
    },saved);
    this.show(state);
-   this.schedule();
+   this.schedule(state.generation>started?500:undefined);
    if(state.queue.length)void this.process(connection);
   }catch{
    this.render(data);
    this.set({failed:true,offline:false});
   }
+ }
+ async disconnected(){
+  const connection=this.connection;
+  if(!connection)return;
+  try{
+   const state=await connection.transaction(current=>{
+    const data=current.calendar;
+    data.couple=null;
+    data.members=data.members.filter(member=>member.id===data.me);
+    data.tasks=[];
+    data.events=data.events.filter(event=>event.owner_id===data.me&&!event.shared);
+    data.goal_sessions=data.goal_sessions?.filter(row=>row.owner_id===data.me&&!row.shared);
+    delete current.goals;
+    current.generation=Date.now();
+   });
+   this.live=undefined;
+   this.show(state);
+   notifyTabs('changed');
+  }catch{await this.lock()}
  }
  async process(connection:Connection){
   this.set({syncing:true});
@@ -88,7 +109,7 @@ export class LocalCalendar{
     location.reload();
     return;
    }
-   if(result==='busy')return;
+   if(result==='busy'){this.schedule(16000);return}
    const state=await connection.transaction();
    this.show(state);
    this.schedule(delay(state.queue));
@@ -100,7 +121,7 @@ export class LocalCalendar{
   try{this.show(await this.connection.transaction())}catch{this.set({failed:true})}
  }
  async resolve(record?:string){
-  if(!this.connection)return;
+  if(!this.connection){this.refresh?.();return}
   try{
    const state=await this.connection.transaction(current=>{
     if(record)current.queue=current.queue.filter(op=>op.record!==record);

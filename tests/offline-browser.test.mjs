@@ -31,7 +31,7 @@ try{
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
-  if(disconnected){res.destroy();return}
+  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
   const path=url.pathname==='/'?'/offline-app.html':url.pathname;
   if(files.includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.png')?'image/png':'text/html; charset=utf-8');
@@ -90,6 +90,17 @@ try{
  await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
  await page.getByRole('button',{name:'انجام شد',exact:true}).click();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
+ // Install a new shell while the API is unreachable. It must not clear the vault.
+ if(!isWebkit)await context.setOffline(false);
+ env.ROOZ_RELEASE_SHA='b'.repeat(40);
+ await page.evaluate(async version=>{
+  await navigator.serviceWorker.register('/sw.js?v='+version);
+ },env.ROOZ_RELEASE_SHA);
+ await waitFor(()=>page.evaluate(async version=>{
+  const names=await caches.keys();
+  return navigator.serviceWorker.controller?.scriptURL.endsWith(version)&&names.length===1&&names[0].endsWith(version);
+ },env.ROOZ_RELEASE_SHA));
+ if(!isWebkit)await context.setOffline(true);
  await page.close();
  page=await context.newPage();
  await page.goto(origin);
@@ -132,6 +143,50 @@ try{
  await page.reload();
  await waitFor(()=>JSON.parse(records('personal_tasks')[0].body).done===0);
  assert.equal(posts.at(-1).account,'a');
+ await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ // Replacing a shell and recovering from expiry must retain an encrypted vault.
+ assert.ok(await page.evaluate(async()=>{
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('rooz-local');req.onsuccess=()=>resolve(req.result);req.onerror=reject});
+  const rows=await new Promise((resolve,reject)=>{const req=db.transaction('vault').objectStore('vault').getAll();req.onsuccess=()=>resolve(req.result);req.onerror=reject});
+  db.close();
+  return rows.length>=3&&rows.every(r=>r.iv.length===12&&r.cipher.byteLength>16&&Object.keys(r).length===2);
+ }));
+ await offline(true);
+ await page.locator('.event-card').filter({hasText:'Offline edited'}).first().click();
+ await save('My conflicting edit');
+ const row=records('events')[0];
+ sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
+ await offline(false);
+ await page.getByText('Other device',{exact:true}).first().waitFor();
+ await page.getByRole('button',{name:/نیاز به بررسی/}).click();
+ await page.getByText('My conflicting edit',{exact:true}).waitFor();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'استفاده از نسخهٔ سرور'}).click();
+ await page.getByText('My conflicting edit',{exact:true}).waitFor({state:'hidden'});
+ assert.equal(JSON.parse(records('events')[0].body).title,'Other device');
+ await offline(true);
+ await page.locator('.event-card').filter({hasText:'Other device'}).first().click();
+ await save('Pending deletion conflict');
+ sql.prepare('DELETE FROM mu_records WHERE id=?').run(row.id);
+ await offline(false);
+ await page.getByRole('button',{name:/نیاز به بررسی/}).waitFor();
+ assert.equal(records('events').length,0);
+ const restricted=await context.newPage();
+ await restricted.addInitScript(()=>Object.defineProperty(window,'indexedDB',{get(){throw new DOMException('Denied','SecurityError')}}));
+ await restricted.goto(origin+'/?page=board');
+ await restricted.getByText('Local task',{exact:true}).waitFor();
+ await restricted.getByText(/ذخیره روی دستگاه در دسترس نیست/).waitFor();
+ await restricted.close();
+ await board();
+ await offline(true);
+ await page.evaluate(()=>{
+  IDBObjectStore.prototype.put=()=>{throw new DOMException('Full','QuotaExceededError')};
+ });
+ await page.getByLabel('کار شخصی جدید').fill('Keep this draft');
+ await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
+ await page.getByText(/روی دستگاه ذخیره نشد/).waitFor();
+ assert.equal(await page.getByLabel('کار شخصی جدید').inputValue(),'Keep this draft');
+ assert.equal(records('personal_tasks').length,1);
  assert.deepEqual(errors,[]);
  console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
 }finally{

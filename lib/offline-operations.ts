@@ -132,5 +132,5 @@ export function enqueue(state:Vault,op:Operation){
 export function acknowledge(state:Vault,op:Operation){
  if(check(state.calendar,op)==='send')apply(op,state);
  state.queue=state.queue.filter(item=>item.id!==op.id);
- state.generation++;
+ state.generation=Date.now();
 }

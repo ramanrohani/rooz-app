@@ -38,6 +38,8 @@ export async function goalsRequest(req:Request,env:MultiEnv){
  const db=env.DB,couple=await coupleFor(env,user.id),solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
  if(!solo)return reply({error:'فضای شخصی پیدا نشد.'},503);
  const scope=couple?.space_id||'';
+ const expectedSpace=req.headers.get('X-Rooz-Space');
+ if(expectedSpace!==null&&expectedSpace!==scope)return reply({error:errors.conflict},409);
  const visible=async()=> (await db.prepare(`SELECT g.* FROM mu_goals g WHERE ${accessible} ORDER BY g.status,g.deadline,g.created_at DESC`).bind(user.id,solo.space_id,scope,user.id).all<any>()).results;
  const goal=async(id:unknown)=>typeof id==='string'?(await db.prepare(`SELECT g.* FROM mu_goals g WHERE g.id=? AND (${accessible})`).bind(id,user.id,solo.space_id,scope,user.id).first<any>()):null;
  let b:any;
