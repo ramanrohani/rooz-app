@@ -1,0 +1,14 @@
+# Staging reliability checkpoint
+0. Fetched 93ce9b8d480bc90354d31547ed40205456282971 (#49). Branch codex/prelaunch-reliability. Reuse deployment, deletion ledger and recovery evidence. Tests under tests/. No production or delivery changes. Release pending.
+1. Reject missing edit targets, preserve completion on task edits, compare appearance revisions from the UI. Legacy preference clients retain prior behavior. Calendar rows use server revisions.
+2. Static offline fallback only. Calendar creates retry with a per-action key held in memory until success or a changed payload. Refresh on reconnect. No durable offline writes. No change to Google sync infrastructure.
+3. Prevent mixed-account or mixed-partnership pagination and reset the calendar on identity changes. Conflicting revisions fail rather than merge. Background refresh interval unchanged.
+4. Comments now use parent visibility and space, check membership and event revision at insert and are removed with deleted events. Shared task completion already checks membership and revision. Romantic messaging untouched.
+5. Goal status, completion and reschedule side effects require the preceding batch write to win. Check start dates, slot conflicts and membership. Reject mismatched progress replays. Use existing session uniqueness.
+6. Keyed calendar and goal creates reuse primary keys. No schema changes. Keyed creates atomically retain a body-free receipt in the existing private space until account deletion to prevent replay after record deletion.
+7. Scope focus timer state to the signed-in user and bind goal requests to account and space. Legacy unowned timers are not attributed to a user. Manual progress retains its key through retries. Ignore out-of-order goal reads.
+8. Scoped legacy reminder suppression to recipient. Notification projection, duplicate suppression, 28 mocked dispatch cases, cycle sharing and multiuser Telegram regression tests passed. Delivery flags untouched.
+9. Calendar and Goals writes time out after 15 seconds and require a positive response. Session and uncertain network errors use Persian or English. No request bodies logged.
+10. Synthetic SQLite tests passed for concurrent retries, deleted records, mismatched progress, stale rescheduling, comments, appearance, account changes and ledger recovery. Local Chromium and WebKit exposed a toast intercepting retry clicks. Made toast noninteractive. CI to verify final build and suites.
+11. Target feature/multiuser-staging. Require successful PR checks and exact merge push checks before protected deployment. Preserve account deletion and require ROOZ_DELETION_RECOVERY_APPROVED_SHA for that merge revision. No release yet.
+Follow-up on PR #50. Local Chrome and WebKit passed the focus retry regression. Bind cycle reads, writes and erase to the displayed account. Reject mixed sessions and ignore stale private cycle responses. Baseline Staging health confirmed accountDeletionEnabled and deletionLedgerReady.

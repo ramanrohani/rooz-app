@@ -162,6 +162,20 @@ try{
  assert.equal((await get(reloadedCookie)).members[0].name,'نام تکمیل‌شده');
 
  const event={title:'خصوصی',date:'2099-01-01',start:'09:00',end:'10:00',category:'personal',notes:'secret',visibility:'busy',shared:false,repeat_rule:'none',reminder_minutes:15};
+ const retry={action:'save',account:a.id,space:null,requestId:crypto.randomUUID(),event:{...event,repeat_rule:'weekly',repeat_until:'2099-01-30'}};
+ assert.equal((await post(b.cookie,retry)).status,409,'different session cannot submit the draft');
+ const attempts=await Promise.all([post(a.cookie,retry),post(a.cookie,retry)]);
+ const copies=await Promise.all(attempts.map(response=>response.json()));
+ assert.equal(copies.filter(row=>row.duplicate).length,1);
+ assert.equal(copies[0].id,copies[1].id);
+ const savedId=copies[0].id;
+ assert.match(savedId,/^[a-f0-9-]{36}$/);
+ assert.equal((await get(a.cookie)).events.filter(row=>row.id===savedId).length,1);
+ assert.equal((await post(a.cookie,{...retry,event:{...event,title:'changed'}})).status,409);
+ assert.equal((await post(a.cookie,{action:'delete',id:savedId,revision:1})).status,200);
+ assert.equal((await post(a.cookie,{action:'save',event:{...event,id:savedId,revision:1}})).status,404);
+ assert.equal((await post(a.cookie,retry)).status,409,'delayed create after deletion');
+ assert.equal((await get(a.cookie)).events.length,0);
  let result=await post(a.cookie,{action:'save',event});assert.equal(result.status,200);
  const eventId=(await result.json()).id;
  assert.equal((await post(a.cookie,{action:'comment_add',event_id:eventId,body:'Solo must not create partner discussions'})).status,409);
@@ -180,6 +194,7 @@ try{
  assert.equal((await post(a.cookie,{action:'save',event:{...event,id:eventId,revision:1,title:'ویرایش'}})).status,200);
  assert.equal((await post(a.cookie,{action:'save',event:{...event,id:eventId,revision:1}})).status,409);
  assert.equal((await post(a.cookie,{action:'preferences',theme:'liquid-glass',calendar:'persian',glassIntensity:80,motionEffects:false,motionIntensity:65})).status,200);
+ assert.equal((await post(a.cookie,{action:'preferences',revision:0,calendar:'gregory',theme:'light'})).status,409);
  assert.equal((await get(a.cookie)).preferences[0].theme,'navy');
  assert.equal((await get(a.cookie)).preferences[0].glassEnabled,true);
  assert.equal((await get(a.cookie)).preferences[0].glassIntensity,80);
@@ -202,6 +217,8 @@ try{
  assert.equal((await get(b.cookie)).milestones.length,1);
  assert.equal((await get(c.cookie)).milestones.length,0);
  const shared=await (await post(a.cookie,{action:'save',event:{...event,shared:true,visibility:'details'}})).json();
+ assert.equal((await post(a.cookie,{action:'comment_add',event_id:shared.id,body:'Shared notes'})).status,200);
+ assert.ok((await get(b.cookie)).comments.some(comment=>comment.event_id===shared.id));
  assert.equal((await post(b.cookie,{action:'respond',id:shared.id,revision:1,response:'accept'})).status,200);
  assert.equal((await post(b.cookie,{action:'respond',id:shared.id,revision:1,response:'decline'})).status,403);
  const sharedTaskResponse=await post(a.cookie,{action:'task_save',title:'خرید',assignee:b.id,due:''});assert.equal(sharedTaskResponse.status,200);

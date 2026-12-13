@@ -36,6 +36,18 @@ async function queueGoogleEventSync(db:D1Database,userId:string,eventId:string,o
 export async function coupleFor(env:MultiEnv,id:string){
  return env.DB.prepare("SELECT m.space_id FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=? AND m.kind='couple' AND s.active=1").bind(id).first<{space_id:string}>();
 }
+// UUIDv8 keeps the existing 36-character Telegram callback format.
+export async function requestRecordId(owner:string,kind:string,key:string){
+ const hash=await digest(JSON.stringify([owner,kind,key]));
+ return [hash.slice(0,8),hash.slice(8,12),'8'+hash.slice(13,16),'a'+hash.slice(17,20),hash.slice(20,32)].join('-');
+}
+
+// Retain only an opaque receipt in the private space. A delayed retry after
+// deletion must not recreate the object. Account erasure removes these rows.
+export function createReceipt(db:D1Database,id:string,solo:string,owner:string,now:number){
+ return db.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,'create_receipt','{}',? WHERE changes()=1").bind('created:'+id,solo,owner,now);
+}
+
 export async function dataRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
  const db=env.DB,url=new URL(req.url),couple=await coupleFor(env,user.id);
@@ -48,7 +60,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const safeMembers=members.map((m:any)=>({id:m.id,name:m.name,slot:m.id===user.id?1:2,available_start:m.available_start,available_end:m.available_end,free_until:m.free_until}));
   const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
-  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND (e.owner_id=? OR json_extract(r.body,'$.visibility')='details'))) AND r.kind<>'cycle_consent' AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
+  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND e.space_id=r.space_id AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind NOT IN ('cycle_consent','create_receipt') AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
   const cycleProfile=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
   const legacyCycle=cycleProfile?.gender==='female'&&!cycleProfile.period_tracker?await db.prepare('SELECT enabled FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<{enabled:number}>():null;
   const guide=await db.prepare("SELECT body FROM mu_records WHERE id=? AND owner_id=? AND kind='onboarding'").bind('onboarding:'+user.id,user.id).first<{body:string}>();
@@ -79,6 +91,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
  if(!await rateLimit(env,'data:'+user.id,120,60000))return reply({error:'کمی صبر کن.'},429);
  const b=await readBody(req),now=Date.now();
  if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
+ if((b.account!==undefined&&b.account!==user.id)||(b.space!==undefined&&b.space!==(couple?.space_id??null)))return reply({error:'حساب یا اتصال تغییر کرده است. صفحه را تازه کن.'},409);
  if(b.action==='invite'){
   if(couple)return reply({error:'ابتدا اتصال فعلی را قطع کن.'},409);
   const token=randomToken();
@@ -210,8 +223,8 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(id){
    const old=await db.prepare(`SELECT * FROM mu_records WHERE id=? AND space_id IN (${placeholders}) AND kind=? AND owner_id=?`).bind(id,...spaces,kind,user.id).first<any>();
    if(old){
-    const revision=['moods','preferences'].includes(kind)?old.revision:b.event?.revision??b.revision;
-    if(kind==='tasks'){const previous=JSON.parse(old.body);value.done=previous.done}
+    const revision=kind==='moods'?old.revision:kind==='preferences'?(b.revision??old.revision):b.event?.revision??b.revision;
+    if(kind==='personal_tasks'||kind==='tasks'){const previous=JSON.parse(old.body);value.done=previous.done}
     if(kind==='events'){
      const prev=JSON.parse(old.body);
      if(prev.read_only_remote)return reply({error:'این رویداد متعلق به تقویم فقط‌خواندنی گوگل است و قابل‌ویرایش نیست.'},403);
@@ -231,11 +244,16 @@ export async function dataRequest(req:Request,env:MultiEnv){
     if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,old.revision+1);
     return reply({ok:true});
    }
-   if(kind!=='events'&&kind!=='moods'&&kind!=='preferences')return reply({error:'یافت نشد'},404);
-   if(await db.prepare('SELECT id FROM mu_records WHERE id=?').bind(id).first())return reply({error:'یافت نشد'},404);
+   if(kind!=='moods'&&kind!=='preferences')return reply({error:'یافت نشد'},404);
+   if(kind==='preferences'&&b.revision)return reply({error:'اطلاعات تغییر کرده است.'},409);
   }
   // Server IDs prevent overwriting or probing another tenant's object.
   id=kind==='moods'?'mood:'+scope+':'+user.id:kind==='preferences'?'preferences:'+user.id:crypto.randomUUID();
+  const keyed=!suggestion&&b.requestId!==undefined&&!['preferences','moods'].includes(kind);
+  if(keyed){
+   if(typeof b.requestId!=='string'||!/[a-f0-9-]{36}/.test(b.requestId)||b.requestId.length!==36)return reply({error:'درخواست نامعتبر'},400);
+   id=await requestRecordId(user.id,kind,b.requestId);
+  }
   let result;
   if(suggestion){
    const insert=db.prepare(`INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated)
@@ -251,9 +269,17 @@ export async function dataRequest(req:Request,env:MultiEnv){
     if(receipt)return reply({ok:true,id:receipt.event_id});
    }
   }else{
-  result=await saveRecord(db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope));
+  const insert=db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?) AND NOT EXISTS(SELECT 1 FROM mu_records WHERE id=?) ON CONFLICT(id) DO NOTHING').bind(id,scope,user.id,kind,JSON.stringify(value),now,user.id,scope,'created:'+id);
+  if(keyed){
+   const batch=[insert,createReceipt(db,id,solo.space_id,user.id,now)];
+   if(releaseSessions)batch.push(releaseSessions);
+   result=(await db.batch(batch))[0];
+  }else result=await saveRecord(insert);
   }
-  if(!result.meta.changes)return reply({error:'دسترسی تغییر کرده است.'},409);
+  if(!result.meta.changes){
+   if(keyed&&await db.prepare('SELECT 1 FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=r.owner_id WHERE r.id=? AND r.owner_id=? AND r.space_id=? AND r.kind=? AND r.body=?').bind(id,user.id,scope,kind,JSON.stringify(value)).first())return reply({ok:true,id,duplicate:true});
+   return reply({error:'اطلاعات یا دسترسی تغییر کرده است. صفحه را تازه کن.'},409);
+  }
   if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,1);
   return reply({ok:true,id});
  }
@@ -266,7 +292,8 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(b.action==='comment_add'){
    if(!couple)return reply({error:'گفت‌وگوی مشترک به اتصال فعال نیاز دارد.'},409);
    if(!text(b.body,1500)||value.visibility==='busy'&&record.owner_id!==user.id)return reply({error:'پیام نامعتبر'},403);
-   await db.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(crypto.randomUUID(),record.space_id,user.id,'comments',JSON.stringify({event_id:record.id,body:b.body.trim(),created_at:new Date().toISOString()}),now,user.id,record.space_id).run();return reply({ok:true});
+   const inserted=await db.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM mu_members m JOIN mu_records e ON e.space_id=m.space_id WHERE m.user_id=? AND m.space_id=? AND e.id=? AND e.revision=?)").bind(crypto.randomUUID(),record.space_id,user.id,'comments',JSON.stringify({event_id:record.id,body:b.body.trim(),created_at:new Date().toISOString()}),now,user.id,record.space_id,record.id,record.revision).run();
+   return inserted.meta.changes?reply({ok:true}):reply({error:'اطلاعات یا دسترسی تغییر کرده است.'},409);
   }
   const canRespond=b.action==='respond'&&value.shared&&couple?.space_id===record.space_id&&(value.invitation_status==='pending'&&record.owner_id!==user.id||value.invitation_status==='proposed'&&value.proposal_by!==user.id);
   // Every active member of the couple may complete or reopen a shared task.
@@ -276,7 +303,8 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(record.owner_id!==user.id&&!canRespond&&!canToggle)return reply({error:'دسترسی نداری.'},403);
   const revision=b.revision??(b.action==='milestone_delete'||b.action==='comment_delete'?record.revision:undefined);
   if(b.action.endsWith('delete')||b.action==='delete'){
-   const result=await db.prepare('DELETE FROM mu_records WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(record.id,revision,user.id).run();
+   const remove=db.prepare('DELETE FROM mu_records WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(record.id,revision,user.id);
+   const result=record.kind==='events'?(await db.batch([remove,db.prepare("DELETE FROM mu_records WHERE changes()=1 AND kind='comments' AND json_extract(body,'$.event_id')=?").bind(record.id)]))[0]:await remove.run();
    if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
    if(record.kind==='events')await queueGoogleEventSync(db,user.id,record.id,'delete',value,record.revision);
    return reply({ok:true});
