@@ -373,7 +373,7 @@ select,:root[data-theme] select,label select,.feature-card select,dialog label s
 .task-card>div:not(.task-actions){flex:1;min-width:0}
 .task-card>button:last-child{margin-right:auto;flex-shrink:0}
 .searchbox input{flex:1;width:100%;border:0!important;background:transparent!important;box-shadow:none!important}
-.goal-toast{position:fixed;z-index:100;bottom:30px;left:50%;transform:translateX(-50%);background:var(--elevated);color:var(--accent);border:1px solid var(--muted);padding:12px 18px;border-radius:13px;box-shadow:0 12px 50px #0006;font-size:12px;max-width:90vw;width:max-content}
+.goal-toast{pointer-events:none;position:fixed;z-index:100;bottom:30px;left:50%;transform:translateX(-50%);background:var(--elevated);color:var(--accent);border:1px solid var(--muted);padding:12px 18px;border-radius:13px;box-shadow:0 12px 50px #0006;font-size:12px;max-width:90vw;width:max-content}
 .goal-toast.is-error{background:#3a2621;color:#f3c0b0;border-color:#8a5343}
 .goal-dialog.compact-dialog{width:min(100%,420px)}
 .goal-deadline-field{display:grid;gap:5px;min-width:0}
