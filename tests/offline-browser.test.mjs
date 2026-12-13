@@ -32,6 +32,13 @@ try{
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
   if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
+  res.setHeader('Cache-Control','private, no-store');
+  if(url.pathname==='/account'){
+   const login=api.localCookie(new Response(null,{headers:{'Set-Cookie':'fixture=; Path=/; Secure; Max-Age=0'}}));
+   res.setHeader('Set-Cookie',login.headers.getSetCookie());
+   res.setHeader('Content-Type','text/html');
+   res.end('<a href="/">Continue</a>');return;
+  }
   const path=url.pathname==='/'?'/offline-app.html':url.pathname;
   if(files.includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.png')?'image/png':'text/html; charset=utf-8');
@@ -75,6 +82,7 @@ try{
   disconnected=value;
   if(!isWebkit)await context.setOffline(value);
   for(const tab of context.pages())await tab.evaluate(on=>window.dispatchEvent(new Event(on?'online':'offline')),!value);
+  if(value)await page.getByRole('button',{name:/آفلاین/}).waitFor();
  };
  await page.goto(origin);
  await waitFor(()=>sql.prepare("SELECT 1 FROM mu_records WHERE kind='offline_key'").get());
@@ -139,19 +147,24 @@ try{
  await offline(false);
  await page.getByText(/CALENDAR_401/).waitFor();
  assert.equal(posts.length,sent);
- account='b';
- await page.reload();
+ async function login(id){
+  await page.goto(origin+'/account');
+  await waitFor(async()=>api.needsDevice(await page.evaluate(()=>document.cookie)));
+  account=id;
+  await page.getByRole('link',{name:'Continue'}).click();
+  await waitFor(async()=>!api.needsDevice(await page.evaluate(()=>document.cookie)));
+ }
+ await login('b');
  await waitFor(()=>records('offline_key').length===2);
  await board();
  await page.getByLabel('کار شخصی جدید').waitFor();
  assert.equal(await page.getByText('Local task',{exact:true}).count(),0);
  assert.equal(posts.length,sent);
- await context.clearCookies();
- account='a';
- await page.reload();
+ await login('a');
  await waitFor(()=>JSON.parse(records('personal_tasks')[0].body).done===0);
  assert.equal(posts.at(-1).account,'a');
  await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ await page.getByRole('button',{name:pending}).waitFor({state:'hidden'});
  // Replacing a shell and recovering from expiry must retain an encrypted vault.
  assert.ok(await page.evaluate(async()=>{
   const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('rooz-local');req.onsuccess=()=>resolve(req.result);req.onerror=reject});
@@ -190,7 +203,10 @@ try{
  await page.evaluate(()=>{
   IDBObjectStore.prototype.put=()=>{throw new DOMException('Full','QuotaExceededError')};
  });
- await page.getByLabel('کار شخصی جدید').fill('Keep this draft');
+ const draft=page.getByLabel('کار شخصی جدید');
+ await draft.click();
+ await draft.pressSequentially('Keep this draft');
+ assert.equal(await draft.inputValue(),'Keep this draft');
  await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
  await page.getByText(/روی دستگاه ذخیره نشد/).waitFor();
  assert.equal(await page.getByLabel('کار شخصی جدید').inputValue(),'Keep this draft');
