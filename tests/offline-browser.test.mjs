@@ -83,16 +83,16 @@ try{
   await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
   await page.getByText(title,{exact:true}).first().waitFor();
  };
- // WebKit's offline emulation also blocks navigation to the cached shell.
- // Stop the listener instead: offline requests cannot reach any network asset.
+ // WebKit offline emulation can block the navigation itself, while Chromium
+ // can still fetch from a worker. Stop the origin for both engines.
  const port=server.address().port;
  async function network(available){
-  if(!isWebkit)return context.setOffline(!available);
-  if(available)return new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
-  await new Promise(resolve=>{
+  if(available)await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  else await new Promise(resolve=>{
    server.close(resolve);
    server.closeAllConnections();
   });
+  if(!isWebkit)await context.setOffline(!available);
  }
  const offline=async value=>{
   disconnected=value;
@@ -229,6 +229,17 @@ try{
  assert.equal(records('personal_tasks').length,1);
  assert.deepEqual(errors,[]);
  console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
+}catch(error){
+ for(const tab of browser?.contexts()[0]?.pages()||[]){
+  console.log('Offline fixture',await tab.evaluate(()=>({
+   title:document.title,controlled:!!navigator.serviceWorker.controller,
+   hasDevice:document.cookie.includes('__Host-rooz_local='),
+   status:document.querySelector('[aria-live="polite"]')?.textContent,
+   events:Array.from(document.querySelectorAll('.event-title'),e=>e.textContent),
+   error:document.querySelector('.connection-error')?.textContent
+  })).catch(()=>null));
+ }
+ throw error;
 }finally{
  await browser?.close();
  server?.close();
