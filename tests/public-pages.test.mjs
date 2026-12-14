@@ -49,10 +49,12 @@ test('privacy disclosures match actual Google OAuth, offline, cookie, analytics 
    '/privacy',
   );
   const html=await response.text();
-  assert.ok(html.includes('https://www.googleapis.com/auth/calendar.calendarlist.readonly'));
-  assert.ok(html.includes('https://www.googleapis.com/auth/calendar.events'));
-  assert.ok(html.includes('https://developers.google.com/terms/api-services-user-data-policy'));
-  assert.ok(html.includes('https://myaccount.google.com/permissions'));
+  const scopes=new Set(Array.from(html.matchAll(/<code>([^<]+)<\/code>/g),match=>match[1]));
+  assert.ok(scopes.has('https://www.googleapis.com/auth/calendar.calendarlist.readonly'));
+  assert.ok(scopes.has('https://www.googleapis.com/auth/calendar.events'));
+  const destinations=new Set(Array.from(html.matchAll(/<a\s+href="([^"]+)"/g),match=>match[1]));
+  assert.ok(destinations.has('https://developers.google.com/terms/api-services-user-data-policy'));
+  assert.ok(destinations.has('https://myaccount.google.com/permissions'));
   assert.ok(html.includes('Limited Use'));
   assert.ok(html.includes('AES-256-GCM'));
   assert.ok(html.includes('IndexedDB'));
