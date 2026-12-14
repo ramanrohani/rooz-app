@@ -1,0 +1,226 @@
+{
+  "fa": {
+    "/privacy": {
+      "title": "حریم خصوصی",
+      "lead": "این متن رفتار پیاده‌سازی فعلی روزاما را توضیح می‌دهد. پیش از انتشار عمومی روی roozama.ir، بازبینی حقوقی و تأیید مالک لازم است.",
+      "sections": [
+        {
+          "title": "حساب و داده‌های ثبت‌شده",
+          "body": "برای ساخت حساب، ایمیل، نام نمایشی و رمز عبور دریافت و ایمیل را تأیید می‌کنیم. جنسیت، تاریخ تولد و ترجیح فعال‌سازی ردیاب چرخه اختیاری‌اند. رمز عبور با scrypt و نمک تصادفی به‌صورت هش ذخیره می‌شود. توکن نشست و کدها یا لینک‌های تأیید به‌صورت هش در پایگاه داده نگهداری می‌شوند."
+        },
+        {
+          "title": "برنامه‌ها، اهداف و داده‌های برنامه",
+          "body": "رویدادها، کارهای شخصی و مشترک، اهداف هوشمند و پیشرفت آن‌ها، مناسبت‌ها، دیدگاه‌های برنامه، زمان آزاد، تنظیمات ظاهر و تقویم در پایگاه دادهٔ Cloudflare D1 محیط مربوط ذخیره می‌شوند. گزارش‌های بازخورد و اشکال ارسالی کاربران (به‌همراه اطلاعات تشخیصی فقط در صورت رضایت کاربر و تصویر پیوست اختیاری) نیز در D1 ذخیره می‌شوند."
+        },
+        {
+          "title": "کوکی‌ها و تحلیل استفاده (Analytics)",
+          "body": "روزاما از تبلیغات یا کوکی‌های ردیابی شخص ثالث استفاده نمی‌کند. دو کوکی ضروری نخست‌طرف استفاده می‌شوند: کوکی نشست احراز هویت (<code>__Host-rooz_staging</code> با ویژگی‌های HttpOnly، Secure، SameSite=Lax و اعتبار ۷ روز) و کوکی غیراحرازهویت مرورگر برای کلید پوششی حافظهٔ آفلاین (<code>__Host-rooz_local</code> با ویژگی‌های Secure، SameSite=Strict و اعتبار ۲۴ ساعت که با هر تغییر نشست چرخش یا پاک می‌شود). تحلیل استفادهٔ داخلی (Analytics) به‌صورت پیش‌فرض خاموش و کاملاً اختیاری (opt-in) است، به سیگنال‌های <code>Sec-GPC</code> و <code>DNT</code> مرورگر احترام می‌گذارد، تنها پرچم‌های کلی استفادهٔ روزانه از قابلیت‌ها را ثبت می‌کند و با خاموش‌کردن آن در تنظیمات، رضایت و سوابق فعالیت کاربر بلافاصله حذف می‌شوند."
+        },
+        {
+          "title": "ذخیره‌سازی آفلاین و محدودیت‌های همگام‌سازی",
+          "body": "برای نمایش و ثبت کارها و تقویم در نبود شبکه، Service Worker تنها پوستهٔ ایستا و عمومی برنامه را کش می‌کند (هیچ پاسخ API یا HTML خصوصی در Cache Storage ذخیره نمی‌شود). یک نسخهٔ فشرده از داده‌های تقویم/کارها و صف تغییرات منتظر ارسال، به‌صورت جداگانه برای هر حساب و با رمزنگاری AES-GCM در IndexedDB مرورگر نگهداری می‌شود و داده‌های خصوصی چرخهٔ پارتنر را شامل نمی‌شود. همگام‌سازی تغییرات آفلاین فقط هنگام باز بودن برنامه و برقراری مجدد اینترنت (Foreground replay) انجام می‌شود و همگام‌سازی در پس‌زمینه یا هنگام بسته بودن برنامه وجود ندارد. پاک‌کردن داده‌های سایت یا آزادسازی حافظهٔ مرورگر ممکن است تغییرات همگام‌نشده را از بین ببرد؛ عملیات حساس مانند تنظیمات حساب، دعوت پارتنر و اتصال گوگل نیازمند اتصال آنلاین هستند."
+        },
+        {
+          "title": "حریم خصوصی فضای دونفره (Couple Mode)",
+          "body": "اتصال دونفره با دعوت و پذیرش انجام می‌شود. کارهای شخصی برای پارتنر نمایش داده نمی‌شوند. برای هر رویداد شخصی می‌توانید «جزئیات کامل» یا «فقط مشغول بودن» را انتخاب کنید؛ در حالت «فقط مشغول بودن»، عنوان، یادداشت و متادیتای گوگل از پاسخ پارتنر حذف می‌شوند و تنها بازهٔ زمانی دیده می‌شود. رویدادها، کارها، مناسبت‌ها و گفت‌وگوهای مشترک در فضای دونفره قابل مشاهده‌اند. پس از قطع اتصال، فضای مشترک غیرفعال و دسترسی قطع می‌شود، اما داده‌های آن بایگانی می‌شوند و به‌طور خودکار حذف نمی‌شوند."
+        },
+        {
+          "title": "ردیاب چرخه و داده‌های حساس سلامتی",
+          "body": "اگر فعال شود، تاریخ‌های چرخه، طول معمول، شدت خونریزی، علائم، حال‌و‌هوا و یادداشت‌های ثبت‌شده برای نمایش برآوردهای چرخه ذخیره و پردازش می‌شوند. اشتراک‌گذاری با پارتنر جداگانه و به‌صورت پیش‌فرض خاموش است و در صورت فعال‌سازی، تنها خلاصهٔ محدود روزهای قابل‌نمایش در تقویم پارتنر ارائه می‌شود. یادآوری خصوصی چرخه نیز اختیاری و پیش‌فرض خاموش است. داده‌های ردیاب چرخه هرگز به Google Calendar ارسال نمی‌شوند و از کش آفلاین پارتنر نیز مستثنی هستند. از تنظیمات می‌توانید تمام داده‌های چرخه و متادیتای یادآوری مربوط را پاک کنید. این قابلیت مشاوره یا تشخیص پزشکی نیست."
+        },
+        {
+          "title": "تلگرام، ایمیل و اعلان وب (Web Push)",
+          "body": "با اتصال اختیاری ربات تلگرام، شناسهٔ چت تلگرام ذخیره می‌شود و متن برنامه/کار، زمان یادآوری و فرمان‌های شما برای ارائهٔ خدمات با Telegram مبادله می‌شود؛ اتصال را هر زمان می‌توانید از تنظیمات قطع کنید. ایمیل‌های تأیید حساب و بازیابی رمز از طریق سرویس Resend ارسال می‌شوند. در صورت فعال‌بودن اعلان وب در محیط و ثبت دستگاه توسط کاربر، نشانی اشتراک اعلان مرورگر (FCM، Mozilla یا Apple Push) به‌صورت رمزنگاری‌شده ذخیره می‌شود و از تنظیمات قابل حذف است."
+        },
+        {
+          "title": "اتصال اختیاری به Google Calendar و پایبندی به Google API Services User Data Policy",
+          "body": "در صورت اقدام صریح کاربر واردشده در تنظیمات، روزاما از جریان سرورمحور OAuth 2.0 به همراه PKCE (S256) و وضعیت یک‌بارمصرف مقید به نشست استفاده می‌کند و تنها دو مجوز کمینه‌دسترسی زیر را درخواست می‌کند: <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code> (خواندن فهرست تقویم‌ها، نام، منطقهٔ زمانی و سطح دسترسی خواندن/نوشتن برای انتخاب آگاهانهٔ تقویم) و <code>https://www.googleapis.com/auth/calendar.events</code> (ورود رویدادها از تقویم‌های انتخابی و، فقط در صورت انتخاب صریح حالت «فقط ارسال» یا «همگام‌سازی دوطرفه» و تعیین تقویم مقصد قابل‌ویرایش، ارسال/ویرایش/حذف رویدادهای واجدشرایط و جلسه‌های تأییدشدهٔ اهداف هوشمند). حالت پیش‌فرض اولیه «فقط ورود» است و هیچ تقویمی بدون انتخاب کاربر همگام نمی‌شود. داده‌های Google Calendar صرفاً برای نمایش تقویم، تشخیص تداخل، زمان‌بندی اهداف هوشمند، همگام‌سازی درخواستی کاربر و محاسبهٔ زمان‌های آزاد به کار می‌روند و هرگز برای تبلیغات، پروفایل‌سازی، فروش به شخص ثالث یا آموزش مدل‌های هوش مصنوعی استفاده نمی‌شوند. اطلاعات ردیاب چرخه، علائم سلامتی، حس‌وحال مشترک و کارهای خصوصی هرگز به Google Calendar ارسال نمی‌شوند و فهرست مهمانان رویدادهای گوگل ذخیره نمی‌شود. توکن‌های دسترسی و بازنشانی (Refresh Token) فقط در سمت سرور با رمزنگاری احرازهویت‌شدهٔ AES-256-GCM، نانس یکتا و کلید اختصاصی Cloudflare Secret پیش از ذخیره در D1 رمزنگاری می‌شوند و هرگز به مرورگر یا لاگ‌ها ارسال نمی‌گردند. رویدادهای واردشده به‌طور پیش‌فرض با سطح نمایش «فقط مشغول» در فضای دونفره ذخیره می‌شوند تا پارتنر به عنوان، توضیحات، مکان، لینک جلسه، شناسهٔ حساب گوگل یا توکن‌ها دسترسی نداشته باشد. با زدن «قطع اتصال» در تنظیمات، همگام‌سازی و کانال‌های اعلان متوقف، لغو مجوز در سرور گوگل درخواست، و تمام توکن‌ها، نگاشت‌ها و صف عملیات حذف می‌شوند و کاربر می‌تواند بین حذف کامل رویدادهای واردشده از روزاما یا نگه‌داشتن آن‌ها به‌عنوان کپی محلی انتخاب کند (رویدادهای اصلی داخل Google Calendar حذف نمی‌شوند). همچنین دسترسی هر زمان از <a href=\"https://myaccount.google.com/permissions\">تنظیمات مجوزهای حساب Google</a> قابل لغو است. استفاده و انتقال داده‌های دریافتی از Google APIs در روزاما تابع <a href=\"https://developers.google.com/terms/api-services-user-data-policy\">Google API Services User Data Policy</a> از جمله الزامات Limited Use است."
+        },
+        "export",
+        {
+          "title": "نگهداری داده، خروجی و امنیت",
+          "body": "داده‌های فعال حساب تا زمان حذف توسط کاربر نگهداری می‌شوند. داده‌های همگام‌شدهٔ Google Calendar تا زمان فعال‌بودن اتصال نگهداری و هنگام قطع اتصال (بسته به انتخاب کاربر برای رویدادهای واردشده) پاک می‌شوند. گزارش‌های بازخورد تا ۱۸۰ روز و پیوست‌های تصویری آن‌ها تا ۹۰ روز، داده‌های تحلیل اختیاری تا ۱۲۰ روز، داده‌های سلامت سرویس تا ۹۰ روز و لاگ ممیزی عملیاتی تا ۳۶۵ روز نگهداری و به‌طور دوره‌ای پاک‌سازی می‌شوند. پس از حذف حساب، نشست‌ها باطل و یک دفترچهٔ رمزنگاری‌شدهٔ حذف از بازگشت ناخواستهٔ حساب پس از بازیابی پایگاه داده جلوگیری می‌کند؛ با این حال، نسخه‌های پشتیبان Cloudflare D1 و لاگ‌های زیرساختی دورهٔ نگهداری جداگانه دارند. جزئیات بیشتر در <a href=\"/data-deletion\">صفحهٔ حذف داده</a> آمده است."
+        }
+      ],
+      "contact": "تماس و پشتیبانی حریم خصوصی"
+    },
+    "/terms": {
+      "title": "شرایط استفاده",
+      "lead": "پیش‌نویس برای بازبینی مالک؛ شرایط نهایی، هویت ارائه‌دهنده و تاریخ اجرا پیش از انتشار عمومی تأیید خواهند شد.",
+      "sections": [
+        {
+          "title": "استفاده از سرویس",
+          "body": "روزاما برای مدیریت تقویم شخصی و دونفره، کارها، اهداف هوشمند و یادآوری‌ها ارائه می‌شود. برای استفاده از حساب باید ایمیل خود را تأیید کنید، از اطلاعات ورود خود محافظت کنید و از سرویس به‌صورت قانونی استفاده کنید."
+        },
+        {
+          "title": "محتوا و فضای دونفره",
+          "body": "شما مالک و مسئول داده‌هایی هستید که در روزاما ثبت یا با پارتنر به اشتراک می‌گذارید. اتصال دونفره نیازمند دعوت و پذیرش است. با قطع اتصال، دسترسی به فضای مشترک بلافاصله پایان می‌یابد و داده‌های مشترک بایگانی می‌شوند."
+        },
+        {
+          "title": "محدودیت قابلیت‌ها و حالت آفلاین",
+          "body": "برآوردهای ردیاب چرخه تخمینی هستند و جایگزین مشاوره یا تشخیص پزشکی نیستند. تغییرات ثبت‌شده در حالت آفلاین تنها پس از بازکردن دوبارهٔ برنامه در حالت آنلاین همگام می‌شوند و پاک‌کردن حافظهٔ مرورگر می‌تواند تغییرات همگام‌نشده را حذف کند. یادآوری‌های تلگرام، ایمیل، اعلان وب و اتصال اختیاری Google Calendar به در دسترس‌بودن سرویس‌های بیرونی، شبکه و مجوزهای حساب شما وابسته‌اند."
+        },
+        {
+          "title": "حذف حساب و داده‌ها",
+          "body": "حذف حساب دائمی و غیرقابل بازگشت است. پیش از حذف می‌توانید از تنظیمات نسخهٔ JSON داده‌های خود را دریافت کنید."
+        },
+        {
+          "title": "تصمیم‌های باز پیش از انتشار عمومی",
+          "body": "مالک باید هویت حقوقی ارائه‌دهنده، شرایط سنی، محدودیت مسئولیت، رسیدگی به اختلاف، نحوهٔ اطلاع‌رسانی تغییرات شرایط و تاریخ اجرا را پیش از انتشار عمومی تعیین و تأیید کند."
+        }
+      ],
+      "contact": "تماس و پشتیبانی"
+    },
+    "/support": {
+      "title": "پشتیبانی",
+      "lead": "راهنمایی دربارهٔ ورود، همگام‌سازی تقویم گوگل، حریم خصوصی و مدیریت داده‌ها.",
+      "sections": [
+        {
+          "title": "ورود و بازیابی حساب",
+          "body": "اگر رمز عبور را فراموش کرده‌اید، از صفحهٔ ورود گزینهٔ بازیابی رمز را انتخاب کنید. ایمیل تأیید یا بازیابی زمانی ارسال می‌شود که سرویس ایمیل محیط فعال و پیکربندی شده باشد."
+        },
+        {
+          "title": "کنترل داده‌ها و اتصال‌ها",
+          "body": "در تنظیمات برنامه می‌توانید اتصال پارتنر، تلگرام، اعلان وب و Google Calendar را مدیریت یا قطع کنید، اشتراک چرخه را خاموش کنید، داده‌های چرخه را پاک کنید، تحلیل اختیاری را خاموش کنید و هنگام قطع اتصال گوگل، رویدادهای واردشده را حذف یا به‌صورت محلی حفظ کنید."
+        }
+      ],
+      "contact": "گزارش مشکل و تماس"
+    },
+    "/data-deletion": {
+      "title": "حذف داده و حساب",
+      "lead": "راهنمای دریافت خروجی JSON، لغو دسترسی Google Calendar یا حذف دائمی حساب در روزاما.",
+      "sections": [
+        "export",
+        {
+          "title": "پس از حذف حساب",
+          "body": "داده‌های متعلق به حساب پاک و نشست‌ها باطل می‌شوند. حساب و داده‌های مستقل پارتنر حفظ می‌شوند. رویدادهای مشترک ساختهٔ تو پاک می‌شوند و محتوای باقی‌ماندهٔ فضای مشترک بایگانی می‌شود. یک دفترچهٔ رمزنگاری‌شدهٔ حذف از فعال‌شدن دوبارهٔ حساب در صورت بازیابی نسخهٔ پشتیبان پایگاه داده جلوگیری می‌کند. حذف حساب دائمی است."
+        },
+        {
+          "title": "داده‌های آفلاین در مرورگر",
+          "body": "با خروج از حساب یا تغییر نشست، کوکی پوششی حافظهٔ آفلاین پاک می‌شود. برای پاک‌سازی کامل داده‌های رمزنگاری‌شدهٔ ذخیره‌شده در دستگاه، داده‌های سایت (Site Data / IndexedDB) را در مرورگر خود پاک کنید."
+        },
+        {
+          "title": "Google Calendar و Telegram",
+          "body": "همگام‌سازی و یادآوری‌های آینده متوقف می‌شوند. روزاما برای توقف کانال‌های اعلان و لغو مجوز Google تلاش می‌کند. نتیجه را با رسید در صفحهٔ <a href=\"/account/deletion\">پیگیری حذف</a> ببین. اگر لغو تأیید نشد، دسترسی روزاما را از <a href=\"https://myaccount.google.com/permissions\">حساب Google</a> بردار. رویدادهای اصلی Google Calendar و پیام‌های قبلاً تحویل‌شدهٔ Telegram باقی می‌مانند."
+        },
+        {
+          "title": "نگهداری نسخهٔ پشتیبان",
+          "body": "نسخه‌های پشتیبان Cloudflare D1 و لاگ‌های زیرساختی دورهٔ نگهداری جداگانه دارند. پاک‌شدن حساب از پایگاه دادهٔ فعال به معنی حذف فوری از نسخه‌های پشتیبان نیست."
+        }
+      ],
+      "contact": "تماس"
+    }
+  },
+  "en": {
+    "/privacy": {
+      "title": "Privacy Policy",
+      "lead": "This describes the current Roozama implementation. Owner legal review and approval are required before public launch on roozama.ir.",
+      "sections": [
+        {
+          "title": "Account information",
+          "body": "Registration collects an email address, display name and password, and verifies email ownership. Gender, birth date and the preference to enable Cycle Tracker are optional. Passwords are stored as salted scrypt hashes. Session tokens and verification codes or links are stored as hashes in the database."
+        },
+        {
+          "title": "App data and feedback",
+          "body": "Events, personal and shared tasks, Smart Goals and progress, milestones, event comments, availability, and appearance and calendar preferences are stored in the environment’s Cloudflare D1 database. User-submitted bug reports and feature feedback (including optional diagnostics only with explicit consent and optional stripped screenshot attachments) are also stored in D1."
+        },
+        {
+          "title": "Cookies and analytics",
+          "body": "Roozama does not run advertising or use third-party tracking cookies. Two essential first-party cookies are used: the authentication session cookie (<code>__Host-rooz_staging</code>, HttpOnly, Secure, SameSite=Lax, 7-day lifetime) and a non-authentication local wrapping cookie for encrypted offline storage (<code>__Host-rooz_local</code>, Secure, SameSite=Strict, 24-hour lifetime, rotated or cleared on every session change). First-party product analytics are strictly opt-in and off by default, honor browser <code>Sec-GPC</code> and <code>DNT</code> headers, record only coarse daily feature-use flags, and immediately delete your consent and activity records if you opt out in Settings."
+        },
+        {
+          "title": "Offline storage and synchronization limitations",
+          "body": "To let you view and edit calendar events and tasks while offline, the Service Worker caches only the public static app shell (no private HTML or API responses are stored in Cache Storage). An account-scoped snapshot and pending change queue are encrypted with AES-GCM inside browser IndexedDB and exclude private partner cycle data. Pending offline edits replay only in the foreground when the app is reopened online; there is no background or closed-app synchronization. Clearing browser site data or browser storage eviction can lose unsynced offline edits, and sensitive actions (account changes, partner invitations, Google Calendar connection) require an active online connection."
+        },
+        {
+          "title": "Couple Mode privacy",
+          "body": "Couple Mode requires an explicit invitation and acceptance. Personal tasks are never shown to a partner. For personal events, you choose between full details or busy-only visibility; busy-only mode strips titles, notes and Google metadata from partner responses and exposes only the time block. Shared events, tasks, milestones and comments are visible inside the couple space. Disconnecting deactivates the shared space and ends access immediately, while archiving existing shared records rather than deleting them automatically."
+        },
+        {
+          "title": "Cycle Tracker and sensitive health data",
+          "body": "If enabled, Roozama stores logged cycle dates, typical lengths, flow, symptoms, mood and notes to calculate cycle estimates. Partner sharing is separate and off by default; when enabled, only a limited day summary is shown on the partner calendar. Private cycle reminders are also opt-in and off by default. Cycle Tracker records are never exported to Google Calendar and are excluded from partner offline caches. You can erase all cycle records and related reminder metadata at any time in Settings. Cycle estimates are not medical advice or diagnoses."
+        },
+        {
+          "title": "Telegram, email and Web Push",
+          "body": "If you connect the optional Telegram bot, Roozama stores your Telegram chat ID and exchanges reminder text, schedules and assistant commands with Telegram; you can disconnect anytime in Settings. Account verification and password recovery emails are delivered via Resend. Where Web Push is enabled for the environment and you register a device, your browser push subscription endpoint (FCM, Mozilla or Apple Push) is stored encrypted and can be removed in Settings."
+        },
+        {
+          "title": "Optional Google Calendar integration & Google API Services User Data Policy",
+          "body": "When explicitly initiated by a signed-in user in Settings, Roozama uses a server-side OAuth 2.0 Authorization Code flow with PKCE (S256) and single-use session-bound state, requesting only two least-privilege scopes: <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code> (to list calendars, timezones and read/write access roles so you can choose which calendars to use) and <code>https://www.googleapis.com/auth/calendar.events</code> (to import events from selected calendars and, only when you explicitly choose Export Only or Two-Way mode and select a writable target calendar, to export, update or delete mapped eligible Roozama events and opted-in Smart Goal sessions). Import Only is the initial default and no calendar is synced without explicit selection. Google Calendar data is used solely to provide user-requested calendar display, conflict detection, Smart Goals scheduling, synchronization and availability calculation; it is never used for advertising, profiling, resale or AI/ML model training. Cycle Tracker logs, health symptoms, shared moods and private tasks are never exported to Google Calendar, and event guest lists are not stored. OAuth access and refresh tokens are encrypted server-side with authenticated AES-256-GCM using unique nonces and a dedicated Cloudflare Secret before storage in D1, and are never exposed to the browser or logs. Imported events default to busy-only visibility in Couple Mode so partners never receive private Google titles, descriptions, locations, links, Google account identifiers or tokens. Disconnecting in Settings stops sync and watch channels, requests OAuth token revocation from Google, deletes stored tokens, mappings and pending sync operations, and lets you choose whether imported Google events are deleted from Roozama or retained as standalone local copies without modifying original events in Google Calendar. You may also revoke access anytime at <a href=\"https://myaccount.google.com/permissions\">Google Account permissions</a>. Roozama’s use and transfer to any other app of information received from Google APIs will adhere to the <a href=\"https://developers.google.com/terms/api-services-user-data-policy\">Google API Services User Data Policy</a>, including the Limited Use requirements."
+        },
+        "export",
+        {
+          "title": "Data export, retention and security",
+          "body": "Active account data is retained until you delete it. Google Calendar sync metadata and tokens are removed upon disconnect (with your choice to remove or retain imported copies). Feedback reports are purged after 180 days and screenshot attachments after 90 days; opt-in analytics records after 120 days; operational health summaries after 90 days; and administrative audit logs after 365 days. Account deletion invalidates sessions and records an independent encrypted deletion tombstone to prevent deleted accounts from being restored after database recovery, though Cloudflare D1 backups and infrastructure logs follow separate retention schedules. See <a href=\"/data-deletion?lang=en\">Data and account deletion</a> for details."
+        }
+      ],
+      "contact": "Support and privacy contact"
+    },
+    "/terms": {
+      "title": "Terms of Service",
+      "lead": "Draft for owner review. Provider identity and effective date must be approved before public launch.",
+      "sections": [
+        {
+          "title": "Using Roozama",
+          "body": "Roozama provides personal and shared calendar planning, tasks, Smart Goals and reminders. You must verify your email address, safeguard your account credentials and use the service lawfully."
+        },
+        {
+          "title": "Your content and Couple Mode",
+          "body": "You retain responsibility for the information you enter and share with a partner. Couple Mode requires an explicit invitation and acceptance. Disconnecting ends shared-space access immediately and archives existing shared data."
+        },
+        {
+          "title": "Feature and offline limitations",
+          "body": "Cycle Tracker estimates are informational only and are not medical advice or diagnosis. Edits made offline replay only when the app is reopened online, and clearing browser storage or storage eviction can lose unsynced changes. Telegram reminders, email delivery, Web Push and optional Google Calendar synchronization depend on external services, network availability and your granted permissions."
+        },
+        {
+          "title": "Account deletion",
+          "body": "Permanent account deletion cannot be undone. You may download a JSON export of your account data from Settings before deleting your account."
+        },
+        {
+          "title": "Open decisions before public launch",
+          "body": "Before public launch, the owner must establish and approve provider identity, minimum age terms, liability and dispute terms, change-notice procedures and an effective date."
+        }
+      ],
+      "contact": "Contact"
+    },
+    "/support": {
+      "title": "Support",
+      "lead": "Help with sign in, Google Calendar sync, privacy and managing your data.",
+      "sections": [
+        {
+          "title": "Sign in and recovery",
+          "body": "If you cannot sign in, use the password recovery option on the sign-in page. Verification and recovery emails require the environment’s mail service to be configured."
+        },
+        {
+          "title": "Data and integration controls",
+          "body": "In Settings you can disconnect a partner, Telegram, Web Push or Google Calendar (choosing to delete or keep imported Google events locally), turn off cycle sharing, erase Cycle Tracker data and toggle optional analytics."
+        }
+      ],
+      "contact": "Bug reports and contact"
+    },
+    "/data-deletion": {
+      "title": "Data and account deletion",
+      "lead": "How to export a JSON copy, revoke Google Calendar access or permanently delete your Roozama account.",
+      "sections": [
+        "export",
+        {
+          "title": "What account deletion does",
+          "body": "Your account data is removed and active sessions are invalidated. Your partner keeps their account and independent data. Shared events you created are removed and remaining shared content is archived. An independent encrypted deletion ledger prevents a deleted account from being restored if a database backup is recovered. Account deletion is permanent."
+        },
+        {
+          "title": "Offline browser data",
+          "body": "Signing out or changing sessions clears the local offline wrapping cookie. To remove all encrypted local copies from your device immediately, clear site data (IndexedDB and Cache Storage) in your browser settings."
+        },
+        {
+          "title": "Google Calendar and Telegram",
+          "body": "Sync and future reminders stop. Roozama attempts to stop Google watch channels and revoke OAuth access. Track the outcome with your receipt on the <a href=\"/account/deletion\">deletion status page</a>. If revocation could not be confirmed, remove Roozama from your <a href=\"https://myaccount.google.com/permissions\">Google Account permissions</a>. Original Google Calendar events and messages already delivered to Telegram remain untouched."
+        },
+        {
+          "title": "Backup retention",
+          "body": "Cloudflare D1 backups and infrastructure logs follow separate retention periods. Removing an account from the active database does not immediately erase copies already stored in backups."
+        }
+      ],
+      "contact": "Contact"
+    }
+  }
+}
