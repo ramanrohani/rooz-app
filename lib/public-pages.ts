@@ -65,15 +65,15 @@ function policy(page:Page,lang:Language,email:string|null){
    item('محتوا و فضای دونفره','شما مالک و مسئول داده‌هایی هستید که در روزاما ثبت یا با پارتنر به اشتراک می‌گذارید. اتصال دونفره نیازمند دعوت و پذیرش است. با قطع اتصال، دسترسی به فضای مشترک بلافاصله پایان می‌یابد و داده‌های مشترک بایگانی می‌شوند.'),
    item('محدودیت قابلیت‌ها و حالت آفلاین','برآوردهای ردیاب چرخه تخمینی هستند و جایگزین مشاوره یا تشخیص پزشکی نیستند. تغییرات ثبت‌شده در حالت آفلاین تنها پس از بازکردن دوبارهٔ برنامه در حالت آنلاین همگام می‌شوند و پاک‌کردن حافظهٔ مرورگر می‌تواند تغییرات همگام‌نشده را حذف کند. یادآوری‌های تلگرام، ایمیل، اعلان وب و اتصال اختیاری Google Calendar به در دسترس‌بودن سرویس‌های بیرونی، شبکه و مجوزهای حساب شما وابسته‌اند.'),
    item('حذف حساب و داده‌ها','حذف حساب دائمی و غیرقابل بازگشت است. پیش از حذف می‌توانید از تنظیمات نسخهٔ JSON داده‌های خود را دریافت کنید.'),
-   item('تصمیم‌های باز پیش از انتشار عمومی','مالک باید هویت حقوقی ارائه‌دهنده، قانون حاکم، شرایط سنی، محدودیت مسئولیت، رسیدگی به اختلاف، نحوهٔ اطلاع‌رسانی تغییرات شرایط و تاریخ اجرا را پیش از انتشار عمومی تعیین و تأیید کند.'),
+   item('تصمیم‌های باز پیش از انتشار عمومی','مالک باید هویت حقوقی ارائه‌دهنده، شرایط سنی، محدودیت مسئولیت، رسیدگی به اختلاف، نحوهٔ اطلاع‌رسانی تغییرات شرایط و تاریخ اجرا را پیش از انتشار عمومی تعیین و تأیید کند.'),
    item('تماس و پشتیبانی',contactSentence('fa',email)),
   ].join('')}:{
-  title:'Terms of Service',lead:'Draft for owner review. Provider identity, governing law and effective date must be approved before public launch.',body:[
+  title:'Terms of Service',lead:'Draft for owner review. Provider identity and effective date must be approved before public launch.',body:[
    item('Using Roozama','Roozama provides personal and shared calendar planning, tasks, Smart Goals and reminders. You must verify your email address, safeguard your account credentials and use the service lawfully.'),
    item('Your content and Couple Mode','You retain responsibility for the information you enter and share with a partner. Couple Mode requires an explicit invitation and acceptance. Disconnecting ends shared-space access immediately and archives existing shared data.'),
    item('Feature and offline limitations','Cycle Tracker estimates are informational only and are not medical advice or diagnosis. Edits made offline replay only when the app is reopened online, and clearing browser storage or storage eviction can lose unsynced changes. Telegram reminders, email delivery, Web Push and optional Google Calendar synchronization depend on external services, network availability and your granted permissions.'),
    item('Account deletion','Permanent account deletion cannot be undone. You may download a JSON export of your account data from Settings before deleting your account.'),
-   item('Open decisions before public launch','Before public launch, the owner must establish and approve provider identity, governing law, minimum age terms, liability and dispute terms, change-notice procedures and an effective date.'),
+   item('Open decisions before public launch','Before public launch, the owner must establish and approve provider identity, minimum age terms, liability and dispute terms, change-notice procedures and an effective date.'),
    item('Contact',contactSentence('en',email)),
   ].join('')};
  if(page==='/support')return fa?{
