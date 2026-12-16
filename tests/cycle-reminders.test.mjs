@@ -14,6 +14,8 @@ try{
  const db={prepare(query){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){if(query.startsWith('UPDATE mu_limits SET count=')&&args[0]===reminderState.sent&&failAcknowledgement>0){failAcknowledgement--;throw Error('mock D1 transient')}const result=sql.prepare(query).run(...args);if(query.includes('count IN (?,?)')&&args[0]===reminderState.sending&&result.changes)onClaim();return {meta:{changes:Number(result.changes)}}}}}};
  const env={DB:db,APP_ENV:'staging',TELEGRAM_BOT_TOKEN:'synthetic'};
  sql.exec("INSERT INTO mu_users(id,email,name,password) VALUES('a','a@example.test','Synthetic','unused'); INSERT INTO mu_private_preferences(user_id,gender) VALUES('a','female'); INSERT INTO mu_cycle_settings VALUES('a',1,1,28,5); INSERT INTO mu_telegram(user_id,chat_id) VALUES('a','111'); INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,start_only,created_at) VALUES('cycle-a','a','2026-04-01','',1,0);");
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('a','solo'); UPDATE mu_private_preferences SET period_tracker=1 WHERE user_id='a'");
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('cycle-processing:a','a','a','cycle_processing',?,0)").run(JSON.stringify({version:'cycle-v1',active:true,grantedAt:0}));
  let now=Date.parse('2026-04-21T04:30:00Z'),messages=[];
  const send=async(chat,text)=>messages.push({chat,text});
  const run=(sender=send)=>runCycleReminders(env,sender,()=>now);
