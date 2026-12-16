@@ -81,3 +81,27 @@ test('optional support email renders safely when configured and falls back clean
  assert.ok(!withoutEmail.includes('mailto:'));
  assert.ok(withoutEmail.includes('has not yet approved a public support email channel'));
 });
+
+
+test('bilingual legal pages distinguish Google data, retained copies, rights and acceptable use',async()=>{
+ for(const lang of ['fa','en']){
+  const env={APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop',SUPPORT_EMAIL:'support@example.test'};
+  const get=async path=>publicPage(new Request(`https://therealraman.shop${path}?lang=${lang}`),env,path).text();
+  const privacy=await get('/privacy');
+  for(const heading of lang==='fa'
+   ?['داده‌های دریافتی و ذخیره‌شده از گوگل','دریافت‌کنندگان و خدمات متصل','حفاظت و کنترل دسترسی','قطع دسترسی، نگهداری کپی و تغییر کاربرد','انتخاب‌ها، درخواست‌های حریم خصوصی و تغییر سیاست']
+   :['Google data accessed and stored','Recipients and connected services','Protection and access controls','Revocation, retained copies and changes in use','Privacy choices, requests and policy changes']){
+    assert.ok(privacy.includes(heading),heading);
+  }
+  assert.ok(privacy.includes('ETag'));
+  assert.ok(privacy.includes('https://myaccount.google.com/permissions'));
+  assert.ok(privacy.includes('Limited Use'));
+  const terms=await get('/terms');
+  for(const heading of lang==='fa'?['استفاده مجاز و ممنوع','مالکیت نرم‌افزار و محتوای کاربر','تصمیم‌های باز پیش از انتشار عمومی']:['Acceptable use','Software and user content','Open decisions before public launch'])assert.ok(terms.includes(heading),heading);
+  const deletion=await get('/data-deletion');
+  assert.ok(deletion.includes(lang==='fa'?'حذف یا حفظ رویدادهای واردشده بدون حذف حساب':'Remove or retain imported events without deleting your account'));
+  const support=await get('/support');
+  assert.ok(support.includes(lang==='fa'?'درخواست حریم خصوصی و دسترسی به داده‌ها':'Privacy and data access requests'));
+  assert.ok(support.includes('mailto:support@example.test'));
+ }
+});
