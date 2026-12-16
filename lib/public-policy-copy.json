@@ -54,12 +54,20 @@
         },
         {
           "title": "انتخاب‌ها، درخواست‌های حریم خصوصی و تغییر سیاست",
-          "body": "می‌توانید اطلاعات حساب را دریافت یا اصلاح کنید، اتصال‌ها را قطع کنید، اشتراک چرخه و تحلیل اختیاری را خاموش کنید و طبق راهنمای حذف داده، حساب یا اطلاعات قابل حذف را پاک کنید. برای درخواست‌های دیگر حریم خصوصی و اعتراض یا پیگیری، از راه تماس انتهای صفحه استفاده کنید. حقوق قانونی بیشتر ممکن است بسته به قانون قابل اعمال وجود داشته باشند. تغییرات مهم این سیاست باید پیش از اجرا به شیوه متناسب اطلاع‌رسانی شوند."
+          "body": "می‌توانید اطلاعات حساب را دریافت یا اصلاح کنید، اتصال‌ها را قطع کنید، اشتراک چرخه و تحلیل اختیاری را خاموش کنید و طبق راهنمای حذف داده، حساب یا اطلاعات قابل حذف را پاک کنید. برای درخواست‌های دیگر حریم خصوصی و اعتراض یا پیگیری، از راه تماس انتهای صفحه استفاده کنید. حقوق قانونی بیشتر ممکن است بسته به قانون قابل اعمال وجود داشته باشند. تغییرات مهم این سیاست باید پیش از اجرا به شیوه متناسب اطلاع‌رسانی شوند. برای تغییرات مهم، اعلان داخل برنامه و ایمیل در نظر گرفته شده است؛ سازوکار اجرایی پیش از انتشار بررسی می‌شود."
         },
         "export",
         {
           "title": "نگهداری داده، خروجی و امنیت",
           "body": "داده‌های فعال حساب تا زمان حذف توسط کاربر نگهداری می‌شوند. داده‌های همگام‌شدهٔ Google Calendar تا زمان فعال‌بودن اتصال نگهداری و هنگام قطع اتصال (بسته به انتخاب کاربر برای رویدادهای واردشده) پاک می‌شوند. گزارش‌های بازخورد تا ۱۸۰ روز و پیوست‌های تصویری آن‌ها تا ۹۰ روز، داده‌های تحلیل اختیاری تا ۱۲۰ روز، داده‌های سلامت سرویس تا ۹۰ روز و لاگ ممیزی عملیاتی تا ۳۶۵ روز نگهداری و به‌طور دوره‌ای پاک‌سازی می‌شوند. پس از حذف حساب، نشست‌ها باطل و یک دفترچهٔ رمزنگاری‌شدهٔ حذف از بازگشت ناخواستهٔ حساب پس از بازیابی پایگاه داده جلوگیری می‌کند؛ با این حال، نسخه‌های پشتیبان Cloudflare D1 و لاگ‌های زیرساختی دورهٔ نگهداری جداگانه دارند. جزئیات بیشتر در <a href=\"/data-deletion\">صفحهٔ حذف داده</a> آمده است."
+        },
+        {
+          "title": "سن کاربران و رضایت پردازش داده حساس",
+          "body": "روزاما برای افراد ۱۸ سال به بالا در ایران در نظر گرفته شده است. سیاست مصوب برای انتشار عمومی این است که پیش از ثبت یا پردازش اطلاعات چرخه رضایت صریح و جداگانه دریافت شود. اشتراک با پارتنر رضایت مستقل دارد. امکان پس‌گرفتن رضایت و حذف داده باید فراهم باشد. اجرای فنی این سیاست پیش از انتشار بررسی خواهد شد."
+        },
+        {
+          "title": "دسترسی محدود کارکنان و مدیران",
+          "body": "سیاست مصوب روزاما محدودکردن دسترسی انسانی به اطلاعات خصوصی به حداقل لازم، مجوزدهی محدود و ثبت دسترسی‌های استثنایی است. دسترسی انسانی به داده‌های گوگل باید منحصراً در موارد مجاز سیاست Limited Use و با شرایط رضایت لازم انجام شود. اجرای این کنترل‌ها و موارد استثنا پیش از انتشار ممیزی خواهد شد."
         }
       ],
       "contact": "تماس و پشتیبانی حریم خصوصی"
@@ -71,6 +79,14 @@
         {
           "title": "استفاده از سرویس",
           "body": "روزاما برای مدیریت تقویم شخصی و دونفره، کارها، اهداف هوشمند و یادآوری‌ها ارائه می‌شود. برای استفاده از حساب باید ایمیل خود را تأیید کنید، از اطلاعات ورود خود محافظت کنید و از سرویس به‌صورت قانونی استفاده کنید."
+        },
+        {
+          "title": "شرایط سنی و محدوده ارائه",
+          "body": "روزاما برای کاربران ۱۸ سال به بالا در ایران در نظر گرفته شده است. اشخاص زیر ۱۸ سال مجاز به ایجاد حساب یا استفاده از سرویس نیستند."
+        },
+        {
+          "title": "هزینه و امکانات آینده",
+          "body": "نسخه فعلی روزاما رایگان است. ممکن است در آینده امکانات پریمیوم اختیاری ارائه شوند؛ قیمت و شرایط پرداخت، تمدید و بازگشت وجه پیش از خرید اعلام خواهند شد. استفاده فعلی به معنی قبول اشتراک پولی آینده نیست."
         },
         {
           "title": "محتوا و فضای دونفره",
@@ -98,11 +114,19 @@
         },
         {
           "title": "توقف استفاده و مدیریت حساب",
-          "body": "می‌توانید استفاده از سرویس را متوقف یا مطابق راهنمای حذف اطلاعات، حساب خود را حذف کنید. دسترسی ممکن است برای حفاظت از امنیت سرویس یا مقابله با سوءاستفاده محدود شود؛ شرایط تعلیق، اطلاع‌رسانی، اعتراض و محدودیت مسئولیت پیش از انتشار عمومی نیازمند تأیید حقوقی نهایی است."
+          "body": "می‌توانید استفاده از سرویس را متوقف یا مطابق راهنمای حذف اطلاعات، حساب خود را حذف کنید. در صورت احراز نقض شرایط استفاده، روزاما می‌تواند دسترسی حساب متخلف را فوراً و بدون اخطار قبلی مسدود یا معلق کند، در حدود قانون قابل اعمال. برای اعتراض یا درخواست بررسی از مسیر پشتیبانی اقدام کنید."
+        },
+        {
+          "title": "تغییر شرایط و تاریخ اجرا",
+          "body": "تاریخ اجرای نخستین نسخه نهایی شرایط، روز انتشار عمومی روزاما خواهد بود. تغییرات مهم از طریق اعلان داخل روزاما و ایمیل اطلاع‌رسانی خواهند شد. تاریخ اجرای هر نسخه اعلام خواهد شد؛ در مواردی که رضایت مجدد لازم باشد، رضایت جداگانه دریافت خواهد شد."
+        },
+        {
+          "title": "رسیدگی به اختلاف",
+          "body": "ابتدا می‌توانید اختلاف را از طریق پشتیبانی روزاما مطرح کنید. اگر حل نشود، مراجعه به مرجع قانونی صالح امکان‌پذیر است؛ این بند حقوق الزامی کاربران را محدود نمی‌کند. تعیین دقیق قانون حاکم و صلاحیت قضایی نیازمند بررسی حقوقی پیش از انتشار است."
         },
         {
           "title": "تصمیم‌های باز پیش از انتشار عمومی",
-          "body": "مالک باید هویت حقوقی ارائه‌دهنده، شرایط سنی، محدودیت مسئولیت، رسیدگی به اختلاف، نحوهٔ اطلاع‌رسانی تغییرات شرایط و تاریخ اجرا را پیش از انتشار عمومی تعیین و تأیید کند."
+          "body": "هویت قانونی ارائه‌دهنده و اطلاعات تماس لازم طبق قانون، قانون حاکم و صلاحیت قضایی، محدودیت مسئولیت و تاریخ تقویمی انتشار هنوز نیازمند تأیید نهایی هستند. این متن پیش‌نویس است."
         }
       ],
       "contact": "تماس و پشتیبانی"
@@ -122,6 +146,10 @@
         {
           "title": "درخواست حریم خصوصی و دسترسی به داده‌ها",
           "body": "برای درخواست اصلاح، دسترسی، حذف اطلاعات یا گزارش اشتراک ناخواسته، از راه تماس این صفحه استفاده کنید. برای محافظت از حساب ممکن است تأیید هویت لازم باشد. رمز عبور، کد تأیید یا توکن دسترسی گوگل را در پیام پشتیبانی نفرستید."
+        },
+        {
+          "title": "نشانی تماس مصوب برای انتشار",
+          "body": "نشانی انتخاب‌شده برای پشتیبانی و درخواست‌های حریم خصوصی support@roozama.ir است. فعال بودن و دریافت پیام این صندوق باید قبل از انتشار تأیید شود. تا آن زمان از راه‌های فعال اعلام‌شده در انتهای صفحه استفاده کنید."
         }
       ],
       "contact": "گزارش مشکل و تماس"
@@ -210,12 +238,20 @@
         },
         {
           "title": "Privacy choices, requests and policy changes",
-          "body": "You can export or correct account information, disconnect integrations, disable cycle sharing and optional analytics, and delete eligible data or your account as described in our deletion guide. For other privacy requests, objections or follow-up, use the contact channel below. Further legal rights may apply depending on the applicable law. Material changes to this policy must be communicated appropriately before they take effect."
+          "body": "You can export or correct account information, disconnect integrations, disable cycle sharing and optional analytics, and delete eligible data or your account as described in our deletion guide. For other privacy requests, objections or follow-up, use the contact channel below. Further legal rights may apply depending on the applicable law. Material changes to this policy must be communicated appropriately before they take effect. The approved notification channels for material changes are in-app notices and email; implementation will be verified before launch."
         },
         "export",
         {
           "title": "Data export, retention and security",
           "body": "Active account data is retained until you delete it. Google Calendar sync metadata and tokens are removed upon disconnect (with your choice to remove or retain imported copies). Feedback reports are purged after 180 days and screenshot attachments after 90 days; opt-in analytics records after 120 days; operational health summaries after 90 days; and administrative audit logs after 365 days. Account deletion invalidates sessions and records an independent encrypted deletion tombstone to prevent deleted accounts from being restored after database recovery, though Cloudflare D1 backups and infrastructure logs follow separate retention schedules. See <a href=\"/data-deletion?lang=en\">Data and account deletion</a> for details."
+        },
+        {
+          "title": "Age eligibility and sensitive-data consent",
+          "body": "Roozama is intended for people aged 18 or older in Iran. The approved launch policy requires explicit, separate consent before collecting or processing Cycle Tracker data. Partner sharing requires a separate choice. Consent withdrawal and data deletion must be available. Technical enforcement will be verified before launch."
+        },
+        {
+          "title": "Limited staff and administrator access",
+          "body": "Roozama's approved policy is to minimize human access to private data, restrict authorization and audit exceptional access. Human access to Google data must be limited to exceptions permitted by Limited Use and any required consent. Enforcement and exceptions will be audited before launch."
         }
       ],
       "contact": "Support and privacy contact"
@@ -227,6 +263,14 @@
         {
           "title": "Using Roozama",
           "body": "Roozama provides personal and shared calendar planning, tasks, Smart Goals and reminders. You must verify your email address, safeguard your account credentials and use the service lawfully."
+        },
+        {
+          "title": "Eligibility and intended market",
+          "body": "Roozama is intended for users aged 18 or older in Iran. Persons under 18 may not create an account or use the service."
+        },
+        {
+          "title": "Pricing and future features",
+          "body": "The current version of Roozama is free. Optional premium features may be introduced in the future; pricing, payment, renewal and refund terms will be disclosed before purchase. Current use does not constitute agreement to a future paid subscription."
         },
         {
           "title": "Your content and Couple Mode",
@@ -254,11 +298,19 @@
         },
         {
           "title": "Stopping use and account management",
-          "body": "You may stop using the service or delete your account following our deletion guide. Access may be limited to protect service security or address abuse; final terms for suspension, notice, appeal and limitations of liability require legal approval before public launch."
+          "body": "You may stop using the service or delete your account following our deletion guide. Upon a confirmed breach of these terms, Roozama may immediately suspend or block the offending account without prior warning, subject to applicable law. Contact support to request review or appeal."
+        },
+        {
+          "title": "Changes and effective date",
+          "body": "The first final version takes effect on Roozama's public launch date. Material changes will be communicated through in-app notices and email. Each version's effective date will be stated; renewed consent will be requested where required."
+        },
+        {
+          "title": "Dispute resolution",
+          "body": "You may first raise a dispute through Roozama support. If unresolved, you may seek relief through a competent legal authority; this clause does not limit mandatory user rights. The precise governing law and jurisdiction require legal review before publication."
         },
         {
           "title": "Open decisions before public launch",
-          "body": "Before public launch, the owner must establish and approve provider identity, minimum age terms, liability and dispute terms, change-notice procedures and an effective date."
+          "body": "The provider's legal identity and legally required contact details, governing law and jurisdiction, liability provisions and actual calendar launch date still require final approval. This text remains a draft."
         }
       ],
       "contact": "Contact"
@@ -278,6 +330,10 @@
         {
           "title": "Privacy and data access requests",
           "body": "Use this page's contact channel to request correction, access or deletion, or report unintended sharing. Identity verification may be needed to protect your account. Do not send passwords, verification codes or Google access tokens to support."
+        },
+        {
+          "title": "Approved launch contact",
+          "body": "The selected support and privacy address is support@roozama.ir. Mailbox activation and delivery must be verified before publication. Until then, use the active contact channels listed below."
         }
       ],
       "contact": "Bug reports and contact"
