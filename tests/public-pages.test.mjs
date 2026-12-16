@@ -105,3 +105,19 @@ test('bilingual legal pages distinguish Google data, retained copies, rights and
   assert.ok(support.includes('mailto:support@example.test'));
  }
 });
+
+
+test('owner-approved launch decisions are bilingual and remain draft pending enforcement',async()=>{
+ for(const lang of ['fa','en']){
+  const env={APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop'};
+  const get=async path=>publicPage(new Request(`https://therealraman.shop${path}?lang=${lang}`),env,path).text();
+  const terms=await get('/terms');
+  for(const heading of lang==='fa'?['شرایط سنی و محدوده ارائه','هزینه و امکانات آینده','تغییر شرایط و تاریخ اجرا','رسیدگی به اختلاف']:['Eligibility and intended market','Pricing and future features','Changes and effective date','Dispute resolution'])assert.ok(terms.includes(heading),heading);
+  assert.ok(terms.includes(lang==='fa'?'۱۸ سال':'18 or older'));
+  assert.ok(terms.includes(lang==='fa'?'پیش‌نویس':'draft'));
+  const privacy=await get('/privacy');
+  assert.ok(privacy.includes(lang==='fa'?'سن کاربران و رضایت پردازش داده حساس':'Age eligibility and sensitive-data consent'));
+  assert.ok(privacy.includes(lang==='fa'?'دسترسی محدود کارکنان و مدیران':'Limited staff and administrator access'));
+  assert.ok((await get('/support')).includes('support@roozama.ir'));
+ }
+});
