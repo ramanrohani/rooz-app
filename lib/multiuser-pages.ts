@@ -91,6 +91,11 @@ export function accountPage(mode='login'){
        <span class="field-label">نام نمایشی</span>
        <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
       </label>
+      <label class="field-group" for="signup-birth">
+       <span class="field-label">تاریخ تولد میلادی <small class="field-hint">(حداقل ۱۸ سال)</small></span>
+       <div class="field-shell"><input id="signup-birth" name="birthDate" type="text" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" maxlength="10" placeholder="YYYY-MM-DD" autocomplete="bday" aria-describedby="birth-help" required dir="ltr"></div>
+       <small id="birth-help" class="field-hint">سال-ماه-روز میلادی، مثل 2000-06-15. فقط برای بررسی سن استفاده می‌شود و در حساب ذخیره نمی‌شود.</small>
+      </label>
       <label class="field-group" for="signup-password">
        <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
        <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
@@ -704,6 +709,7 @@ if(mode==='register'){
   if(action==='signup-verify')payload.code=String(fields.get('code')||'').trim();
   if(action==='signup-complete'){
    payload.name=fields.get('name');
+   payload.birthDate=fields.get('birthDate');
    payload.password=fields.get('password');
    payload.confirmPassword=fields.get('confirmPassword');
    payload.ticket=ticket;
@@ -729,6 +735,9 @@ if(mode==='register'){
   if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}
   if(step===2){
    if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}
+   const birthday=get('signup-birth');
+   birthday.value=birthday.value.trim().replace(/[۰-۹٠-٩]/g,digit=>String((digit.charCodeAt(0)&15)));
+   if(!birthday.checkValidity()){setStatus('تاریخ تولد میلادی را وارد کن.',true);get('signup-birth').focus();return}
    if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}
    if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}
   }

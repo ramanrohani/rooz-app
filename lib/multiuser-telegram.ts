@@ -1,3 +1,4 @@
+import {telegramEventAllowedSql} from './telegram-event-privacy';
 import {eventReminderTimes} from './event-reminders';
 import {telegramNoticePolicy} from './notifications';
 import {currentUser,readBody,digest,randomToken,rateLimit,reply,sessionToken,type MultiEnv} from './multiuser-auth';
@@ -193,7 +194,7 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
   if(!await rateLimit(env,'partner-message:'+user.id,1,300000))return reply({error:'پنج دقیقه بعد دوباره امتحان کن.'},429);
   let text='روز | '+user.name+' می‌گه: '+b.mood;
   if(b.action==='remind_partner'){
-   const records=(await db.prepare("SELECT r.body,r.id FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id WHERE r.owner_id=? AND r.kind='events' AND m.user_id=?").bind(target.user_id,target.user_id).all<any>()).results;
+   const records=(await db.prepare(`SELECT r.body,r.id FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id WHERE r.owner_id=? AND r.kind='events' AND m.user_id=? AND ${telegramEventAllowedSql}`).bind(target.user_id,target.user_id).all<any>()).results;
    const day=new Date(Date.now()+12600000).toISOString().slice(0,10);
    const end=new Date(Date.now()+366*86400000).toISOString().slice(0,10);
    const next=expandEvents(records.map(r=>({...JSON.parse(r.body),id:r.id})),day,end).filter(e=>e.invitation_status!=='declined'&&Date.parse(e.date+'T'+e.start+':00+03:30')>Date.now())[0];
@@ -256,7 +257,7 @@ export async function runTelegramReminders(env:MultiEnv){
  try{
   let cursorUpdated=-1,cursorId='';
   while(true){
-  const rows=(await db.prepare("SELECT r.*,t.chat_id FROM mu_records r JOIN mu_telegram t ON t.user_id=r.owner_id JOIN mu_members m ON m.user_id=r.owner_id AND m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE s.active=1 AND t.chat_id IS NOT NULL AND r.kind IN ('events','personal_tasks') AND (r.updated>? OR (r.updated=? AND r.id>?)) ORDER BY r.updated,r.id LIMIT 100").bind(cursorUpdated,cursorUpdated,cursorId).all<any>()).results;
+  const rows=(await db.prepare(`SELECT r.*,t.chat_id FROM mu_records r JOIN mu_telegram t ON t.user_id=r.owner_id JOIN mu_members m ON m.user_id=r.owner_id AND m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE s.active=1 AND t.chat_id IS NOT NULL AND r.kind IN ('events','personal_tasks') AND ${telegramEventAllowedSql} AND (r.updated>? OR (r.updated=? AND r.id>?)) ORDER BY r.updated,r.id LIMIT 100`).bind(cursorUpdated,cursorUpdated,cursorId).all<any>()).results;
   const day=(n:number)=>new Date(n+12600000).toISOString().slice(0,10);
   if(!rows.length)break;
   const last=rows[rows.length-1];cursorUpdated=last.updated;cursorId=last.id;
@@ -291,7 +292,7 @@ export async function runTelegramReminders(env:MultiEnv){
      const draft=await db.prepare(`INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing)
       SELECT ?,?,?,?,?,2 WHERE EXISTS(SELECT 1 FROM mu_telegram WHERE user_id=? AND chat_id=?)
       AND EXISTS(SELECT 1 FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id AND s.active=1
-       JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=? WHERE r.id=?)`)
+       JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=? WHERE r.id=? AND ${telegramEventAllowedSql})`)
       .bind(snoozeId,target.user_id,String(target.chat_id),JSON.stringify({action_type:'snooze',text:message,source_record_id:row.id,category:row.kind==='personal_tasks'?'tasks':'events'}),now+86400000,target.user_id,String(target.chat_id),target.user_id,row.id).run();
      if(!draft.meta.changes)continue;
      try{await call(env,'sendMessage',{chat_id:target.chat_id,text:message,reply_markup:{inline_keyboard:[[{text:'⏰ ۱۰ دقیقه بعد',callback_data:`a:${snoozeId}:confirm`},...(row.kind==='personal_tasks'?[{text:'✅ انجام شد',callback_data:`t:${row.id}:toggle`}]:[])] ]}})}catch(error){await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=?').bind(snoozeId).run();throw error}
@@ -305,10 +306,10 @@ export async function runTelegramReminders(env:MultiEnv){
    if(!(await telegramNoticePolicy(env,row.user_id,draftBody.category==='tasks'?'tasks':'events',now)).allow)continue;
    const claim=await db.prepare(`UPDATE mu_telegram_drafts SET editing=4 WHERE id=? AND editing=3
     AND EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=mu_telegram_drafts.user_id AND t.chat_id=mu_telegram_drafts.chat_id)
-    AND (json_extract(body,'$.source_record_id') IS NULL OR EXISTS(
+    AND EXISTS(
      SELECT 1 FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id AND s.active=1
      JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=mu_telegram_drafts.user_id
-     WHERE r.id=json_extract(mu_telegram_drafts.body,'$.source_record_id')))`).bind(row.id).run();if(!claim.meta.changes)continue;
+     WHERE r.id=json_extract(mu_telegram_drafts.body,'$.source_record_id') AND ${telegramEventAllowedSql})`).bind(row.id).run();if(!claim.meta.changes)continue;
    try{await call(env,'sendMessage',{chat_id:row.chat_id,text:JSON.parse(row.body).text});await db.prepare('DELETE FROM mu_telegram_drafts WHERE id=? AND editing=4').bind(row.id).run()}
    catch{recordStagingFailure('provider_reminder_failed')}
   }

@@ -28,3 +28,12 @@ Read-only source inspection of feature/multiuser-staging, recorded on draft PR #
 4. Full CI, CodeQL, Sonar, migration smoke, exact revision staging deployment review and physical-device verification. Keep public policy draft until implementation, operator identity/legal review, mailbox and external verification are complete.
 
 Do not merge PR #58 solely on text changes. No Production, deployment, migrations, user suspensions, Google consent changes or outbound deliveries authorized by this audit.
+
+## Isolated remediation branch
+
+This change is for review and tests, not an authorization to launch or submit OAuth verification.
+
+- New registrations must declare a valid Gregorian birth date meeting the 18+ threshold on the Tehran calendar day. Both account creation endpoints enforce it; the new account does not retain the date. Existing accounts and their data are untouched. Self-declared age is not age or identity verification. February 29 is treated as March 1 for non-leap anniversaries; check the desired release policy before launch.
+- Cycle processing is inactive without a current, timestamped affirmative receipt. A legacy preference or partner-sharing consent does not count. Withdrawing hides cycle data from feature reads, stops new derived notices/reminders and revokes partner sharing. It does not delete observations: the owner can separately export or erase them. Re-consent must not restore sharing or reminder opt-ins. This branch adds no database migration; the receipt lives in the existing private record store. It does not recall a reminder or notification that already reached a provider.
+- Telegram hides Google-origin event details from list/search/preview, direct buttons, partner reminders, summaries, scheduled notifications and snoozes. Google Calendar and in-app display are independent of this filter. A retained local copy keeps an origin marker without its Google mapping, and legacy copies still carrying the Google-specific time zone are recognized. A previously retained copy that was subsequently edited by an older build may have lost all origin metadata, and cannot be reliably distinguished from an ordinary local event. Nothing here deletes existing Telegram messages.
+- Automated tests use synthetic fixtures and substitute the Telegram transport. A public release still needs a working support mailbox, an accurate final policy and owner/legal decision, a release review of historic retained copies, and the appropriate GitHub/Google verification checks.

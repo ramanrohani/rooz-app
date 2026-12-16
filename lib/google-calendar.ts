@@ -2098,6 +2098,9 @@ export async function purgeUserGoogleCalendarData(
     .first<any>();
    if (rec) {
     const body = JSON.parse(rec.body);
+    // A retained copy is editable and no longer linked, but its Google provenance persists.
+    body.originated_in_google = true;
+    delete body.source_timezone;
     delete body.external_source;
     delete body.read_only_remote;
     delete body.has_conflict;

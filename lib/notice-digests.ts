@@ -1,3 +1,4 @@
+import {activeCycleSql} from './cycle-processing';
 import {cycleMilestones,type CycleLog,type CycleSettings} from './period-cycle';
 import {noticePreferences} from './notifications';
 import type {MultiEnv} from './multiuser-auth';
@@ -38,11 +39,11 @@ export async function insertPersonalDigests(env:MultiEnv,now:number){
    }
    if(preferences.categories.includes('cycle')){
     const settings=await db.prepare(`SELECT s.* FROM mu_cycle_settings s JOIN mu_private_preferences p ON p.user_id=s.user_id
-     WHERE s.user_id=? AND s.enabled=1 AND p.gender='female'`).bind(user).first<CycleSettings>();
+     WHERE s.user_id=? AND s.enabled=1 AND p.gender='female' AND ${activeCycleSql('s.user_id')}`).bind(user).first<CycleSettings>();
     if(settings){
      const {results:logs}=await db.prepare('SELECT id,start_date,end_date,start_only FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user).all<CycleLog>();
      for(const m of cycleMilestones(logs,settings,local).filter(m=>m.days===1&&(m.kind==='period'||m.kind==='pms'))){
-      work.push(notice('private:'+crypto.randomUUID(),'cycle',`EXISTS(SELECT 1 FROM mu_cycle_settings WHERE user_id=p.user_id AND enabled=1)
+      work.push(notice('private:'+crypto.randomUUID(),'cycle',`${activeCycleSql('p.user_id')} AND EXISTS(SELECT 1 FROM mu_cycle_settings WHERE user_id=p.user_id AND enabled=1)
        AND NOT EXISTS(SELECT 1 FROM mu_notices WHERE user_id=p.user_id AND category='cycle' AND created>=?)`,[now-20*3600000]));
      }
     }

@@ -14,7 +14,7 @@ import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
 let browser,server;
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance']){
+ for(const name of ['cycle-processing','calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(dir+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -75,7 +75,7 @@ try{
  assert.equal(await page.locator('meta[name=viewport]').getAttribute('content'),'width=device-width,initial-scale=1,viewport-fit=cover');
  await page.locator('#signup-email').fill(email);await page.locator('#wizard-submit').click();await page.waitForFunction(()=>!document.querySelector('#code').closest('label').hidden||!!document.querySelector('#status').textContent);assert.equal(await page.locator('#code').isVisible(),true,await page.locator('#status').innerText());
  assert.match(mail.get(email),/^\d{6}$/);await page.locator('#code').fill(mail.get(email));await page.locator('#wizard-submit').click();await page.locator('#signup-name').waitFor({state:'visible'});
- await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');
+ await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-birth').fill('2000-08-08');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');
  const signupResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/signup-complete');
  await page.locator('#wizard-submit').click();
  const cookieHeader=await (await signupResponse).headerValue('set-cookie');

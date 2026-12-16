@@ -79,7 +79,10 @@ test('optional support email renders safely when configured and falls back clean
   '/support',
  ).text();
  assert.ok(!withoutEmail.includes('mailto:'));
- assert.ok(withoutEmail.includes('has not yet approved a public support email channel'));
+ assert.ok(withoutEmail.includes('Delivery to the selected support address is not verified yet'));
+ const fa=await publicPage(new Request('https://roozama.ir/support?lang=fa'),{APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop'},'/support').text();
+ assert.ok(fa.includes('دریافت پیام در نشانی انتخاب‌شده هنوز تأیید نشده است.'));
+ assert.ok(!fa.includes('mailto:'));
 });
 
 
@@ -94,7 +97,10 @@ test('bilingual legal pages distinguish Google data, retained copies, rights and
     assert.ok(privacy.includes(heading),heading);
   }
   assert.ok(privacy.includes('ETag'));
-  assert.ok(privacy.includes('https://myaccount.google.com/permissions'));
+  assert.ok(privacy.includes(lang==='fa'?'عنوان و ساعت رویدادهای واردشده از گوگل':'event titles and times from Google Calendar'));
+  assert.ok(privacy.includes(lang==='fa'?'آن را در حساب ذخیره نمی‌کنیم':'we do not save it to the account'));
+  const destinations=new Set(Array.from(privacy.matchAll(/<a\s+href="([^"]+)"/g),match=>match[1]));
+  assert.ok(destinations.has('https://myaccount.google.com/permissions'));
   assert.ok(privacy.includes('Limited Use'));
   const terms=await get('/terms');
   for(const heading of lang==='fa'?['استفاده مجاز و ممنوع','مالکیت نرم‌افزار و محتوای کاربر','تصمیم‌های باز پیش از انتشار عمومی']:['Acceptable use','Software and user content','Open decisions before public launch'])assert.ok(terms.includes(heading),heading);

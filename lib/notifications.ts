@@ -1,3 +1,4 @@
+import {activeCycleSql} from './cycle-processing';
 import {appOrigin,currentUser,rateLimit,readBody,reply,type MultiEnv} from './multiuser-auth';
 
 export const noticeCategories=['events','tasks','goals','couple','anniversaries','cycle','summaries','announcements','suggestions'] as const;
@@ -25,7 +26,7 @@ export async function noticePreferences(db:D1Database,user:string){
  const row=await db.prepare('SELECT settings FROM mu_notice_preferences WHERE user_id=?').bind(user).first<{settings:string}>();
  return row&&parsePreferences(JSON.parse(row.settings))||defaultPreferences;
 }
-const visible=`n.user_id=? AND n.in_app=1 AND n.hidden=0 AND n.expires>? AND (n.space IS NULL OR EXISTS(
+const visible=`n.user_id=? AND n.in_app=1 AND n.hidden=0 AND (n.category<>'cycle' OR ${activeCycleSql('n.user_id','n.created')}) AND n.expires>? AND (n.space IS NULL OR EXISTS(
  SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id
  WHERE m.space_id=n.space AND m.user_id=n.user_id AND s.active=1))`;
 export async function notificationsRequest(req:Request,env:MultiEnv){

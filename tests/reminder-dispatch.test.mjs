@@ -19,7 +19,10 @@ try{
    if(kind==='legacy-event')sql.prepare('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?)').run('e','a',...Object.values(event));
    if(kind==='legacy-task')sql.prepare('INSERT INTO personal_tasks(id,owner_id,title,remind_at,reminder_count,interval_minutes) VALUES(?,?,?,?,1,15)').run('t','a','synthetic task',new Date(now).toISOString());
    if(kind==='event'||kind==='task')sql.prepare('INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,?,?,0)').run('r','a','a',kind==='event'?'events':'personal_tasks',JSON.stringify(kind==='event'?event:{title:'synthetic task',done:0,reminder_count:1,interval_minutes:15,remind_at:new Date(now).toISOString()}));
-   if(kind==='snooze')sql.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) VALUES(?,?,?,?,?,3)').run('s','a','111',JSON.stringify({text:'synthetic snooze',due:now}),now+86400000);
+   if(kind==='snooze'){
+    sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('source','a','a','events',?,0)").run(JSON.stringify({...event,reminder_minutes:0}));
+    sql.prepare('INSERT INTO mu_telegram_drafts(id,user_id,chat_id,body,expires,editing) VALUES(?,?,?,?,?,3)').run('s','a','111',JSON.stringify({text:'synthetic snooze',due:now,source_record_id:'source'}),now+86400000);
+   }
    if(kind==='digest')sql.exec("INSERT INTO mu_limits VALUES('telegram-digest:a',1,0)");
    if(kind==='anniversary'){
     sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple'); INSERT INTO mu_members VALUES('a','pair','couple')");

@@ -7,7 +7,7 @@ import ts from 'typescript';
 import {coverageSource} from './helpers/coverage.mjs';
 const temp=mkdtempSync(tmpdir()+'/rooz-multi-');
 try{
- for(const name of ['calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-pages','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','event-reminders','campaigns','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
+ for(const name of ['cycle-processing','telegram-event-privacy','calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','multiuser-pages','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','event-reminders','campaigns','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -103,7 +103,8 @@ try{
  const resumed=await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json();
  assert.equal(resumed.state.step,3);assert.equal(resumed.state.mode,'couple');
  assert.equal((await guidePost({action:'complete',revision:initial.revision,state:{...progress,completed:true,step:4}})).status,409);
- assert.equal((await guidePost({action:'complete',revision:resumed.revision,state:{...progress,completed:true,step:4,features:[...progress.features,'cycle']}})).status,200);
+ assert.equal((await guidePost({action:'complete',revision:resumed.revision,state:{...progress,completed:true,step:4,features:[...progress.features,'cycle']}})).status,403);
+ assert.equal((await guidePost({action:'complete',revision:resumed.revision,state:{...progress,completed:true,step:4,features:[...progress.features,'cycle']},processingConsent:{accepted:true,version:'cycle-v1'}})).status,200);
  const finished=await (await onboardingRequest(request('/api/onboarding',null,signupCookie,'GET'),env)).json();
  assert.equal(finished.state.completed,true);assert.equal(finished.cycleOptIn,true);
  assert.equal((await get(signupCookie)).preferences[0].theme,'light');
@@ -119,7 +120,7 @@ try{
  sql.prepare('DELETE FROM mu_limits WHERE key=?').run(await digest('auth:local')); 
  const accounts=[];
  for(const [name,email] of [['الف','a@example.test'],['ب','b@example.test'],['تنها','c@example.test']]){
-  assert.equal((await auth('register',{name,email,password:'A strong passphrase 123'})).status,200);
+  assert.equal((await auth('register',{name,email,birthDate:'1995-08-01',password:'A strong passphrase 123'})).status,200);
   assert.equal((await auth('login',{email,password:'A strong passphrase 123'})).status,401);
   if(email==='a@example.test'){
    const expired=new URL(mail.get(email)).hash.slice(1);

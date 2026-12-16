@@ -770,15 +770,17 @@ export default function SettingsHub(props: SettingsHubProps) {
       <>
        {props.cycleGender === 'female' && (
         <section className="settings-card">
-         <h2>فعالسازی ردیاب چرخه</h2>
+         <h2>رضایت پردازش اطلاعات چرخه</h2>
+         <p className="helper" id="cycle-consent-details">روزاما تاریخ‌ها، علائم و یادداشت‌ها را برای نمایش و پیش‌بینی چرخه پردازش می‌کند. با برداشتن تیک، پردازش، اشتراک و یادآوری‌های جدید متوقف می‌شوند و سوابق باقی می‌مانند. برای حذف سوابق از گزینهٔ جداگانه استفاده کن.</p>
          <label className="cycle-opt-in">
           <input
            type="checkbox"
+           aria-describedby="cycle-consent-details"
            checked={props.cycleEligible}
            disabled={props.featureSaving}
            onChange={e => void props.setCycleOptIn(e.target.checked)}
           />
-          ردیاب چرخه <small>خصوصی است؛ اشتراک با پارتنر جداگانه فعال می‌شود.</small>
+          رضایت می‌دهم اطلاعات چرخه‌ام برای ردیاب پردازش شود.
          </label>
         </section>
        )}

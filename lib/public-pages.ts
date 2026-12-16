@@ -25,8 +25,8 @@ function contactSentence(lang:Language,email:string|null):string{
    :`For support, privacy questions or issue reports, email <a href="mailto:${safe}">${safe}</a> or use the in-app Feedback & bug report section in Settings after signing in.`;
  }
  return lang==='fa'
-  ?'کانال ایمیل پشتیبانی عمومی هنوز از سوی مالک تعیین و تأیید نشده است؛ پیش از انتشار عمومی و ارسال درخواست تأیید Google OAuth باید یک نشانی تماس معتبر در این صفحه درج شود. کاربران واردشده می‌توانند از بخش «بازخورد و گزارش مشکل» در تنظیمات استفاده کنند.'
-  :'The owner has not yet approved a public support email channel; a valid contact address must be published here before public launch and Google OAuth verification submission. Signed-in users may use the in-app Feedback & bug report section in Settings.';
+  ?'دریافت پیام در نشانی انتخاب‌شده هنوز تأیید نشده است. تا پیش از تأیید، اطلاعات خصوصی را به این نشانی نفرستید. کاربران واردشده می‌توانند از بخش «بازخورد و گزارش مشکل» در تنظیمات استفاده کنند.'
+  :'Delivery to the selected support address is not verified yet. Do not send private information there until it is confirmed. Signed-in users may use the in-app Feedback & bug report section in Settings.';
 }
 
 function policy(page:Exclude<Page,'/'>,lang:Language,email:string|null){
