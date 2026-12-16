@@ -50,6 +50,8 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
    });
    const page=await context.newPage();
    const errors=[];
+   const cycleGender=width===375?'other':width===390?'undisclosed':'female';
+   let cycleErasureRequests=0;
    page.on('pageerror',e=>errors.push(e.message));
 
    const submittedReports=[
@@ -87,7 +89,7 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
     }
     if(url.pathname==='/api/calendar'){
      return route.fulfill({json:{
-      me:'u1',couple:'c1',cycleEligible:true,cycleGender:'female',
+      me:'u1',couple:'c1',cycleEligible:cycleGender==='female',cycleGender,
       features:['tasks','goals','reminders','couple','free-time'],
       members:[{id:'u1',name:'رامان',slot:1},{id:'u2',name:'پارتنر',slot:2}],
       events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],
@@ -96,7 +98,13 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
      }});
     }
     if(url.pathname==='/api/cycle'){
-     return route.fulfill({json:{gender:'female',notifications:false,sharing:false,days:[],logs:[],settings:{enabled:true,show_dots:true,cycle_length:28,period_length:5}}});
+     if(method==='POST'){
+      assert.equal(route.request().headers()['x-rooz-account'],'u1');
+      assert.deepEqual(route.request().postDataJSON(),{action:'erase',confirm:true});
+      cycleErasureRequests++;
+      return route.fulfill({json:{ok:true}});
+     }
+     return route.fulfill({json:{gender:cycleGender,notifications:false,sharing:false,days:[],logs:[],settings:{enabled:cycleGender==='female',show_dots:true,cycle_length:28,period_length:5}}});
     }
     if(url.pathname==='/api/google-calendar/status'){
      return route.fulfill({json:{connected:false,configured:true}});
@@ -154,6 +162,22 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
    await page.evaluate(()=>Object.assign(document.documentElement.dataset,{theme:'green',appearance:'normal'}));
    if(shots&&width===1440){
     await page.screenshot({path:`${shots}/1440-settings-hub-normal.png`,fullPage:true});
+   }
+
+   if(cycleGender!=='female'){
+    assert.equal(await page.getByRole('button',{name:/^تنظیمات چرخه/}).count(),0);
+    await page.getByRole('button',{name:/^حریم خصوصی و امنیت/}).click();
+    const erasePanel=page.locator('.cycle-erase-settings');
+    await erasePanel.getByRole('button',{name:'پاک‌سازی همهٔ داده‌های چرخه'}).click();
+    assert.equal(cycleErasureRequests,0,'opening the confirmation does not erase');
+    await erasePanel.getByRole('button',{name:'انصراف'}).click();
+    assert.equal(cycleErasureRequests,0,'cancel is non-destructive');
+    await erasePanel.getByRole('button',{name:'پاک‌سازی همهٔ داده‌های چرخه'}).click();
+    await erasePanel.getByRole('button',{name:'تأیید پاک‌سازی دائمی'}).click();
+    await erasePanel.getByRole('status').filter({hasText:'داده‌های چرخه پاک شد.'}).waitFor();
+    assert.equal(cycleErasureRequests,1);
+    await page.locator('.settings-subpage-title').filter({hasText:'حریم خصوصی و امنیت'}).waitFor();
+    await page.getByRole('button',{name:'بازگشت به تنظیمات'}).click();
    }
 
    // Exercise search, feedback submission, My Reports, Account Data gate, and Admin Dashboard at 390px

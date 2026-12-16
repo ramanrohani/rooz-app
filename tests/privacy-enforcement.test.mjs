@@ -107,3 +107,26 @@ test('Google-origin titles/time stay out of Telegram list, details, digest, snoo
  assert.equal(sql.prepare("SELECT count(*) AS n FROM mu_records WHERE kind='events'").get().n,4,'do not delete or change anything in-app');
  }finally{Date.now=firstNow;globalThis.fetch=firstFetch;sql.close()}
 });
+
+test('self erasure remains available after changing to Other or Prefer not to say',async()=>{
+ for(const gender of ['other','undisclosed']){
+  const {sql,req,env}=await fixture();
+  try{
+   const own=(body)=>api.cycleRequest(req('owner','/api/cycle',body),env);
+   const prepare=sql.prepare("INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,created_at,note) VALUES(?,?,'2026-02-01','',0,'Synthetic cycle note')");
+   assert.equal((await own({action:'gender',gender:'female'})).status,200);
+   assert.equal((await api.onboardingRequest(req('owner','/api/onboarding',{action:'cycle',revision:0,enabled:true,processingConsent:{accepted:true,version:'cycle-v1'}}),env)).status,200);
+   prepare.run('owner-history','owner');prepare.run('partner-history','partner');
+   assert.equal((await own({action:'gender',gender})).status,200);
+   const hidden=await (await own()).json();
+   assert.equal(hidden.gender,gender);assert.equal(hidden.settings.enabled,false);assert.deepEqual(hidden.logs,[]);
+   assert.equal((await own({action:'erase'})).status,400);
+   assert.equal(sql.prepare("SELECT id FROM mu_period_cycles WHERE user_id='owner'").get()?.id,'owner-history');
+   for(let i=0;i<2;i++)assert.equal((await own({action:'erase',confirm:true})).status,200);
+   assert.equal(sql.prepare("SELECT id FROM mu_period_cycles WHERE user_id='owner'").get(),undefined);
+   assert.equal(sql.prepare("SELECT id FROM mu_period_cycles WHERE user_id='partner'").get()?.id,'partner-history');
+   assert.equal(sql.prepare("SELECT period_tracker FROM mu_private_preferences WHERE user_id='owner'").get().period_tracker,0);
+   assert.equal((await own({action:'start',start_date:'2026-02-02'})).status,403);
+  }finally{sql.close()}
+ }
+});

@@ -354,7 +354,7 @@ export default function CalendarApp(){
   updateCycleSharing={updateCycleSharing}
   onOpenCycle={()=>setPage('cycle')}
   onCycleGenderChange={async(gender)=>{const r=await fetchWithTimeout('/api/cycle',{method:'POST',headers:{'X-Rooz-Account':data?.me??'','Content-Type':'application/json'},body:JSON.stringify({action:'gender',gender})});if(r.ok)await Promise.all([reloadCycle(),refresh()]);else toast('تغییر جنسیت ذخیره نشد.')}}
-  onCycleErased={async()=>{setCycle(null);setPartnerCycle(null);await reloadCycle();setPage('cycle')}}
+  onCycleErased={async()=>{cycleVersion.current++;setCycle(null);setPartnerCycle(null);await Promise.allSettled([reloadCycle(),refresh()])}}
   profileName={profile.name}
   onProfileNameChange={name=>setProfile({...profile,name})}
   profileSaving={saving}

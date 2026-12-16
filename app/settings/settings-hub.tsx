@@ -240,6 +240,7 @@ function CycleEraseInline({ account, onDeleted }: { account: string; onDeleted: 
    });
    if (!res.ok) throw new Error();
    setArmed(false);
+   setMessage('داده‌های چرخه پاک شد.');
    await onDeleted();
   } catch {
    setMessage('پاک‌سازی داده‌های چرخه انجام نشد.');
@@ -332,7 +333,7 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'cycle',
      title: 'تنظیمات چرخه',
-     subtitle: 'اشتراک‌گذاری خصوصی، ردیاب و پاک‌سازی داده‌های چرخه',
+     subtitle: 'اشتراک‌گذاری خصوصی و ردیاب چرخه',
      keywords: 'چرخه قاعدگی پریود اشتراک پارتنر cycle period',
      icon: Clock3,
      visible: showCycleCategory,
@@ -370,8 +371,8 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'privacy',
      title: 'حریم خصوصی و امنیت',
-     subtitle: 'سیاست‌های حریم خصوصی و دسترسی فضای دونفره',
-     keywords: 'حریم خصوصی امنیت قوانین privacy security',
+     subtitle: 'سیاست حریم خصوصی و پاک‌سازی داده‌های چرخه',
+     keywords: 'حریم خصوصی امنیت قوانین حذف پاک‌سازی تاریخچه داده‌های چرخه privacy security delete',
      icon: ShieldCheck,
      visible: true,
     },
@@ -805,7 +806,9 @@ export default function SettingsHub(props: SettingsHubProps) {
          </button>
         </section>
        )}
-       {props.cycle?.gender === 'female' && <CycleEraseInline account={props.account} onDeleted={props.onCycleErased} />}
+       <button type="button" className="outline-button" onClick={()=>props.onSelectSubpage('privacy')}>
+        پاک‌سازی داده‌ها در حریم خصوصی
+       </button>
       </>
      )}
 
@@ -892,6 +895,9 @@ export default function SettingsHub(props: SettingsHubProps) {
         <a className="settings-link-item" href="/data-deletion">راهنمای نگهداری و حذف داده <ChevronLeft size={16} /></a>
        </div>
       </section>
+     )}
+     {props.activeSubpage === 'privacy' && props.account && (
+      <CycleEraseInline key={props.account} account={props.account} onDeleted={props.onCycleErased} />
      )}
 
      {props.activeSubpage === 'sessions' && <SessionsSubpage toast={props.toast} fa={props.fa} />}

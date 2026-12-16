@@ -67,6 +67,27 @@ class GoogleApiError extends Error {
  }
 }
 
+class GoogleSyncPaused extends GoogleApiError {
+ constructor() {
+  super(403, 'ACCOUNT_SUSPENDED', 'همگام‌سازی تقویم گوگل برای این حساب موقتاً متوقف است.');
+ }
+}
+
+async function googleSyncPaused(db: D1Database, userId: string):Promise<boolean> {
+ return Boolean(await db.prepare('SELECT 1 FROM ops_user_state WHERE user_id=? AND suspended=1').bind(userId).first());
+}
+
+async function requireGoogleSyncActive(db: D1Database, userId: string):Promise<void> {
+ if (await googleSyncPaused(db, userId)) throw new GoogleSyncPaused();
+}
+
+async function requireConnectionSyncActive(db:D1Database,connectionId:string):Promise<void> {
+ const current=await db.prepare('SELECT COALESCE(o.suspended,0) AS suspended FROM mu_gcal_connections c LEFT JOIN ops_user_state o ON o.user_id=c.user_id WHERE c.id=?')
+  .bind(connectionId).first<{suspended:number}>();
+ if (!current) throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل فعال نیست.');
+ if (current.suspended) throw new GoogleSyncPaused();
+}
+
 function extractSessionToken(cookieHeader: string): string | null {
  const token = cookieHeader
   .split(';')
@@ -156,10 +177,13 @@ async function sleep(ms: number): Promise<void> {
 async function fetchWithControlledRetry(
  url: string,
  init: RequestInit,
- maxRetries = 2
+ maxRetries = 2,
+ beforeAttempt?: () => Promise<void>
 ): Promise<Response> {
  let attempt = 0;
  while (true) {
+  // Recheck before every outbound attempt, not just when selecting Cron work.
+  await beforeAttempt?.();
   try {
    const res = await fetch(url, {
     ...init,
@@ -266,6 +290,7 @@ async function getValidAccessToken(
  if (!conn || conn.status === 'disconnected') {
   throw new GoogleApiError(401, 'NOT_CONNECTED', 'اتصال تقویم گوگل فعال نیست.');
  }
+ await requireGoogleSyncActive(db, conn.user_id);
  if (conn.status === 'reauth_required') {
   throw new GoogleApiError(401, 'REAUTH_REQUIRED', conn.last_error_message || 'نیاز به اتصال مجدد تقویم گوگل است.');
  }
@@ -281,7 +306,7 @@ async function getValidAccessToken(
   const lockNow = Date.now();
   const claim = await db
    .prepare(
-    "UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<? AND status<>'disconnected'"
+    "UPDATE mu_gcal_connections SET refresh_lock_owner=?, refresh_lock_until=? WHERE id=? AND refresh_lock_until<? AND status<>'disconnected' AND NOT EXISTS(SELECT 1 FROM ops_user_state o WHERE o.user_id=mu_gcal_connections.user_id AND o.suspended=1)"
    )
    .bind(lockOwner, lockNow + REFRESH_LEASE_MS, connectionId, lockNow)
    .run();
@@ -290,6 +315,7 @@ async function getValidAccessToken(
    // Another Worker isolate is refreshing right now; wait briefly and read updated token.
    for (let waitStep = 0; waitStep < 6; waitStep++) {
     await sleep(120 * (waitStep + 1));
+    await requireGoogleSyncActive(db, conn.user_id);
     const latest = await db
      .prepare('SELECT * FROM mu_gcal_connections WHERE id=?')
      .bind(connectionId)
@@ -336,8 +362,11 @@ async function getValidAccessToken(
      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
      body: body.toString(),
     },
-    1
+    1,
+    () => requireGoogleSyncActive(db, freshConn.user_id)
    );
+   // Keep bookkeeping for a token exchange already dispatched; Calendar calls
+   // still recheck suspension before using the refreshed credential.
    let payload: any = {};
    try {
     payload = await res.json();
@@ -345,6 +374,7 @@ async function getValidAccessToken(
     payload = {};
    }
    if (!res.ok || !payload.access_token) {
+    await requireGoogleSyncActive(db,freshConn.user_id);
     const errType = String(payload.error || '');
     if (res.status === 400 && errType === 'invalid_grant') {
      const msg =
@@ -439,7 +469,12 @@ async function googleApiCall(
   if (init.body && !headers.has('Content-Type')) {
    headers.set('Content-Type', 'application/json');
   }
-  const res = await fetchWithControlledRetry(`${GOOGLE_CALENDAR_API}${path}`, { ...init, headers }, maxRetries);
+  const res = await fetchWithControlledRetry(`${GOOGLE_CALENDAR_API}${path}`, { ...init, headers }, maxRetries,
+   () => requireConnectionSyncActive(env.DB,connectionId));
+  if ((init.method || 'GET') === 'GET' || !res.ok) {
+   try {await requireConnectionSyncActive(env.DB,connectionId)}
+   catch(err){await res.body?.cancel().catch(()=>{});throw err}
+  }
   if (res.status === 401 && authAttempt === 0) {
    token = await getValidAccessToken(env, connectionId, true);
    continue;
@@ -531,6 +566,7 @@ export async function refreshConnectionCalendars(
   pageToken = String(res.data.nextPageToken);
  }
 
+ await requireGoogleSyncActive(db,userId);
  const now = Date.now();
  const seenIds = new Set<string>();
  let primaryEmail = '';
@@ -640,7 +676,9 @@ async function stopWatchChannelBestEffort(env: GoogleCalendarEnv, channel: any):
     0
    );
   }
- } catch {
+ } catch (err) {
+  // A pause preserves the connection and the current local watch checkpoint.
+  if (err instanceof GoogleSyncPaused) throw err;
   /* Channel may already be expired or revoked; always clean up locally. */
  }
  await env.DB.prepare("UPDATE mu_gcal_watch_channels SET status='stopped', updated_at=? WHERE channel_id=?")
@@ -650,6 +688,7 @@ async function stopWatchChannelBestEffort(env: GoogleCalendarEnv, channel: any):
 
 async function reconcileWatchChannels(env: GoogleCalendarEnv, connectionId: string, userId: string): Promise<void> {
  const db = env.DB;
+ await requireGoogleSyncActive(db,userId);
  const conn = await db.prepare('SELECT * FROM mu_gcal_connections WHERE id=?').bind(connectionId).first<any>();
  const activeChannels = (
   await db
@@ -738,7 +777,8 @@ async function reconcileWatchChannels(env: GoogleCalendarEnv, connectionId: stri
      .bind(channelId, connectionId, userId, cal.calendar_id, String(res.data.resourceId), tokenHash, exp, now, now)
      .run();
    }
-  } catch {
+  } catch (err) {
+   if (err instanceof GoogleSyncPaused) throw err;
    // Push channels are an optimization; Cron incremental sync remains active as fallback.
   }
  }
@@ -829,6 +869,7 @@ async function importCalendarIncremental(
   let conflicts = 0;
   const now = Date.now();
 
+  await requireGoogleSyncActive(db,conn.user_id);
   for (const gEvent of ordered) {
    const gId = typeof gEvent.id === 'string' ? gEvent.id : '';
    if (!gId) continue;
@@ -1125,6 +1166,7 @@ async function importCalendarIncremental(
 
   // After a full resync (initial or HTTP 410 recovery), reconcile mapped Google-sourced events absent from remote window.
   if (fullResync) {
+   await requireGoogleSyncActive(db,conn.user_id);
    const windowMinDate = new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10);
    const activeGoogleMappings = (
     await db
@@ -1175,6 +1217,7 @@ async function importCalendarIncremental(
    }
   }
 
+  await requireGoogleSyncActive(db,conn.user_id);
   await db
    .prepare('UPDATE mu_gcal_calendars SET sync_token=?, last_synced_at=?, updated_at=? WHERE connection_id=? AND calendar_id=?')
    .bind(nextSyncToken || null, now, now, conn.id, calRow.calendar_id)
@@ -1192,6 +1235,7 @@ async function importCalendarIncremental(
 
 async function processOutboxItem(env: GoogleCalendarEnv, conn: any, item: any): Promise<'done' | 'conflict' | 'skipped'> {
  const db = env.DB;
+ await requireGoogleSyncActive(db,conn.user_id);
  const now = Date.now();
 
  if (conn.sync_mode === 'import_only' || !conn.sync_enabled) {
@@ -1518,7 +1562,7 @@ export async function flushConnectionOutbox(
 ): Promise<{ processed: number; conflicts: number; failed: number }> {
  const db = env.DB;
  const conn = await db.prepare('SELECT * FROM mu_gcal_connections WHERE id=?').bind(connectionId).first<any>();
- if (!conn || !['connected','error'].includes(conn.status) || !conn.sync_enabled || conn.sync_mode === 'import_only') {
+ if (!conn || !['connected','error'].includes(conn.status) || !conn.sync_enabled || conn.sync_mode === 'import_only' || await googleSyncPaused(db,conn.user_id)) {
   return { processed: 0, conflicts: 0, failed: 0 };
  }
 
@@ -1541,7 +1585,7 @@ export async function flushConnectionOutbox(
   const claimNow = Date.now();
   const claim = await db
    .prepare(
-    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<? AND EXISTS(SELECT 1 FROM mu_gcal_connections c WHERE c.id=mu_gcal_outbox.connection_id AND c.status IN ('connected','error') AND c.sync_enabled=1)"
+    "UPDATE mu_gcal_outbox SET status='processing', lease_owner=?, lease_until=?, updated_at=? WHERE id=? AND status IN ('pending','processing') AND lease_until<? AND EXISTS(SELECT 1 FROM mu_gcal_connections c WHERE c.id=mu_gcal_outbox.connection_id AND c.status IN ('connected','error') AND c.sync_enabled=1 AND NOT EXISTS(SELECT 1 FROM ops_user_state o WHERE o.user_id=c.user_id AND o.suspended=1))"
    )
    .bind(leaseOwner, claimNow + OUTBOX_LEASE_MS, claimNow, row.id, claimNow)
    .run();
@@ -1552,6 +1596,12 @@ export async function flushConnectionOutbox(
    processed++;
    if (outcome === 'conflict') conflicts++;
   } catch (err) {
+   if (err instanceof GoogleSyncPaused || await googleSyncPaused(db,conn.user_id)) {
+    // Put an interrupted claim back unchanged; no retry penalty or error state.
+    await db.prepare("UPDATE mu_gcal_outbox SET status='pending', lease_owner='', lease_until=0 WHERE id=? AND status='processing' AND lease_owner=?")
+     .bind(row.id,leaseOwner).run();
+    break;
+   }
    failed++;
    const attempts = (row.attempts || 0) + 1;
    const msg = err instanceof GoogleApiError ? err.message : 'ارسال تغییر به تقویم گوگل موقتاً ناموفق بود.';
@@ -1597,6 +1647,7 @@ export async function runConnectionSync(
  if (!conn || conn.status === 'disconnected') {
   throw new GoogleApiError(400, 'NOT_CONNECTED', 'ابتدا حساب تقویم گوگل را متصل کن.');
  }
+ await requireGoogleSyncActive(db,conn.user_id);
  if (!conn.sync_enabled) {
   throw new GoogleApiError(400, 'SYNC_NOT_CONFIGURED', 'ابتدا تقویم‌ها و نوع همگام‌سازی را انتخاب و ذخیره کن.');
  }
@@ -1604,10 +1655,11 @@ export async function runConnectionSync(
  const lockOwner = randomToken().slice(0, 24);
  const now = Date.now();
  const claim = await db
-  .prepare("UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<? AND status<>'disconnected' AND sync_enabled=1")
+  .prepare("UPDATE mu_gcal_connections SET sync_lock_owner=?, sync_lock_until=? WHERE id=? AND sync_lock_until<? AND status<>'disconnected' AND sync_enabled=1 AND NOT EXISTS(SELECT 1 FROM ops_user_state o WHERE o.user_id=mu_gcal_connections.user_id AND o.suspended=1)")
   .bind(lockOwner, now + SYNC_LEASE_MS, connectionId, now)
   .run();
  if (!claim.meta.changes) {
+  await requireGoogleSyncActive(db,conn.user_id);
   throw new GoogleApiError(409, 'SYNC_IN_PROGRESS', 'همگام‌سازی در حال انجام است؛ چند لحظه صبر کن.', true);
  }
 
@@ -1657,6 +1709,7 @@ export async function runConnectionSync(
    }
   }
 
+  await requireGoogleSyncActive(db,conn.user_id);
   const totalOpenConflicts =
    (
     await db
@@ -1694,6 +1747,7 @@ export async function runConnectionSync(
    ...(conflictNotice ? { warning: conflictNotice } : {}),
   };
  } catch (err) {
+  if (err instanceof GoogleSyncPaused || await googleSyncPaused(db,conn.user_id)) throw new GoogleSyncPaused();
   const errNow = Date.now();
   const code = err instanceof GoogleApiError ? err.code : 'SYNC_ERROR';
   const msg = err instanceof GoogleApiError ? err.message : 'همگام‌سازی تقویم گوگل انجام نشد؛ دوباره تلاش کن.';
@@ -1719,6 +1773,7 @@ export async function runConnectionSync(
 async function enqueueUnmappedEligibleItems(env: GoogleCalendarEnv, conn: any): Promise<void> {
  if (!conn.export_calendar_id || conn.sync_mode === 'import_only' || !conn.sync_enabled) return;
  const db = env.DB;
+ await requireGoogleSyncActive(db,conn.user_id);
  const now = Date.now();
 
  const records = (
@@ -2170,7 +2225,7 @@ export async function googleCalendarWebhook(
 
  const db = env.DB;
  const channel = await db
-  .prepare("SELECT * FROM mu_gcal_watch_channels WHERE channel_id=? AND status='active'")
+  .prepare("SELECT w.* FROM mu_gcal_watch_channels w JOIN mu_gcal_connections c ON c.id=w.connection_id AND c.user_id=w.user_id WHERE w.channel_id=? AND w.status='active'")
   .bind(channelId)
   .first<any>();
  if (!channel || channel.expiration <= Date.now()) {
@@ -2187,10 +2242,12 @@ export async function googleCalendarWebhook(
   return reply({ error: 'Invalid message number' }, 400);
  }
 
+ if (await googleSyncPaused(db,channel.user_id)) return reply({ ok: true });
+
  // Ignore initial handshake ('sync') and duplicate/out-of-order lower message numbers.
  if (resourceState === 'sync') {
   await db
-   .prepare('UPDATE mu_gcal_watch_channels SET last_message_number=MAX(last_message_number, ?), updated_at=? WHERE channel_id=?')
+   .prepare('UPDATE mu_gcal_watch_channels SET last_message_number=MAX(last_message_number, ?), updated_at=? WHERE channel_id=? AND NOT EXISTS(SELECT 1 FROM ops_user_state o WHERE o.user_id=mu_gcal_watch_channels.user_id AND o.suspended=1)')
    .bind(msgNum, Date.now(), channelId)
    .run();
   return reply({ ok: true });
@@ -2201,13 +2258,13 @@ export async function googleCalendarWebhook(
  }
 
  const claimed = await db
-  .prepare('UPDATE mu_gcal_watch_channels SET last_message_number=?, dirty=1, updated_at=? WHERE channel_id=? AND last_message_number<?')
+  .prepare('UPDATE mu_gcal_watch_channels SET last_message_number=?, dirty=1, updated_at=? WHERE channel_id=? AND last_message_number<? AND NOT EXISTS(SELECT 1 FROM ops_user_state o WHERE o.user_id=mu_gcal_watch_channels.user_id AND o.suspended=1)')
   .bind(msgNum, Date.now(), channelId, msgNum)
   .run();
  if(!claimed.meta.changes)return reply({ok:true,duplicate:true});
 
- const syncTask = runConnectionSync(env, channel.connection_id).catch(() => {
-  recordStagingFailure('google_sync_failed');
+ const syncTask = runConnectionSync(env, channel.connection_id).catch(err => {
+  if (!(err instanceof GoogleSyncPaused)) recordStagingFailure('google_sync_failed');
  });
  if (ctx?.waitUntil) {
   ctx.waitUntil(syncTask);
@@ -2241,7 +2298,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
   const outboxConns = (
    await db
     .prepare(
-     "SELECT DISTINCT o.connection_id FROM mu_gcal_outbox o JOIN mu_gcal_connections c ON c.id=o.connection_id WHERE o.status='pending' AND o.next_attempt_at<=? AND c.status='connected' AND c.sync_enabled=1 LIMIT 5"
+     "SELECT DISTINCT o.connection_id FROM mu_gcal_outbox o JOIN mu_gcal_connections c ON c.id=o.connection_id WHERE o.status='pending' AND o.next_attempt_at<=? AND c.status='connected' AND c.sync_enabled=1 AND NOT EXISTS(SELECT 1 FROM ops_user_state u WHERE u.user_id=c.user_id AND u.suspended=1) LIMIT 5"
     )
     .bind(now)
     .all<{ connection_id: string }>()
@@ -2249,23 +2306,23 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
   for (const row of outboxConns) {
    try {
     await flushConnectionOutbox(env, row.connection_id, 10);
-   } catch {
-    recordStagingFailure('google_outbox_failed');
+   } catch (err) {
+    if (!(err instanceof GoogleSyncPaused)) recordStagingFailure('google_outbox_failed');
    }
   }
 
   // 2. Renew expiring active watch channels.
   const expiringChannels = (
    await db
-    .prepare("SELECT DISTINCT connection_id, user_id FROM mu_gcal_watch_channels WHERE status='active' AND expiration<=? LIMIT 5")
+    .prepare("SELECT DISTINCT w.connection_id, w.user_id FROM mu_gcal_watch_channels w JOIN mu_gcal_connections c ON c.id=w.connection_id AND c.user_id=w.user_id WHERE w.status='active' AND w.expiration<=? AND NOT EXISTS(SELECT 1 FROM ops_user_state u WHERE u.user_id=w.user_id AND u.suspended=1) LIMIT 5")
     .bind(now + WATCH_RENEW_THRESHOLD_MS)
     .all<{ connection_id: string; user_id: string }>()
   ).results;
   for (const row of expiringChannels) {
    try {
     await reconcileWatchChannels(env, row.connection_id, row.user_id);
-   } catch {
-    recordStagingFailure('google_watch_failed');
+   } catch (err) {
+    if (!(err instanceof GoogleSyncPaused)) recordStagingFailure('google_watch_failed');
    }
   }
 
@@ -2275,6 +2332,7 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
     .prepare(
      `SELECT c.id FROM mu_gcal_connections c
       WHERE c.status='connected' AND c.auto_sync=1 AND c.sync_enabled=1 AND c.sync_lock_until<?
+      AND NOT EXISTS(SELECT 1 FROM ops_user_state u WHERE u.user_id=c.user_id AND u.suspended=1)
       AND (
        EXISTS(SELECT 1 FROM mu_gcal_watch_channels w WHERE w.connection_id=c.id AND w.dirty=1)
        OR c.last_sync_at IS NULL
@@ -2289,8 +2347,8 @@ export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<voi
   for (const row of dueConns) {
    try {
     await runConnectionSync(env, row.id);
-   } catch {
-    recordStagingFailure('google_sync_failed');
+   } catch (err) {
+    if (!(err instanceof GoogleSyncPaused)) recordStagingFailure('google_sync_failed');
    }
   }
  } finally {
@@ -2921,7 +2979,8 @@ export async function googleCalendarRequest(
      .all<any>()
    ).results;
    for (const ch of activeChannels) {
-    await stopWatchChannelBestEffort(env, ch);
+    try { await stopWatchChannelBestEffort(env, ch); }
+    catch (err) { if (!(err instanceof GoogleSyncPaused)) throw err; }
    }
   }
 
