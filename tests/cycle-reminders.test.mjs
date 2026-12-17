@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
+import {database} from './helpers/d1.mjs';
 import {build} from 'esbuild';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 const dir=mkdtempSync(tmpdir()+'/rooz-cycle-reminders-');
 try{
  await build({entryPoints:['lib/cycle-reminders.ts'],bundle:true,platform:'node',format:'esm',outfile:dir+'/reminders.mjs'});
  const {runCycleReminders,reminderState}=await import(pathToFileURL(dir+'/reminders.mjs'));
- const sql=new DatabaseSync(':memory:');
- for(const name of ['0001_multiuser','0002_signup_wizard','0003_telegram_drafts','0004_period_cycles','0005_private_cycle_journal','0006_cycle_start_only'])sql.exec(readFileSync('staging-migrations/'+name+'.sql','utf8'));
+ const {sql}=database();
  let onClaim=()=>{},failAcknowledgement=0;
  const db={prepare(query){let args=[];return {bind(...v){args=v;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){if(query.startsWith('UPDATE mu_limits SET count=')&&args[0]===reminderState.sent&&failAcknowledgement>0){failAcknowledgement--;throw Error('mock D1 transient')}const result=sql.prepare(query).run(...args);if(query.includes('count IN (?,?)')&&args[0]===reminderState.sending&&result.changes)onClaim();return {meta:{changes:Number(result.changes)}}}}}};
  const env={DB:db,APP_ENV:'staging',TELEGRAM_BOT_TOKEN:'synthetic'};
- sql.exec("INSERT INTO mu_users(id,email,name,password) VALUES('a','a@example.test','Synthetic','unused'); INSERT INTO mu_private_preferences(user_id,gender) VALUES('a','female'); INSERT INTO mu_cycle_settings VALUES('a',1,1,28,5); INSERT INTO mu_telegram(user_id,chat_id) VALUES('a','111'); INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,start_only,created_at) VALUES('cycle-a','a','2026-04-01','',1,0);");
+ sql.exec("INSERT INTO mu_users(id,email,name,password,verified) VALUES('a','a@example.test','Synthetic','unused',1); INSERT INTO mu_private_preferences(user_id,gender) VALUES('a','female'); INSERT INTO mu_cycle_settings VALUES('a',1,1,28,5); INSERT INTO mu_telegram(user_id,chat_id) VALUES('a','111'); INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,start_only,created_at) VALUES('cycle-a','a','2026-04-01','',1,0);");
  sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('a','solo'); UPDATE mu_private_preferences SET period_tracker=1 WHERE user_id='a'");
  sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('cycle-processing:a','a','a','cycle_processing',?,0)").run(JSON.stringify({version:'cycle-v1',active:true,grantedAt:0}));
  let now=Date.parse('2026-04-21T04:30:00Z'),messages=[];
@@ -23,9 +22,9 @@ try{
  await run();assert.equal(messages.length,0,'no opt-in');
  sql.exec("INSERT INTO mu_limits VALUES('cycle-reminders:a',1,0)");
  now=Date.parse('2026-04-21T04:29:59Z');await run();assert.equal(messages.length,0,'before local 08:00');
- now+=1000;await run();assert.equal(messages.length,1);assert.match(messages[0].text,/PMS/);assert.equal(messages[0].chat,'111');
+ now+=1000;await run();assert.equal(messages.length,1);assert.equal(messages[0].text,'روزاما | یک یادآوری خصوصی داری.');assert.equal(messages[0].chat,'111');
  await run();assert.equal(messages.length,1,'repeat cron dedupes');
- now=Date.parse('2026-04-28T10:00:00Z');await run();assert.equal(messages.length,2);assert.match(messages[1].text,/پریود/);
+ now=Date.parse('2026-04-28T10:00:00Z');await run();assert.equal(messages.length,2);assert.equal(messages[1].text,'روزاما | یک یادآوری خصوصی داری.');
  reset();sql.exec("UPDATE mu_telegram SET chat_id=NULL");await run();assert.equal(messages.length,0);
  sql.exec("UPDATE mu_telegram SET chat_id='-100111'");await run();assert.equal(messages.length,0,'reject group or invalid chat');
  sql.exec("UPDATE mu_telegram SET chat_id='111'; UPDATE mu_limits SET count=0 WHERE key='cycle-reminders:a'");await run();assert.equal(messages.length,0);
@@ -48,5 +47,11 @@ try{
  sql.exec("UPDATE mu_period_cycles SET start_date='2026-04-01'");now=Date.parse('2026-04-28T20:29:59Z');await run();assert.equal(messages.length,1,'late local previous-day retry');
  reset();now+=1000;await run();assert.equal(messages.length,0,'midnight local event day never gets yesterday reminder');
  assert.equal(state(),undefined,'no notice created on event day');
- sql.close();console.log('PASS: opt-in, owner-only chat, PMS/period timing, at-most-once, ambiguity, crashes, permanent claims, pre-send retry, concurrency, edits, revocation and Tehran boundaries without migrations');
+ now=Date.parse('2026-04-28T10:00:00Z');
+ const policySettings={inApp:true,push:false,telegram:true,categories:['cycle'],timezone:'Asia/Tehran',quietStart:'',quietEnd:'',defaultMinutes:15,sensitivePreview:true};
+ sql.prepare("INSERT INTO mu_notice_preferences(user_id,settings) VALUES('a',?)").run(JSON.stringify(policySettings));
+ await run();assert.equal(messages.length,1);assert.equal(messages[0].text,'روزاما | یک یادآوری خصوصی داری.','legacy remains generic even when a unified preview preference is stored');
+ reset();env.NOTIFICATIONS_ENABLED='true';
+ await run();assert.equal(messages.length,1);assert.match(messages[0].text,/پریود/,'unified explicit opt-in retains the detailed reminder');
+ sql.close();console.log('PASS: opt-in, owner-only chat, PMS/period timing, at-most-once, ambiguity, crashes, permanent claims, pre-send retry, concurrency, edits, revocation and Tehran boundaries on the current schema');
 }finally{rmSync(dir,{recursive:true,force:true})}

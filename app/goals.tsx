@@ -85,8 +85,10 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
  async function act(body:unknown,success:string){setBusy(true);setMessage('');try{
   if(local?.connection&&(body as {action:string}).action==='progress'){
    const state=await local.connection.transaction();
-   if(state.calendar.me!==me||state.calendar.couple!==couple)throw Error('حساب یا اتصال تغییر کرده است.');
-   const result=await local.write(state.calendar,body as Record<string,unknown>);
+   if(state.calendar.me!==me)throw Error('حساب تغییر کرده است.');
+   const change=body as Record<string,unknown>;
+   const personal=!!state.goals?.goals.some(goal=>goal.id===change.goal_id);
+   const result=await local.write(state.calendar,change,undefined,personal);
    if('local' in result)return true;
   }else await call(body);
   await load();onChanged?.();setMessageType('ok');setMessage(success);return true}catch(e){setMessageType('error');setMessage((e as Error).message);if(form)setFormError((e as Error).message);if(progressGoal)setProgressError((e as Error).message);return false}finally{setBusy(false)}}

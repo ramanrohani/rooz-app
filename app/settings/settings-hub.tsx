@@ -1,4 +1,5 @@
 'use client';
+import {cycleSharingDescription} from '../cycle-sharing-copy';
 
 import {connect,forgetDevice} from '../../lib/offline-store';
 import { useState, type FormEvent } from 'react';
@@ -91,6 +92,7 @@ export type SettingsHubProps = {
  me?: Member;
  partner?: Member;
  hasPartner: boolean;
+ offline?: boolean;
  ready: boolean;
  members: Member[];
  theme: string;
@@ -310,10 +312,10 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'notifications',
      title: 'اعلان‌ها و یادآوری‌ها',
-     subtitle: 'اعلان مرورگر و تنظیمات یادآوری',
+     subtitle: 'مرکز اعلان‌ها و تنظیمات یادآوری',
      keywords: 'اعلان یادآوری نوتیفیکیشن notifications reminders',
      icon: Sparkles,
-     visible: remindersEnabled,
+     visible: true,
     },
    ],
   },
@@ -324,7 +326,7 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'partner',
      title: 'مدیریت پارتنر',
-     subtitle: props.hasPartner ? `متصل به ${props.partner?.name || 'پارتنر'}` : 'دعوت یا پذیرش فضای دونفره',
+     subtitle: props.offline ? 'در حالت آفلاین در دسترس نیست' : props.hasPartner ? `متصل به ${props.partner?.name || 'پارتنر'}` : 'دعوت یا پذیرش فضای دونفره',
      keywords: 'پارتنر همسر همراه دونفره دعوت قطع ارتباط couple partner invite',
      icon: HeartHandshake,
      badge: props.hasPartner ? 'متصل' : undefined,
@@ -332,11 +334,11 @@ export default function SettingsHub(props: SettingsHubProps) {
     },
     {
      id: 'cycle',
-     title: 'تنظیمات چرخه',
-     subtitle: 'اشتراک‌گذاری خصوصی و ردیاب چرخه',
-     keywords: 'چرخه قاعدگی پریود اشتراک پارتنر cycle period',
+     title: showCycleCategory ? 'تنظیمات چرخه' : 'فعال‌سازی ردیاب چرخه',
+     subtitle: showCycleCategory ? 'رضایت پردازش و اشتراک‌گذاری خصوصی' : 'مسیر تنظیم پروفایل و فعال‌سازی اختیاری',
+     keywords: 'فعال‌سازی فعال سازی چرخه قاعدگی پریود اشتراک پارتنر cycle period',
      icon: Clock3,
-     visible: showCycleCategory,
+     visible: true,
     },
     {
      id: 'google-calendar',
@@ -734,12 +736,15 @@ export default function SettingsHub(props: SettingsHubProps) {
       </>
      )}
 
-     {props.activeSubpage === 'notifications' && remindersEnabled && (
-      <NotificationSettings toast={props.toast} />
+     {props.activeSubpage === 'notifications' && (
+      <>
+       <button type="button" className="outline-button" onClick={() => window.dispatchEvent(new Event('rooz-open-notifications'))}>مرکز اعلان‌ها</button>
+       {remindersEnabled && <NotificationSettings toast={props.toast} />}
+      </>
      )}
 
      {props.activeSubpage === 'partner' && (
-      <>
+      props.offline ? <p role="status">برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.</p> : <>
        <CoupleSettings
         partner={props.hasPartner ? props.partner : undefined}
         ready={props.ready}
@@ -767,8 +772,13 @@ export default function SettingsHub(props: SettingsHubProps) {
       </>
      )}
 
-     {props.activeSubpage === 'cycle' && showCycleCategory && (
+     {props.activeSubpage === 'cycle' && (
       <>
+       {!showCycleCategory && <section className="settings-card">
+        <h2>فعال‌سازی ردیاب چرخه</h2>
+        <p className="helper">ردیاب چرخه اختیاری است. برای فعال‌سازی، اول تنظیم «جنسیت در پروفایل» را در اطلاعات حساب ببین. بعد به این صفحه برگرد تا دربارهٔ پردازش داده‌های چرخه تصمیم بگیری.</p>
+        <button type="button" className="outline-button" onClick={()=>props.onSelectSubpage('account')}>رفتن به اطلاعات حساب کاربری</button>
+       </section>}
        {props.cycleGender === 'female' && (
         <section className="settings-card">
          <h2>رضایت پردازش اطلاعات چرخه</h2>
@@ -789,7 +799,7 @@ export default function SettingsHub(props: SettingsHubProps) {
         <section className="settings-card cycle-sharing-settings" aria-labelledby="cycle-sharing-title">
          <h2 id="cycle-sharing-title">اشتراک‌گذاری چرخه با پارتنر</h2>
          <p className="helper">
-          به‌صورت پیش‌فرض خاموش است. فقط خلاصهٔ روزهای چرخه روی تقویم پارتنر دیده می‌شود و علائم یا یادداشت‌ها هرگز ارسال نمی‌شوند.
+          {cycleSharingDescription} اشتراک‌گذاری به‌صورت پیش‌فرض خاموش است.
          </p>
          <label className="glass-motion-toggle">
           <input
@@ -865,6 +875,8 @@ export default function SettingsHub(props: SettingsHubProps) {
            <option value="undisclosed">ترجیح می‌دهم نگویم</option>
           </select>
          </label>
+         <p className="helper">انتخاب جنسیت، ردیاب چرخه را خودکار روشن نمی‌کند. رضایت پردازش در تنظیمات چرخه جداگانه است.</p>
+         <button type="button" className="outline-button" onClick={()=>props.onSelectSubpage('cycle')}>رفتن به تنظیمات چرخه</button>
         </section>
        )}
       </>
@@ -875,7 +887,7 @@ export default function SettingsHub(props: SettingsHubProps) {
        <div className="section-heading">
         <h2><ShieldCheck size={18} /> حریم خصوصی و امنیت</h2>
        </div>
-       <p className="helper">
+       <p className="helper settings-privacy-copy">
         رمز عبور با <bdi dir="ltr">scrypt</bdi> و نمک تصادفی نگهداری می‌شود. توکن‌های گوگل کلندر با <bdi dir="ltr">AES-256-GCM</bdi> رمزنگاری می‌شوند و داده‌های خصوصی هر حساب ایزوله است.
        </p>
        {(props.analytics.preferences?.available || props.analytics.preferences?.enabled) && (

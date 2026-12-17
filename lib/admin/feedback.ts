@@ -1,4 +1,4 @@
-import { activeActor, activeActorArgs, audit, headers, json, problem, requireConfirmation, type Actor } from './auth';
+import { activeActor, activeActorArgs, audit, auditListRead, headers, json, problem, requireConfirmation, type Actor } from './auth';
 import { findDuplicateCandidates, type FeedbackCategory, type FeedbackStatus, isFeedbackCategory, isFeedbackPriority, isFeedbackStatus, sanitizeText } from '../feedback-validation';
 import { digest } from '../multiuser-auth';
 
@@ -6,7 +6,7 @@ export const reportIdPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const reportColumns=`r.id,r.reference,r.category,r.support_request,r.title,r.status,r.priority,
  r.assigned_admin_id,r.created_at,r.updated_at`;
 
-export async function listFeedback(db:D1Database,url:URL) {
+export async function listFeedback(db:D1Database,actor:Actor,url:URL) {
  const query=sanitizeText(url.searchParams.get('q') ?? '',100);
  const status=url.searchParams.get('status');
  const category=url.searchParams.get('category');
@@ -41,6 +41,7 @@ export async function listFeedback(db:D1Database,url:URL) {
    FROM mu_feedback_reports WHERE status IN ('new','in_review','needs_info','in_progress') AND expires_at>?`).bind(now).first(),
  ]);
  const items=reports.results.slice(0,25),last=items.at(-1);
+ await auditListRead(db,actor,'feedback_list',items.length);
  return json({items,assignees:assignees.results,counts,next:reports.results.length>25&&last?last.created_at+'.'+last.id:null});
 }
 

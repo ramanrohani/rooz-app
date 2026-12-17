@@ -6,7 +6,7 @@ const limit=6;
 export function head(queue:Operation[]){
  const blocked=new Set<string>();
  for(const op of queue){
-  if(op.conflict)blocked.add(op.record);
+  if(op.conflict||op.reviewOnly)blocked.add(op.record);
   if(!blocked.has(op.record))return op;
  }
 }
@@ -16,12 +16,12 @@ export function delay(queue:Operation[]){
  return Math.max(0,op.next-Date.now());
 }
 
-async function transmit(op:Operation){
+async function transmit(op:Operation,space:string|null){
  const url=op.body.action==='progress'?'/api/goals':'/api/calendar';
  try{
   const response=await fetchWithTimeout(url,{method:'POST',credentials:'same-origin',cache:'no-store',
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({...op.body,account:op.account,space:op.space})});
+   body:JSON.stringify({...op.body,account:op.account,space})});
   if(response.status===401)return 'expired';
   if(response.status===408||response.status===429||response.status>=500)return 'retry';
   if(!response.ok)return 'conflict';
@@ -40,16 +40,16 @@ export function retry(state:Vault){
 
 // Called only after a complete authenticated calendar read. No transaction is
 // held over the network. Each acknowledgement and its projection commit together.
-export function drain(connection:Connection){
+export function drain(connection:Connection,space:string|null,allowed:()=>boolean){
  return navigator.locks.request('rooz-sync',{ifAvailable:true},async lock=>{
   if(!lock)return 'busy';
   let changed=false;
-  for(let i=0;i<30&&navigator.onLine;i++){
+  for(let i=0;i<30&&navigator.onLine&&allowed();i++){
    const state=await connection.transaction();
    const op=head(state.queue);
-   if(!op||delay(state.queue)!==0)break;
+   if(!op||delay(state.queue)!==0||!allowed())break;
    const status=check(state.calendar,op);
-   const result=status==='send'?await transmit(op):status;
+   const result=status==='send'?await transmit(op,space):status;
    if(result==='expired')return 'expired';
    await connection.transaction(current=>{
     const item=current.queue.find(row=>row.id===op.id);

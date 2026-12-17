@@ -51,7 +51,8 @@ export function createReceipt(db:D1Database,id:string,solo:string,owner:string,n
 
 export async function dataRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
- const db=env.DB,url=new URL(req.url),couple=await coupleFor(env,user.id);
+ const db=env.DB,url=new URL(req.url),previewRoute=url.pathname==='/api/partner/invite-preview',couple=await coupleFor(env,user.id);
+ if(previewRoute&&req.method!=='POST')return reply({error:'درخواست نامعتبر'},405);
  const solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
  if(!solo)return reply({error:'فضای شخصی پیدا نشد.'},503);
  const spaces=[solo.space_id,...(couple?[couple.space_id]:[])],placeholders=spaces.map(()=>'?').join(',');
@@ -74,6 +75,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const page=records.slice(0,500),data:any={me:user.id,notificationsEnabled:env.NOTIFICATIONS_ENABLED==='true',campaignsEnabled:campaignsEnabled(env),...(env.NOTIFICATIONS_ENABLED==='true'?{defaultReminderMinutes:(await noticePreferences(db,user.id)).defaultMinutes}:{}),cycleEligible:cycleOptIn,cycleGender:cycleProfile?.gender||'',features:(guideState?.features||establishedFeatures).filter((id:string)=>id!=='cycle'||cycleOptIn),usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
+   if(record.kind==='events'&&record.owner_id===user.id)value.offline_personal=record.space_id===solo.space_id;
    if(record.kind==='events'&&record.owner_id!==user.id){
     if(value.transparency==='transparent')continue;
     if(value.visibility==='busy'){
@@ -94,11 +96,23 @@ export async function dataRequest(req:Request,env:MultiEnv){
  const b=await readBody(req),now=Date.now();
  if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
  if((b.account!==undefined&&b.account!==user.id)||(b.space!==undefined&&b.space!==(couple?.space_id??null)))return reply({error:'حساب یا اتصال تغییر کرده است. صفحه را تازه کن.'},409);
+ if(previewRoute!==(b.action==='invite_preview'))return reply({error:'درخواست نامعتبر'},400);
  if(b.action==='invite'){
   if(couple)return reply({error:'ابتدا اتصال فعلی را قطع کن.'},409);
   const token=randomToken();
   await db.prepare('INSERT INTO mu_invites(hash,owner,expires,space_id) VALUES(?,?,?,?)').bind(await digest(token),user.id,now+86400000,crypto.randomUUID()).run();
   return reply({ok:true,url:appOrigin(env)+'/account?mode=invite#'+token});
+ }
+ if(b.action==='invite_preview'){
+  // Same caller, origin, rate limit and link validity as acceptance, without changing either account.
+  if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر است. لینک اصلی را دوباره باز کن.'},400);
+  if(couple)return reply({error:'این حساب از قبل به پارتنر متصل است.'},409);
+  const invite=await db.prepare(`SELECT u.name FROM mu_invites i JOIN mu_users u ON u.id=i.owner
+   WHERE i.hash=? AND i.expires>? AND i.accepted_by IS NULL AND i.owner<>?
+   AND NOT EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id
+    WHERE m.user_id=i.owner AND m.kind='couple' AND s.active=1)`).bind(await digest(b.token),now,user.id).first<{name:string}>();
+  if(!invite)return reply({error:'این دعوت دیگر معتبر نیست. از فرستنده لینک تازه بگیر.'},409);
+  return reply({inviterName:invite.name,account:user.id});
  }
  if(b.action==='accept'){
   if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر'},400);

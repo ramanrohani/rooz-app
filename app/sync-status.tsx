@@ -16,18 +16,18 @@ export default function SyncStatus({local,status}:{local:LocalCalendar;status:Lo
   <button className="pill" aria-expanded={open} onClick={()=>setOpen(!open)}>
    {offline&&queue.length>0&&label('آفلاین · ','Offline · ')}{title} {queue.length||''} {open?'−':'+'}
   </button>
-  {offline&&<small>{label('زمان‌های آزاد و دسترسی‌های مشترک ممکن است تغییر کرده باشند.','Availability and sharing permissions may have changed.')}</small>}
+  {offline&&<small>{label('برنامه‌های شخصی‌ات در دسترس‌اند. برای دیدن برنامه‌های مشترک و اطلاعات پارتنر به اینترنت وصل شو.','Your personal plans are available. Connect to view shared plans and partner information.')}</small>}
   {open&&<div className="feature-card">
-   <p>{label('یادآوری و تغییرات مشترک پس از اتصال بررسی می‌شوند.','Reminders and shared changes are checked after reconnecting.')}</p>
-   {queue.map(({id,body,record,conflict})=><div key={id} style={{marginBlock:10}}>
-    <bdi>{body.event?.title||body.title||status.goals?.goals.find(g=>g.id===record)?.title||
+   <p>{label('تغییرات شخصی پس از اتصال بررسی و همگام می‌شوند.','Personal changes are checked and synced after reconnecting.')}</p>
+   {queue.map(({id,body,record,conflict,reviewOnly})=><div key={id} style={{marginBlock:10}}>
+    <bdi>{reviewOnly?label('تغییر قبلی نیاز به بررسی آنلاین دارد.','A previous change needs online review.'):body.event?.title||body.title||status.goals?.goals.find(g=>g.id===record)?.title||
      local.live?.tasks.find(t=>t.id===record)?.title||local.live?.personal_tasks.find(t=>t.id===record)?.title||
      local.live?.events.find(e=>e.id===record)?.title||label('مورد قبلی','Previous item')}</bdi>
-    {body.event&&<p><bdi>{body.event.date} {body.event.start} – {body.event.end}</bdi> {body.event.notes}</p>}
-    {body.action.endsWith('delete')&&label(' · حذف',' · Delete')}
-    {body.done!==undefined&&(body.done?label(' · انجام شد',' · Complete'):label(' · بازگشایی',' · Reopen'))}
-    {body.amount&&<bdi> +{body.amount}</bdi>}
-    {conflict&&<><p>{label('ذخیره تأیید نشد. تغییر محلی را کپی کن و پس از بررسی نسخهٔ فعلی دوباره ویرایش کن.','Save unconfirmed. Copy your change, review the latest version and edit again.')}</p>
+    {!reviewOnly&&body.event&&<p><bdi>{body.event.date} {body.event.start} – {body.event.end}</bdi> {body.event.notes}</p>}
+    {!reviewOnly&&body.action.endsWith('delete')&&label(' · حذف',' · Delete')}
+    {!reviewOnly&&body.done!==undefined&&(body.done?label(' · انجام شد',' · Complete'):label(' · بازگشایی',' · Reopen'))}
+    {!reviewOnly&&body.amount&&<bdi> +{body.amount}</bdi>}
+    {conflict&&<><p>{reviewOnly?label('این تغییر دوباره ارسال نمی‌شود. نسخهٔ آنلاین را بررسی کن.','This change will not be replayed. Review the online version.'):label('ذخیره تأیید نشد. تغییر محلی را کپی کن و پس از بررسی نسخهٔ فعلی دوباره ویرایش کن.','Save unconfirmed. Copy your change, review the latest version and edit again.')}</p>
      <button className="outline-button" onClick={()=>{
       if(confirm(label('همهٔ تغییرات محلی این مورد کنار گذاشته شوند؟','Discard all local changes for this item?')))void local.resolve(record);
      }}>{label('استفاده از نسخهٔ سرور','Use server version')}</button></>}

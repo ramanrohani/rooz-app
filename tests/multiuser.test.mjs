@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
+import {database} from './helpers/d1.mjs';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -11,13 +11,7 @@ try{
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
- const sql=new DatabaseSync(':memory:');sql.exec(readFileSync('staging-migrations/0001_multiuser.sql','utf8'));sql.exec(readFileSync('staging-migrations/0002_signup_wizard.sql','utf8'));sql.exec(readFileSync('staging-migrations/0003_telegram_drafts.sql','utf8'));sql.exec(readFileSync('staging-migrations/0004_period_cycles.sql','utf8'));sql.exec(readFileSync('staging-migrations/0007_smart_goals.sql','utf8'));
- const db={
-  prepare(query){
-   let params=[];return {bind(...args){params=args;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){const r=sql.prepare(query).run(...params);return {meta:{changes:Number(r.changes)}}}};
-  },
-  async batch(statements){sql.exec('BEGIN IMMEDIATE');try{const result=[];for(const statement of statements)result.push(await statement.run());sql.exec('COMMIT');return result}catch(error){sql.exec('ROLLBACK');throw error}}
- };
+ const {sql,db}=database();
  const importTestModule=name=>import(pathToFileURL(temp+'/'+name+'.mjs').href);
  const {authRequest,currentUser,digest,appOrigin,sendAccountMail}=await importTestModule('multiuser-auth');
  const {accountPage,accountScript}=await importTestModule('multiuser-pages');

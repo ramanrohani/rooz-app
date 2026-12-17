@@ -87,10 +87,14 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
     if(url.pathname==='/api/auth/sessions'){
      return route.fulfill({json:{totalActive:2,sessions:[{id:1,current:true,expiresAt:Date.now()+86400000},{id:2,current:false,expiresAt:Date.now()+43200000}],ok:true,revoked:1}});
     }
+    if(url.pathname==='/api/notifications'){
+     return route.fulfill({json:{history:[],unread:0,preferences:{inApp:true}}});
+    }
     if(url.pathname==='/api/calendar'){
      return route.fulfill({json:{
       me:'u1',couple:'c1',cycleEligible:cycleGender==='female',cycleGender,
-      features:['tasks','goals','reminders','couple','free-time'],
+      features:['tasks','goals',...(width===375?[]:['reminders']),'couple','free-time'],
+      notificationsEnabled:false,
       members:[{id:'u1',name:'رامان',slot:1},{id:'u2',name:'پارتنر',slot:2}],
       events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],
       preferences:[{theme:'green',calendar:'persian',glassEnabled:false,glassIntensity:55,glassBlur:50,reflectionIntensity:50,motionEffects:true,motionIntensity:55}],
@@ -136,9 +140,22 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
    const collectCoverage=width===390?await captureBrowserCoverage(page,origin+'/app.js',bundle):async()=>{};
    await page.goto(origin);
    await page.locator('.loading').waitFor({state:'hidden'});
+   const bell=page.getByRole('button',{name:'مرکز اعلان‌ها 0'});
+   await bell.click();
+   const center=page.getByRole('dialog',{name:'مرکز اعلان‌ها'});
+   await center.getByText('هنوز اعلانی نداری.').waitFor();
+   await center.getByRole('button',{name:'بستن'}).click();
    await page.locator('.header-settings').click();
    await page.locator('.settings-hub').waitFor();
 
+   if(width===375||width===390){
+    await page.getByRole('button',{name:/اعلان‌ها و یادآوری‌ها/}).click();
+    await page.getByRole('button',{name:'مرکز اعلان‌ها',exact:true}).click();
+    await center.getByText('هنوز اعلانی نداری.').waitFor();
+    await center.getByRole('button',{name:'بستن'}).click();
+    assert.equal(await page.getByText('یادآوری رویدادهای من در اپ').count(),width===375?0:1);
+    await page.getByRole('button',{name:'بازگشت به تنظیمات'}).click();
+   }
    // Verify all 4 category headings + profile header + logout at bottom
    for(const heading of ['شخصی‌سازی','روابط و امکانات','حساب و امنیت','پشتیبانی و بازخورد']){
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
