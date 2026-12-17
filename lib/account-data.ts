@@ -80,7 +80,7 @@ export function checkAccountDeletionReadiness(env:MultiEnv):{
 function lifecycleForD1State(state:D1DeletionState):CommittedLifecycleState{
  return state==='pending'?'data_cleanup_completed':'deletion_completed';
 }
-const kinds=['events','personal_tasks','tasks','milestones','comments','moods','preferences','onboarding'];
+const kinds=['events','personal_tasks','tasks','milestones','comments','moods','preferences','onboarding','calendar_mark'];
 const fields:Record<string,string[]>={
  events:['title','date','start','end','end_date','all_day','ends_at_midnight','end_time_final','notes','category','color','visibility','shared','repeat_rule','repeat_until','excluded_occurrence_dates','rrule_raw','reminder_minutes','invitation_status','transparency','external_source','google_sync'],
  personal_tasks:['title','done','remind_at','reminder_count','interval_minutes'],
@@ -89,6 +89,7 @@ const fields:Record<string,string[]>={
  comments:['body','created_at'],
  moods:['mood'],
  preferences:['theme','calendar','glassEnabled','glassIntensity','glassBlur','reflectionIntensity','motionEffects','motionIntensity'],
+ calendar_mark:['date','kind','fa','en'],
  onboarding:['mode','step','features','completed'],
 };
 
@@ -97,7 +98,7 @@ async function personalExport(db:D1Database,userId:string){
  const safeOwn=(sql:string)=>own(sql).catch(()=>[] as Record<string,unknown>[]);
  const [profile,records,preferences,goals,sessions,progress,cycles,days,cycleSettings,calendar,telegram,reminders,feedbackReports]=await Promise.all([
   own('SELECT email,name,verified,available_start,available_end,free_until FROM mu_users WHERE id=?'),
-  own("SELECT id,kind,body,updated FROM mu_records WHERE owner_id=? AND kind IN ('events','personal_tasks','tasks','milestones','comments','moods','preferences','onboarding') ORDER BY kind,updated,id"),
+  own("SELECT id,kind,body,updated FROM mu_records WHERE owner_id=? AND kind IN ('events','personal_tasks','tasks','milestones','comments','moods','preferences','onboarding','calendar_mark') ORDER BY kind,updated,id"),
   own('SELECT gender,birth_date,period_tracker FROM mu_private_preferences WHERE user_id=?'),
   own('SELECT id,title,icon,color,unit,target,start_date,deadline,period,session_minutes,priority,mode,status,weekdays,preferred_start,preferred_end,excluded_dates,excluded_ranges,daily_limit,break_minutes,reminders,created_at,updated_at FROM mu_goals WHERE owner_id=?'),
   own('SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.created_at FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE g.owner_id=?'),
