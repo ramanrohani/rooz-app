@@ -1,3 +1,4 @@
+import {activeCycleSql} from './cycle-processing';
 import {appOrigin,currentUser,digest,rateLimit,readBody,reply,sessionToken,type MultiEnv} from './multiuser-auth';
 import {decryptSecret,encryptSecret,fromBase64Url,toBase64Url} from './google-calendar-crypto';
 import {noticePreferences,quietAt} from './notifications';
@@ -29,6 +30,7 @@ export async function deviceRequest(req:Request,env:MultiEnv){
    AND n.expires>? AND j.status IN ('accepted','claimed','ambiguous') AND j.next_attempt>? AND n.hidden=0 AND n.seen IS NULL
    AND json_extract(p.settings,'$.push')=1 AND (n.category='test' OR EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value=n.category))
    AND (n.space IS NULL OR EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id WHERE m.user_id=d.user_id AND s.active=1 AND m.space_id=n.space))
+   AND (n.category<>'cycle' OR ${activeCycleSql('n.user_id','n.created')})
    ORDER BY n.created DESC LIMIT 1`).bind(await digest(endpoint),hash,user.id,now,now,now-900000).first();
   return reply({show:Boolean(recent)});
  }
@@ -90,6 +92,7 @@ export async function runWebPush(env:MultiEnv,now:number){
     LEFT JOIN ops_user_state a ON a.user_id=d.user_id JOIN mu_notice_preferences p ON p.user_id=d.user_id
     WHERE j.notice=? AND j.device=? AND j.status='claimed' AND s.expires>? AND n.expires>? AND n.hidden=0 AND n.seen IS NULL
     AND COALESCE(a.suspended,0)=0 AND json_extract(p.settings,'$.push')=1
+    AND (n.category<>'cycle' OR ${activeCycleSql('n.user_id','n.created')})
     AND (n.campaign IS NULL OR EXISTS(SELECT 1 FROM ops_campaigns c WHERE c.id=n.campaign AND c.state IN ('publishing','published','completed')))
     AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id=d.user_id)
     AND (n.space IS NULL OR EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces sp ON sp.id=m.space_id

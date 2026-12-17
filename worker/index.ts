@@ -5,7 +5,7 @@ import {insertPersonalDigests} from '../lib/notice-digests';
 import {deviceRequest,runWebPush} from '../lib/web-push';
 import {runNoticeSchedule} from '../lib/notice-schedule';
 import {notificationsRequest} from '../lib/notifications';
-import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/analytics';
+import {analyticsRequest,runOperationsRetention,refreshAnalytics} from '../lib/admin/analytics';
 import {featureEnabled} from '../lib/admin/flags';
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
 import {readinessSample,recordHealth} from '../lib/admin/health';
@@ -13,6 +13,7 @@ import {telegramChatAllowed} from '../lib/admin/users';
 import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
+import {publicCalendar} from '../lib/public-calendar';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
 import {monitorStagingJob,recordStagingFailure} from '../lib/staging-monitoring';
@@ -62,8 +63,9 @@ const worker = {
       ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
       ctx.waitUntil(refreshAnalytics(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'analytics_refresh_failed'})));
      }
-     ctx.waitUntil(purgeOperations(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'retention_failed'})));
     }
+    ctx.waitUntil(runOperationsRetention(admin,event.scheduledTime)
+     .catch(()=>console.warn({component:'rooz-admin',event:'retention_failed'})));
     const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
      (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
     const telegram={...withDeletionAccessGuard(multi),OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
@@ -93,6 +95,7 @@ const worker = {
       if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
       if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
+      if(['/calendar','/calendar/1405','/calendar/1406','/sitemap.xml'].includes(path))return publicCalendar(request,multi);
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/account/deletion'&&request.method==='GET')return deletionStatusPage();
@@ -135,6 +138,7 @@ const worker = {
        if(path==='/api/notifications/devices')return await deviceRequest(request,multi);
        if(path==='/api/notifications')return await notificationsRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
+       if(path==='/api/partner/invite-preview')return await dataRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
         if(request.method==='POST'&&res.ok){

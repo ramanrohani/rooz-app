@@ -2,7 +2,10 @@ name: SonarCloud
 
 on:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**', '!codex/issue-27-staging-release']
+    # SonarCloud Free only supports direct analysis on its main branch.
+    # Side branches are analyzed through pull requests; the release gate still
+    # requires a push analysis for the exact protected Staging revision.
+    branches: [feature/multiuser-staging]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -21,6 +24,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Validate SonarCloud configuration
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "${SONAR_TOKEN//[[:space:]]/}" ]]; then
+            echo "::error::Set the SONAR_TOKEN repository secret with Execute Analysis access in SonarCloud."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -36,15 +49,13 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Run structural checks
+      - name: Generate SonarCloud coverage
         run: |
-          npm run typecheck --if-present
-          npm run lint
           npx --no-install playwright install --with-deps chromium
           npm run test:coverage
 
       - name: SonarCloud scan
-        uses: SonarSource/sonarqube-scan-action@v6
+        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:

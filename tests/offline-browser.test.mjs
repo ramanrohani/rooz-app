@@ -31,8 +31,12 @@ try{
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
-  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
   res.setHeader('Cache-Control','private, no-store');
+  // During the worker update only static files are available. A complete
+  // response prevents WebKit from replaying a reset GET after reconnection.
+  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
+   res.writeHead(503);res.end();return;
+  }
   if(url.pathname==='/account'){
    const login=api.localCookie(new Response(null,{headers:{'Set-Cookie':'fixture=; Path=/; Secure; Max-Age=0'}}));
    res.setHeader('Set-Cookie',login.headers.getSetCookie());
@@ -73,14 +77,28 @@ try{
   throw Error('Timed out. '+errors.join(',')+' '+(await page.locator('body').innerText()).slice(-700)+' '+JSON.stringify(posts));
  }
  const board=()=>page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
+ // Short timeline tracks deliberately hide their text. Wait for the visible event card.
+ const visibleEvent=(tab,title)=>tab.locator('.event-card').getByText(title,{exact:true}).filter({visible:true}).first();
  const save=async title=>{
   await page.getByLabel('عنوان رویداد').fill(title);
   await page.getByRole('button',{name:'ذخیره رویداد'}).click();
   await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
+  await visibleEvent(page,title).waitFor();
  };
+ // WebKit offline emulation can block the navigation itself, while Chromium
+ // can still fetch from a worker. Stop the origin for both engines.
+ const port=server.address().port;
+ async function network(available){
+  if(available)await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  else await new Promise(resolve=>{
+   server.close(resolve);
+   server.closeAllConnections();
+  });
+  if(!isWebkit)await context.setOffline(!available);
+ }
  const offline=async value=>{
   disconnected=value;
-  if(!isWebkit)await context.setOffline(value);
+  await network(!value);
   for(const tab of context.pages())await tab.evaluate(on=>window.dispatchEvent(new Event(on?'online':'offline')),!value);
   if(value)await page.getByRole('button',{name:/آفلاین/}).waitFor();
  };
@@ -90,7 +108,7 @@ try{
  await offline(true);
  await page.locator('.fab').click();
  await save('Unsent event');
- await page.getByText('Unsent event',{exact:true}).first().waitFor();
+ await visibleEvent(page,'Unsent event').waitFor();
  await page.locator('.event-card').filter({hasText:'Unsent event'}).first().click();
  await save('Offline edited');
  await board();
@@ -99,7 +117,7 @@ try{
  await page.getByRole('button',{name:'انجام شد',exact:true}).click();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  // Install a new shell while the API is unreachable. It must not clear the vault.
- if(!isWebkit)await context.setOffline(false);
+ await network(true);
  env.ROOZ_RELEASE_SHA='b'.repeat(40);
  await page.evaluate(async version=>{
   await navigator.serviceWorker.register('/sw.js?v='+version);
@@ -108,16 +126,16 @@ try{
   const names=await caches.keys();
   return navigator.serviceWorker.controller?.scriptURL.endsWith(version)&&names.length===1&&names[0].endsWith(version);
  },env.ROOZ_RELEASE_SHA));
- if(!isWebkit)await context.setOffline(true);
+ await network(false);
  await page.close();
  page=await context.newPage();
  await page.goto(origin);
- await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ await visibleEvent(page,'Offline edited').waitFor();
  await board();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  const second=await context.newPage();
  await second.goto(origin);
- await second.getByText('Offline edited',{exact:true}).first().waitFor();
+ await visibleEvent(second,'Offline edited').waitFor();
  assert.equal(posts.length,0);
  await offline(false);
  await waitFor(()=>posts.length>0);
@@ -163,7 +181,7 @@ try{
  await login('a');
  await waitFor(()=>JSON.parse(records('personal_tasks')[0].body).done===0);
  assert.equal(posts.at(-1).account,'a');
- await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ await visibleEvent(page,'Offline edited').waitFor();
  await page.getByRole('button',{name:pending}).waitFor({state:'hidden'});
  // Replacing a shell and recovering from expiry must retain an encrypted vault.
  assert.ok(await page.evaluate(async()=>{
@@ -178,7 +196,7 @@ try{
  const row=records('events')[0];
  sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
  await offline(false);
- await page.getByText('Other device',{exact:true}).first().waitFor();
+ await visibleEvent(page,'Other device').waitFor();
  await page.getByRole('button',{name:/نیاز به بررسی/}).click();
  await page.getByText('My conflicting edit',{exact:true}).waitFor();
  page.once('dialog',dialog=>dialog.accept());
@@ -198,6 +216,42 @@ try{
  await restricted.getByText('Local task',{exact:true}).waitFor();
  await restricted.getByText(/ذخیره روی دستگاه در دسترس نیست/).waitFor();
  await restricted.close();
+ // A fresh authorized pair view is online-only, including an event owned by A
+ // that belongs to the shared space. A personal write remains replayable even
+ // if the other member disconnects while A is offline.
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple'); INSERT INTO mu_members VALUES('a','pair','couple'),('b','pair','couple')");
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date());
+ const fixtureEvent=sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'events',?,?)");
+ for(const [id,scope,owner,title,shared] of [['own-private','a','a','Own offline calendar',0],['partner-online','b','b','Partner authorized calendar',0],['own-shared','pair','a','Shared calendar only',1]]){
+  fixtureEvent.run(id,scope,owner,JSON.stringify({title,date:today,start:'09:00',end:'10:00',category:'personal',color:'#baa6da',notes:'',visibility:'details',shared,invitation_status:'accepted',repeat_rule:'none'}),Date.now());
+ }
+ const bottom=page.locator('.bottom-nav');
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await bottom.getByRole('button',{name:'زمان ما',exact:true}).click();
+ await visibleEvent(page,'Partner authorized calendar').waitFor();
+ await visibleEvent(page,'Shared calendar only').waitFor();
+ await offline(true);
+ await page.getByText('Partner authorized calendar',{exact:true}).waitFor({state:'hidden'});
+ await page.getByText('Shared calendar only',{exact:true}).waitFor({state:'hidden'});
+ await page.getByText(/برای دیدن برنامه‌های مشترک و اطلاعات پارتنر/).waitFor();
+ await bottom.getByRole('button',{name:'روز من',exact:true}).click();
+ await visibleEvent(page,'Own offline calendar').waitFor();
+ await offline(false);
+ await bottom.getByRole('button',{name:'زمان ما',exact:true}).click();
+ await visibleEvent(page,'Partner authorized calendar').waitFor();
+ await offline(true);
+ await board();
+ await page.getByLabel('کار شخصی جدید').fill('Personal across disconnect');
+ await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
+ await page.getByRole('strong').filter({hasText:'Personal across disconnect'}).waitFor();
+ const counterpart=new Request(origin+'/api/calendar',{method:'POST',headers:{Origin:origin,Cookie:api.sessionCookie+'='+'b'.repeat(64)},body:JSON.stringify({action:'disconnect',confirm:true,account:'b',space:'pair'})});
+ assert.equal((await api.dataRequest(counterpart,env)).status,200);
+ await offline(false);
+ await waitFor(()=>records('personal_tasks').some(row=>JSON.parse(row.body).title==='Personal across disconnect'));
+ assert.ok(posts.some(body=>body.title==='Personal across disconnect'&&body.account==='a'&&body.space===null));
+ await bottom.getByRole('button',{name:'زمان من',exact:true}).click();
+ await page.getByText('Partner authorized calendar',{exact:true}).waitFor({state:'hidden'});
+ await page.getByText('Shared calendar only',{exact:true}).waitFor({state:'hidden'});
  await board();
  await offline(true);
  await page.evaluate(()=>{
@@ -210,9 +264,20 @@ try{
  await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
  await page.getByText(/روی دستگاه ذخیره نشد/).waitFor();
  assert.equal(await page.getByLabel('کار شخصی جدید').inputValue(),'Keep this draft');
- assert.equal(records('personal_tasks').length,1);
+ assert.equal(records('personal_tasks').length,2);
  assert.deepEqual(errors,[]);
- console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
+ console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry, account isolation, offline partner redaction and personal replay across a disconnect');
+}catch(error){
+ for(const tab of browser?.contexts()[0]?.pages()||[]){
+  console.log('Offline fixture',await tab.evaluate(()=>({
+   title:document.title,controlled:!!navigator.serviceWorker.controller,
+   hasDevice:document.cookie.includes('__Host-rooz_local='),
+   status:document.querySelector('[aria-live="polite"]')?.textContent,
+   events:Array.from(document.querySelectorAll('.event-title'),e=>e.textContent),
+   error:document.querySelector('.connection-error')?.textContent
+  })).catch(()=>null));
+ }
+ throw error;
 }finally{
  await browser?.close();
  server?.close();

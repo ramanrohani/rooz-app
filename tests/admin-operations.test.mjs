@@ -158,3 +158,77 @@ test('0013–0016 preserve legacy users and sessions, and historical audit rows 
   assert.throws(()=>sql.exec("DELETE FROM ops_audit WHERE action='recent'"),/audit retention/);
  }finally{sql.close();}
 });
+
+test('admin list reads record one minimal event per visible page and no search or result content',async t=>{
+ const {sql,call,actors}=await fixture(t);
+ sql.prepare(`INSERT INTO mu_feedback_reports
+  (id,reference,idempotency_key,user_id,category,title,description,created_at,updated_at,expires_at)
+  VALUES (?,?,?,'id-00','other','Synthetic subject','Sample description',?,?,?)`)
+  .run(crypto.randomUUID(),'REF-SYNTHETIC',crypto.randomUUID(),now,now,now+86400000);
+ const page=await (await call('users','support')).json();
+ assert.equal(page.items.length,25);
+ assert.equal((await (await call('users?cursor='+page.next,'support')).json()).items.length,25);
+ assert.equal((await (await call('users?field=email&q=id-00%40example.test','super')).json()).items.length,1);
+ assert.equal((await (await call('users?q=nobody','read')).json()).items.length,0);
+ assert.equal((await (await call('feedback?q=Synthetic','support')).json()).items.length,1);
+ const events=sql.prepare('SELECT actor_id,action,target_id,outcome,happened_at FROM ops_audit ORDER BY event_id').all();
+ assert.deepEqual(events.map(e=>[e.actor_id,e.action,e.target_id,e.outcome]),[
+  [actors.support.id,'user_identity_list','results:25','ok'],
+  [actors.support.id,'user_identity_list','results:25','ok'],
+  [actors.super.id,'user_identity_list','results:1','ok'],
+  [actors.read.id,'user_directory_list','results:0','ok'],
+  [actors.support.id,'feedback_list','results:1','ok'],
+ ]);
+ assert.ok(events.every(e=>e.happened_at>=now&&e.happened_at<=Date.now()));
+});
+
+test('a skipped or failed audit insert withholds admin list data',async t=>{
+ const {sql,call}=await fixture(t);
+ for(const failure of ['IGNORE',"ABORT,'test storage unavailable'"]){
+  sql.exec('CREATE TRIGGER synthetic_log_failure BEFORE INSERT ON ops_audit BEGIN SELECT RAISE('+failure+'); END;');
+  for(const path of ['users','feedback']){
+   const response=await call(path,'support');
+   assert.equal(response.status,503);
+   assert.deepEqual(await response.json(),{code:'admin_unavailable'});
+  }
+  sql.exec('DROP TRIGGER synthetic_log_failure');
+ }
+});
+
+test('operations retention runs without console credentials and respects scope and maintenance',async t=>{
+ const {sql,env}=await fixture(t);
+ const pausedConsole={...env,ADMIN_TOTP_KEY:undefined};
+ const tick=Math.floor(now/300000)*300000;
+ const old=now-366*86400000;
+ sql.prepare("INSERT INTO ops_audit(action,happened_at,outcome) VALUES('old',?,'ok'),('recent',?,'ok')").run(old,now);
+ sql.prepare("INSERT INTO ops_activity VALUES(?,'id-00',1),(?,'id-00',1)").run(day-120,day);
+ sql.prepare("INSERT INTO ops_health_daily VALUES(?,'test',1,0),(?,'test',1,0)").run(day-90,day);
+ const audits=()=>sql.prepare('SELECT action FROM ops_audit ORDER BY event_id').all().map(row=>row.action);
+ await api.runOperationsRetention({...pausedConsole,APP_ENV:'production'},tick);
+ await api.runOperationsRetention({...pausedConsole,AUTH_MODE:'legacy'},tick);
+ await api.runOperationsRetention({...pausedConsole,MAINTENANCE_MODE:'true'},tick);
+ await api.runOperationsRetention(pausedConsole,tick+60000);
+ assert.deepEqual(audits(),['old','recent']);
+ sql.prepare("INSERT INTO ops_flags VALUES('maintenance','global',1,?)").run(now);
+ await api.runOperationsRetention(pausedConsole,tick);
+ assert.deepEqual(audits(),['old','recent']);
+ sql.prepare("INSERT INTO ops_flags VALUES('maintenance','staging',0,?)").run(now);
+ await api.runOperationsRetention(pausedConsole,tick);
+ assert.deepEqual(audits(),['recent']);
+ for(const table of ['ops_activity','ops_health_daily']){
+  assert.deepEqual(sql.prepare('SELECT day FROM '+table).all().map(row=>row.day),[day]);
+ }
+ sql.prepare("INSERT INTO ops_audit(action,happened_at,outcome) VALUES('old',?,'ok')").run(old);
+ await api.runOperationsRetention(env,tick);
+ assert.deepEqual(audits(),['recent']);
+});
+
+test('retention skips legacy schemas and fails closed on partial migrations',async()=>{
+ const tick=Math.floor(now/300000)*300000;
+ const envFor=n=>({APP_ENV:'staging',AUTH_MODE:'multiuser',DB:{
+  prepare:()=>({first:async()=>({n})}),
+  batch:()=>assert.fail('unexpected writes before schema is ready'),
+ }});
+ await api.runOperationsRetention(envFor(0),tick);
+ await assert.rejects(api.runOperationsRetention(envFor(3),tick),/Incomplete operations schema/);
+});

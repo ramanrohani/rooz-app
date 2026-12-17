@@ -1,17 +1,19 @@
 import type {Data} from './calendar-app';
 import type {Payload} from './goals';
 import {connect,forgetDevice,notifyTabs,supported,type Vault,type Connection} from '../lib/offline-store';
-import {project,enqueue,snapshot,operation,goalSnapshot,type Operation} from '../lib/offline-operations';
+import {project,enqueue,snapshot,operation,goalSnapshot,personalOfflineEvent,type Operation} from '../lib/offline-operations';
 import {delay,drain,retry} from '../lib/offline-sync';
 import {postJson,Unconfirmed} from '../lib/browser-fetch';
 
-export type LocalState={offline:boolean;queue:Operation[];failed?:boolean;goals?:Payload;syncing?:boolean};
+export type LocalState={offline:boolean;queue:Operation[];failed?:boolean;goals?:Payload;syncing?:boolean;visibilityEpoch?:number};
 export const initial:LocalState={offline:false,queue:[]};
 const message=()=>document.documentElement.lang==='en'?'Could not save on this device. Reconnect and review your changes.':'روی دستگاه ذخیره نشد. اتصال و تغییرات را بررسی کن.';
 
 export class LocalCalendar{
  connection?:Connection;
  live?:Data;
+ privateView?:Data;
+ private privacyTimer?:number;
  status=initial;
  refresh?:()=>void;
  timer?:number;
@@ -24,12 +26,21 @@ export class LocalCalendar{
  show(state:Vault){
   if(!this.connection?.valid())return;
   const view=project(state);
-  const calendar=this.live&&this.live.couple===view.calendar.couple?{
-   ...this.live,events:[...view.calendar.events,...this.live.events.filter(e=>e.external_source)],
-   tasks:view.calendar.tasks,personal_tasks:view.calendar.personal_tasks
+  this.privateView=view.calendar;
+  const live=navigator.onLine&&this.live?.me===view.calendar.me?this.live:undefined;
+  const calendar=live?{
+   ...live,events:[...view.calendar.events,...live.events.filter(event=>!personalOfflineEvent(event,live.me))],
+   personal_tasks:view.calendar.personal_tasks
   }:view.calendar;
   this.render(calendar);
-  this.set({queue:view.queue,goals:view.goals,offline:!this.live,failed:false});
+  this.set({queue:view.queue,goals:view.goals,offline:!live,failed:false});
+ }
+ hidePartner(){
+  window.clearTimeout(this.privacyTimer);
+  const live=this.live;
+  this.live=undefined;
+  if(live)this.render(this.privateView?.me===live.me?this.privateView:snapshot(live));
+  this.set({offline:true,visibilityEpoch:(this.status.visibilityEpoch??0)+Number(!!live)});
  }
  schedule(wait?:number){
   window.clearTimeout(this.timer);
@@ -39,12 +50,14 @@ export class LocalCalendar{
   this.schedule();
   this.connection=undefined;
   this.live=undefined;
+  this.privateView=undefined;
+  window.clearTimeout(this.privacyTimer);
   this.render(null);
   this.set(initial);
   await forgetDevice();
  }
  async restore(){
-  this.live=undefined;
+  this.hidePartner();
   try{
    this.connection??=await connect();
    if(!this.connection?.valid())return;
@@ -55,11 +68,15 @@ export class LocalCalendar{
   }catch{this.set({failed:true})}
  }
  async accept(data:Data,started:number){
+  if(!navigator.onLine){this.hidePartner();return}
   this.failures=0;
-  this.live=data;
+  const visible=!data.couple||document.visibilityState==='visible';
+  this.live=visible?data:undefined;
+  window.clearTimeout(this.privacyTimer);
+  if(data.couple)this.privacyTimer=window.setTimeout(()=>this.hidePartner(),75000);
   if(!data.offlineRevision||!supported()){
-   this.render(data);
-   this.set({...initial,failed:!!data.offlineRevision});
+   this.render(visible?data:snapshot(data));
+   this.set({...initial,offline:!visible,failed:!!data.offlineRevision,visibilityEpoch:this.status.visibilityEpoch});
    return;
   }
   try{
@@ -69,41 +86,33 @@ export class LocalCalendar{
    const saved=snapshot(data);
    const state=await connection.transaction(current=>{
     // A different tab may already have acknowledged a write since GET started.
-    if(current.generation>started&&current.calendar.couple===data.couple)return;
-    if(current.calendar.couple!==data.couple)delete current.goals;
+    if(current.generation>started)return;
+    const onlineOnly=new Set(data.events.filter(event=>!personalOfflineEvent(event,data.me)).map(event=>event.id));
+    for(const op of current.queue){
+     if((op.body.action==='save'||op.body.action==='delete')&&onlineOnly.has(op.record)){
+      op.reviewOnly=true;
+      op.conflict=true;
+     }
+    }
     current.calendar=saved;
    },saved);
    this.show(state);
    this.schedule(state.generation>started?500:undefined);
-   if(state.queue.length)void this.process(connection);
+   if(this.live===data&&state.queue.length)void this.process(connection,data);
   }catch{
+   if(this.live!==data||!navigator.onLine)return;
    this.render(data);
    this.set({failed:true,offline:false});
   }
  }
  async disconnected(){
-  const connection=this.connection;
-  if(!connection)return;
-  try{
-   const state=await connection.transaction(current=>{
-    const data=current.calendar;
-    data.couple=null;
-    data.members=data.members.filter(member=>member.id===data.me);
-    data.tasks=[];
-    data.events=data.events.filter(event=>event.owner_id===data.me&&!event.shared);
-    data.goal_sessions=data.goal_sessions?.filter(row=>row.owner_id===data.me&&!row.shared);
-    delete current.goals;
-    current.generation=Date.now();
-   });
-   this.live=undefined;
-   this.show(state);
-   notifyTabs('changed');
-  }catch{await this.lock()}
+  this.hidePartner();
+  notifyTabs('privacy-hide');
  }
- async process(connection:Connection){
+ async process(connection:Connection,data:Data){
   this.set({syncing:true});
   try{
-   const result=await drain(connection);
+   const result=await drain(connection,data.couple??null,()=>this.live===data);
    if(result==='expired'){
     await this.lock();
     location.reload();
@@ -133,22 +142,23 @@ export class LocalCalendar{
   }catch{this.set({failed:true})}
  }
  async rememberGoals(data:Payload,me:string,space:string|null){
-  if(this.connection?.account!==me)return;
+  if(this.connection?.account!==me||this.live?.me!==me||(this.live.couple??null)!==space)return;
   try{
    const state=await this.connection.transaction(current=>{
-    if((current.calendar.couple??null)===space)current.goals=goalSnapshot(data);
+    if(this.live?.me===me&&(this.live.couple??null)===space)current.goals=goalSnapshot(data,me,space);
    });
    this.set({goals:project(state).goals});
   }catch{this.set({failed:true})}
  }
- async write(calendar:Data,body:Record<string,unknown>,key?:string){
+ async write(calendar:Data,body:Record<string,unknown>,key?:string,personalGoal=false){
   const connection=this.connection;
-  const op=connection?.valid()?await operation(calendar,body,key):undefined;
+  const live=this.live?.me===calendar.me?this.live:undefined;
+  const op=connection?.valid()?await operation(calendar,body,key,personalGoal):undefined;
   const pending=this.status.queue.some(item=>item.record===op?.record);
-  if(!pending&&!this.status.offline&&navigator.onLine){
+  if(!pending&&live&&!this.status.offline&&navigator.onLine){
    try{
     return await postJson(body.action==='progress'?'/api/goals':'/api/calendar',{
-     ...body,account:calendar.me,space:calendar.couple??null,requestId:key
+     ...body,account:calendar.me,space:live.couple??null,requestId:key
     });
    }catch(error){
     if(!(error instanceof Unconfirmed)||!op)throw error;

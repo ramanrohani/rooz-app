@@ -84,8 +84,19 @@ try{
     await page.getByRole('button',{name:'قطع ارتباط',exact:true}).click();
     await page.getByRole('button',{name:'تأیید قطع ارتباط',exact:true}).click();
     await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor();
-    failCalendar=true;releaseCalendar();await page.getByRole('status').filter({hasText:'هنوز پارتنری متصل نیست.'}).waitFor();
-    await page.waitForTimeout(150);assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');failCalendar=false;
+    // The API is unreachable: don't present cached membership as a verified online status.
+    failCalendar=true;releaseCalendar();
+    await page.getByRole('status').filter({hasText:'برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.'}).waitFor();
+    assert.equal(await page.locator('.couple-settings').count(),0,'offline partner controls stay hidden');
+    await page.waitForTimeout(150);assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');
+    assert.equal(await page.locator('.partner-cycle-card').count(),0,'partner summary cannot return while offline');
+    // Verify the original disconnected state too, but only after a successful calendar refresh.
+    failCalendar=false;
+    const freshCalendar=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/calendar'&&r.request().method()==='GET'&&r.ok());
+    await page.evaluate(()=>dispatchEvent(new Event('focus')));
+    await freshCalendar;
+    await page.getByRole('status').filter({hasText:'هنوز پارتنری متصل نیست.'}).waitFor();
+    assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'the disconnected pair stays absent on reconnect');
    }else{shared=false;await page.evaluate(()=>dispatchEvent(new Event('focus')));await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor()}
    assert.equal(await page.locator('.partner-cycle-card').count(),0);
   }
