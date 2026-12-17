@@ -1,9 +1,9 @@
 import {fetchWithTimeout} from './browser-fetch';
 import type {Data} from '../app/calendar-app';
 import type {Payload} from '../app/goals';
-import type {Operation} from './offline-operations';
+import {localPrivacyVersion,migrateVault,type Operation} from './offline-operations';
 
-export type Vault={calendar:Data;queue:Operation[];goals?:Payload;generation:number};
+export type Vault={calendar:Data;queue:Operation[];goals?:Payload;generation:number;privacyVersion?:number};
 type Envelope={iv:Uint8Array<ArrayBuffer>;cipher:ArrayBuffer};
 type Access={account:string;key:string};
 const encoder=new TextEncoder();
@@ -33,10 +33,10 @@ async function open<T>(key:CryptoKey,value:Envelope):Promise<T>{
 // but the transaction subsequently aborted due to quota.
 function storage(id:string,change?:Envelope|null){
  return new Promise<Envelope|undefined>((resolve,reject)=>{
-  const request=indexedDB.open('rooz-local',1);
+  const request=indexedDB.open('rooz-local',localPrivacyVersion);
   let cancelled=false;
   const timeout=setTimeout(()=>{cancelled=true;reject(Error('Database unavailable'))},4000);
-  request.onupgradeneeded=()=>request.result.createObjectStore('vault');
+  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('vault'))request.result.createObjectStore('vault')};
   request.onerror=()=>{clearTimeout(timeout);reject(request.error)};
   request.onsuccess=()=>{
    clearTimeout(timeout);
@@ -82,12 +82,16 @@ export async function connect(account?:string){
  async function transaction(update?:(state:Vault)=>void,initial?:Data){
   return navigator.locks.request('rooz-storage',async()=>{
    const entry=await storage(id);
-   const state=entry?await open<Vault>(key,entry):initial&&{calendar:initial,queue:[],generation:0};
+   const state:Vault|undefined=entry?await open<Vault>(key,entry):initial&&{calendar:initial,queue:[],generation:0,privacyVersion:localPrivacyVersion};
    if(!valid()||!state||state.calendar.me!==access!.account)throw Error('Offline access unavailable');
-   if(update){
-    update(state);
-    await storage(id,await seal(key,state));
-   }
+   // An older still-open tab can write mixed data while preserving an unknown
+   // privacyVersion property. Sanitize every read and before every encrypted
+   // write; do not trust that version alone and never render unsanitized data.
+   const entryState=JSON.stringify(state);
+   migrateVault(state);
+   update?.(state);
+   migrateVault(state);
+   if(update||JSON.stringify(state)!==entryState)await storage(id,await seal(key,state));
    if(!valid())throw Error('Offline access expired');
    return state;
   });

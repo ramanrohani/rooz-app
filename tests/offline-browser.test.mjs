@@ -15,7 +15,7 @@ const {sql,db}=database();
 let browser,server;
 try{
  await buildOffline();
- await build({stdin:{contents:"export * from './lib/multiuser-data';export * from './lib/multiuser-auth';export * from './lib/offline-key';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',outfile:dir+'/server.mjs'});
+ await build({stdin:{contents:"export * from './lib/multiuser-data';export * from './lib/multiuser-auth';export * from './lib/offline-key'; export * from './lib/multiuser-goals';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',outfile:dir+'/server.mjs'});
  const api=await import(pathToFileURL(dir+'/server.mjs'));
  const env={DB:db,APP_ENV:'staging',ROOZ_RELEASE_SHA:'a'.repeat(40)};
  for(const id of ['a','b']){
@@ -45,12 +45,12 @@ try{
    if(path==='/offline-app.html'&&api.needsDevice(req.headers.cookie||''))res.setHeader('Set-Cookie',api.localCookie(new Response(),true).headers.get('Set-Cookie'));
    res.end(readFileSync('public'+path));return;
   }
-  if(!['/api/calendar','/api/offline-key'].includes(path)){res.writeHead(404);res.end('{}');return}
+  if(!['/api/calendar','/api/offline-key','/api/goals'].includes(path)){res.writeHead(404);res.end('{}');return}
   let body='';
   for await(const chunk of req)body+=chunk;
   const cookie=(req.headers.cookie||'')+'; '+api.sessionCookie+'='+account.repeat(64);
   const request=new Request(url,{method:req.method,headers:{...req.headers,cookie},body:body||undefined});
-  const response=await (path==='/api/calendar'?api.dataRequest:api.offlineKey)(request,env);
+  const response=await (path==='/api/calendar'?api.dataRequest:path==='/api/goals'?api.goalsRequest:api.offlineKey)(request,env);
   if(path==='/api/calendar'&&body){
    posts.push(JSON.parse(body));
    if(drop&&response.ok){drop=false;res.writeHead(200,{'Content-Type':'application/json','Content-Length':'180'});res.write('{');setTimeout(()=>res.destroy(),30);return}
@@ -198,6 +198,90 @@ try{
  await restricted.getByText('Local task',{exact:true}).waitFor();
  await restricted.getByText(/ذخیره روی دستگاه در دسترس نیست/).waitFor();
  await restricted.close();
+ // Seed authorized online data in the test DB plus a legacy encrypted
+ // snapshot from a previously cached shell. No real or remote accounts.
+ sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple'); INSERT INTO mu_members VALUES('a','pair','couple'),('b','pair','couple')");
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date());
+ const fixtureEvent=sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'events',?,?)");
+ for(const [id,scope,owner,title,shared] of [['own-private','a','a','Own offline calendar',0],['partner-online','b','b','Partner authorized calendar',0],['own-shared','pair','a','Shared calendar only',1]]){
+  fixtureEvent.run(id,scope,owner,JSON.stringify({title,date:today,start:'09:00',end:'10:00',category:'personal',color:'#baa6da',notes:'',visibility:'details',shared,invitation_status:'accepted',repeat_rule:'none'}),Date.now());
+ }
+ const fixtureGoal=sql.prepare("INSERT INTO mu_goals(id,owner_id,space_id,title,target,start_date,deadline,period,session_minutes,mode,created_at,updated_at) VALUES(?,?,?,?,90,?,?,'daily',30,'manual',?,?)");
+ fixtureGoal.run('secret-shared-goal','a','pair','Couple goal online only',today,today,Date.now(),Date.now());
+ fixtureGoal.run('own-offline-goal','a','a','Own goal offline',today,today,Date.now(),Date.now());
+ const bottom=()=>page.locator('.bottom-nav');
+ const visibleEvent=(title)=>page.getByText(title,{exact:true}).filter({visible:true}).first();
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await bottom().getByRole('button',{name:'زمان ما',exact:true}).waitFor();
+ await bottom().getByRole('button',{name:'زمان ما',exact:true}).click();
+ await visibleEvent('Partner authorized calendar').waitFor();
+ await visibleEvent('Shared calendar only').waitFor();
+ await bottom().getByRole('button',{name:'هدف‌های من',exact:true}).click();
+ const ownGoal=page.locator('.goal-card').filter({hasText:'Own goal offline'});
+ const sharedGoal=page.locator('.goal-card').filter({hasText:'Couple goal online only'});
+ await sharedGoal.getByRole('button',{name:/شروع تمرکز/}).click();
+ await page.locator('.goal-timer').getByText('Couple goal online only').waitFor();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('rooz-goal-timer:a')),null);
+ await bottom().getByRole('button',{name:'زمان ما',exact:true}).click();
+ await offline(true);
+ await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
+ await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
+ await page.getByText('برای دیدن برنامه‌های مشترک و اطلاعات پارتنر به اینترنت وصل شو.',{exact:true}).waitFor();
+ await bottom().getByRole('button',{name:'روز من',exact:true}).click();
+ await visibleEvent('Own offline calendar').waitFor();
+ // A legacy shared focus timer can be stored on disk by the old shell; the
+ // new shell must not show it, and starting an own goal still works offline.
+ await page.evaluate(()=>localStorage.setItem('rooz-goal-timer:a',JSON.stringify({goal_id:'secret-shared-goal',elapsed:61000,started:null})));
+ await bottom().getByRole('button',{name:'هدف‌های من',exact:true}).click();
+ await ownGoal.waitFor();
+ await sharedGoal.waitFor({state:'hidden'});
+ await page.locator('.goal-timer').waitFor({state:'hidden'});
+ await ownGoal.getByRole('button',{name:/شروع تمرکز/}).click();
+ await page.locator('.goal-timer').getByText('Own goal offline').waitFor();
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rooz-goal-timer:a')).goal_id),'own-offline-goal');
+ const testVault=async mutate=>page.evaluate(async ({mutate,today})=>{
+  const enc=new TextEncoder(),dec=new TextDecoder();
+  function key(hex){return crypto.subtle.importKey('raw',Uint8Array.from(hex.match(/../g),v=>parseInt(v,16)),{name:'AES-GCM'},false,['encrypt','decrypt'])}
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('rooz-local');req.onsuccess=()=>resolve(req.result);req.onerror=reject});
+  function get(id){return new Promise((resolve,reject)=>{const req=db.transaction('vault').objectStore('vault').get(id);req.onsuccess=()=>resolve(req.result);req.onerror=reject})}
+  async function open(k,entry){return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv},k,entry.cipher)))}
+  const secret=document.cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith('__Host-rooz_local=')).split('=')[1];
+  const access=await open(await key(secret),await get('active'));
+  if(access.account!=='a')throw Error('Synthetic fixture account mismatch');
+  const id='calendar:a',k=await key(access.key),state=await open(k,await get(id));
+  if(mutate){
+   // Keep the current version marker to emulate an old tab unaware of it.
+   state.calendar.couple='legacy-pair';
+   state.calendar.members.push({id:'legacy-peer',name:'Legacy private partner name'});
+   state.calendar.events.push({id:'legacy-event',owner_id:'legacy-peer',title:'Legacy private partner event',date:today,shared:0});
+   state.calendar.tasks.push({id:'legacy-task',title:'Legacy shared task'});
+   state.queue.push({id:'legacy-edit',created:1,account:'a',space:'legacy-pair',record:'legacy-task',attempts:0,next:0,body:{action:'task_toggle',id:'legacy-task',done:true,title:'Legacy shared draft body'}});
+   const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(state)));
+   await new Promise((resolve,reject)=>{const tx=db.transaction('vault','readwrite');tx.objectStore('vault').put({iv,cipher},id);tx.oncomplete=resolve;tx.onerror=reject;});
+  }
+  db.close();
+  return {hasLegacy:JSON.stringify(state).includes('Legacy '),review:state.queue.some(op=>op.body.action==='review_only'),hasOwn:state.calendar.events.some(event=>event.title==='Own offline calendar')};
+ },{mutate,today});
+ await testVault(true);
+ await page.close();
+ page=await context.newPage();
+ await page.goto(origin);
+ await visibleEvent('Own offline calendar').waitFor();
+ assert.deepEqual(await testVault(false),{hasLegacy:false,review:true,hasOwn:true});
+ await board();
+ await page.getByLabel('کار شخصی جدید').fill('Personal across disconnect');
+ await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
+ await page.getByText('Personal across disconnect',{exact:true}).filter({visible:true}).first().waitFor();
+ const counterpart=new Request(origin+'/api/calendar',{method:'POST',headers:{Origin:origin,Cookie:api.sessionCookie+'='+'b'.repeat(64)},body:JSON.stringify({action:'disconnect',confirm:true,account:'b',space:'pair'})});
+ assert.equal((await api.dataRequest(counterpart,env)).status,200);
+ await offline(false);
+ await waitFor(()=>records('personal_tasks').some(row=>JSON.parse(row.body).title==='Personal across disconnect'));
+ assert.ok(posts.some(body=>body.title==='Personal across disconnect'&&body.account==='a'&&body.space===null));
+ assert.ok(posts.every(body=>body.id!=='legacy-task'&&body.space!=='legacy-pair'));
+ await bottom().getByRole('button',{name:'زمان من',exact:true}).click();
+ await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
+ await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
+
  await board();
  await offline(true);
  await page.evaluate(()=>{
@@ -210,9 +294,9 @@ try{
  await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
  await page.getByText(/روی دستگاه ذخیره نشد/).waitFor();
  assert.equal(await page.getByLabel('کار شخصی جدید').inputValue(),'Keep this draft');
- assert.equal(records('personal_tasks').length,1);
+ assert.equal(records('personal_tasks').length,2);
  assert.deepEqual(errors,[]);
- console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry and account isolation');
+ console.log('PASS offline shell, encrypted restart, edits, dependent toggle, lost response, reminder projection, two tabs, repeated reconnects, expiry account isolation, legacy-vault privacy scrub, online-only shared goal focus and personal replay across disconnect');
 }finally{
  await browser?.close();
  server?.close();
