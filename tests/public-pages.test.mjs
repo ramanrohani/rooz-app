@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {publicPage} from '../lib/public-pages.ts';
 
+function anchorDestinations(html){
+ return new Set(Array.from(html.matchAll(/<a\s+href="([^"]+)"/g),match=>match[1]));
+}
+
 test('staging public pages and language navigation',async()=>{
  for(const path of ['/','/privacy','/terms','/support','/data-deletion']){
   for(const lang of ['fa','en']){
@@ -52,7 +56,7 @@ test('privacy disclosures match actual Google OAuth, offline, cookie, analytics 
   const scopes=new Set(Array.from(html.matchAll(/<code>([^<]+)<\/code>/g),match=>match[1]));
   assert.ok(scopes.has('https://www.googleapis.com/auth/calendar.calendarlist.readonly'));
   assert.ok(scopes.has('https://www.googleapis.com/auth/calendar.events'));
-  const destinations=new Set(Array.from(html.matchAll(/<a\s+href="([^"]+)"/g),match=>match[1]));
+  const destinations=anchorDestinations(html);
   assert.ok(destinations.has('https://developers.google.com/terms/api-services-user-data-policy'));
   assert.ok(destinations.has('https://myaccount.google.com/permissions'));
   assert.ok(html.includes('Limited Use'));
@@ -94,7 +98,7 @@ test('bilingual legal pages distinguish Google data, retained copies, rights and
     assert.ok(privacy.includes(heading),heading);
   }
   assert.ok(privacy.includes('ETag'));
-  assert.ok(privacy.includes('https://myaccount.google.com/permissions'));
+  assert.ok(anchorDestinations(privacy).has('https://myaccount.google.com/permissions'));
   assert.ok(privacy.includes('Limited Use'));
   const terms=await get('/terms');
   for(const heading of lang==='fa'?['استفاده مجاز و ممنوع','مالکیت نرم‌افزار و محتوای کاربر','تصمیم‌های باز پیش از انتشار عمومی']:['Acceptable use','Software and user content','Open decisions before public launch'])assert.ok(terms.includes(heading),heading);
