@@ -1,10 +1,17 @@
 import {appOrigin,type MultiEnv} from './multiuser-auth';
 
-export const types=['general','individual','scheduled','feature','maintenance','welcome','suggestion','seasonal'] as const;
+export const types=['general','individual','scheduled','feature','maintenance','welcome','suggestion','seasonal','date_marks'] as const;
 type Audience='all'|'selected'|'solo'|'couple'|'recent'|'fa'|'en';
 type Translation={title:string;message:string};
+export type DayMark={date:string;kind:'holiday'|'occasion'};
+export const markLimit=24;
+// Calendar days are local labels, never instants, even when a message is scheduled abroad.
+export function validMarkDate(value:unknown):value is string{
+ return typeof value==='string'&&/^(?:19|20|21)\d{2}-\d{2}-\d{2}$/.test(value)&&
+  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+}
 export type CampaignContent={type:typeof types[number];fa:Translation;en:Translation;audience:Audience;users:string[];channels:('inApp'|'push'|'telegram')[];
- action:string;image?:string;timezone:string;event?:{date:string;start:string;end:string;allDay:boolean;color:string;reminder:number;location:string}};
+ action:string;image?:string;timezone:string;marks?:DayMark[];event?:{date:string;start:string;end:string;allDay:boolean;color:string;reminder:number;location:string}};
 const text=(v:unknown,max:number)=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x08\x0B-\x1F]/.test(v);
 const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const id=/^[\w-]{1,128}$/;
@@ -19,6 +26,14 @@ export function campaignContent(raw:unknown):CampaignContent|null{
  if(v.image!==undefined&&!['','/icons/icon-512.png'].includes(v.image))return null;
  if(!['','/?page=calendar','/?page=board','/?page=settings','/?page=goals'].includes(v.action)||!text(v.timezone,64))return null;
  try{new Intl.DateTimeFormat('en',{timeZone:v.timezone})}catch{return null}
+ let marks:DayMark[]|undefined;
+ if(v.type==='date_marks'){
+  if(v.channels.length!==1||v.channels[0]!=='inApp'||v.action||v.event!==undefined||
+   !Array.isArray(v.marks)||!v.marks.length||v.marks.length>markLimit||
+   v.marks.some(m=>!m||!validMarkDate(m.date)||!['holiday','occasion'].includes(m.kind))||
+   new Set(v.marks.map(m=>m.date)).size!==v.marks.length)return null;
+  marks=v.marks.map(({date,kind})=>({date,kind})).sort((a,b)=>a.date.localeCompare(b.date));
+ }else if(v.marks!==undefined)return null;
  let event:CampaignContent['event'];
  if(v.type==='suggestion'){
   const e=v.event;
@@ -29,10 +44,10 @@ export function campaignContent(raw:unknown):CampaignContent|null{
   event={date:e.date,start:e.allDay?'00:00':e.start,end:e.allDay?'23:59':e.end,allDay:e.allDay,color:e.color.toLowerCase(),reminder:e.reminder,location:e.location};
  }
  return {type:v.type,fa:{title:v.fa.title.trim(),message:v.fa.message.trim()},en:{title:v.en.title.trim(),message:v.en.message.trim()},
-  audience:v.audience,users:v.audience==='selected'?[...new Set(v.users)]:[],channels:[...new Set(v.channels)],action:v.action,image:v.image||'',timezone:v.timezone,...(event?{event}:{})};
+  audience:v.audience,users:v.audience==='selected'?[...new Set(v.users)]:[],channels:[...new Set(v.channels)],action:v.action,image:v.image||'',timezone:v.timezone,...(marks?{marks}:{}),...(event?{event}:{})};
 }
 
-export const campaignCategory=(c:CampaignContent)=>c.type==='suggestion'?'suggestions':'announcements';
+export const campaignCategory=(c:CampaignContent)=>c.type==='suggestion'||c.type==='date_marks'?'suggestions':'announcements';
 export function audienceFilter(c:CampaignContent,now:number){
  const filter={
   all:{sql:'1',args:[]},selected:{sql:'u.id IN (SELECT value FROM json_each(?))',args:[JSON.stringify(c.users)]},

@@ -13,6 +13,7 @@ import {telegramChatAllowed} from '../lib/admin/users';
 import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
+import {publicCalendar} from '../lib/public-calendar';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
 import {stagingHealth} from '../lib/staging-health';
 import {monitorStagingJob,recordStagingFailure} from '../lib/staging-monitoring';
@@ -94,6 +95,7 @@ const worker = {
       if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
       if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
       if(path==='/welcome-preview.js')return new Response('',{status:410});
+      if(['/calendar','/calendar/1405','/calendar/1406','/sitemap.xml'].includes(path))return publicCalendar(request,multi);
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
       if(path==='/account/deletion'&&request.method==='GET')return deletionStatusPage();

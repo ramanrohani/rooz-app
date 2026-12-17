@@ -3,8 +3,8 @@ import policyCopy from './public-policy-copy.json' with {type:'json'};
 
 type Language='fa'|'en';
 type Page='/'|'/privacy'|'/terms'|'/support'|'/data-deletion';
-const links:Page[]=['/privacy','/terms','/support','/data-deletion'];
-const labels={fa:['حریم خصوصی','شرایط استفاده','پشتیبانی','حذف داده'],en:['Privacy','Terms','Support','Data deletion']};
+const links:(Page|'/calendar')[]=['/privacy','/terms','/support','/data-deletion','/calendar'];
+const labels={fa:['حریم خصوصی','شرایط استفاده','پشتیبانی','حذف داده','تقویم فارسی'],en:['Privacy','Terms','Support','Data deletion','Persian calendar']};
 const escape=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const item=(title:string,body:string)=>`<section class="policy-item"><h2>${title}</h2><p>${body}</p></section>`;
 const deletionGuide={
