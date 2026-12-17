@@ -131,6 +131,13 @@ test('Guest footer to Persian calendar, no JS, RTL controls, keyboard selection 
       await fits();
       assert.match(await page.locator('main').innerText(),/۵ اسفند ۱۴۰۵/);
       await capture('year-search');
+      const plainSearch = 'یادداشت < کوچک > & "نمونه"';
+      await page.getByRole('searchbox').fill(plainSearch);
+      await page.getByRole('searchbox').press('Enter');
+      await page.waitForURL(url=>url.searchParams.get('q')===plainSearch);
+      assert.equal(await page.getByRole('searchbox').inputValue(),plainSearch);
+      assert.equal(await page.locator('script').count(),0);
+
       await page.goto(env.APP_ORIGIN+'/calendar?date=2026-03-21');
       await fits();
       assert.equal(await page.locator('.cta a').getAttribute('href'),'/account?mode=register');

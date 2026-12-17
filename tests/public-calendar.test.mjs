@@ -54,7 +54,8 @@ test('HTML is server-rendered, independent of sessions and never indexed on stag
     assert.equal(await get(path,{headers:{Cookie:'test=do-not-use'}}).text(),page);
     assert.match(page,/<html lang="fa" dir="rtl">/);
     assert.match(page,/<meta name="robots" content="noindex,nofollow">/);
-    assert.doesNotMatch(page,/<script|rel="canonical"|do-not-use/);
+    assert.equal(page.includes('<script'),false);
+    assert.doesNotMatch(page,/rel="canonical"|do-not-use/);
     assert.equal(response.headers.get('x-robots-tag'),'noindex, nofollow');
     assert.equal(response.headers.get('access-control-allow-origin'),null);
     assert.equal(response.headers.get('set-cookie'),null);
@@ -86,7 +87,11 @@ test('Bad dates, duplicate keys and untrusted filters stay out of the HTML',asyn
     assert.equal(get(path).status,400);
     assert.equal(get(path,{method:'HEAD'}).body,null);
   }
-  assert.doesNotMatch(await html('/calendar/1405?q=%22%3E%3Cscript%3E'),/<script>/);
+  const search = 'یادداشت < کوچک > & "نمونه"';
+  const page = await html('/calendar/1405?'+new URLSearchParams({q:search}));
+  assert.ok(page.includes('value="یادداشت &lt; کوچک &gt; &amp; &quot;نمونه&quot;"'));
+  assert.equal(page.includes(search),false);
+  assert.equal(page.includes('<script'),false);
 });
 
 test('Holiday and nonholiday records are distinct, with searchable Persian aliases',async()=>{
