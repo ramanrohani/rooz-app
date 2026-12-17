@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {importTestBundle} from './helpers/coverage.mjs';
 
-const {publicCalendar,entriesFor,publicWorldTitles,holidays,officialObservances,worldDays,officialHolidayComponents,holidayTraditions,observanceTraditions} = await importTestBundle(`
+const {publicCalendar,entriesFor,publicWorldTitles,holidays,officialObservances,worldDays,officialHolidayComponents,holidayTraditions,observanceTraditions,observanceAliases,observanceSections} = await importTestBundle(`
   export * from './lib/public-calendar';
   export * from './lib/public-calendar-year';
   export * from './lib/public-calendar-observances';
@@ -16,6 +17,25 @@ const when = '2026-12-17T08:00Z';
 const get = (path,options={},time=when) =>
   publicCalendar(new Request(env.APP_ORIGIN+path,options),env,new Date(time));
 const html = path=>get(path).text();
+
+test('normalized catalogs preserve the approved 1405–1406 calendar and every citation and alias',()=>{
+  // Snapshot the exported records from the reviewed edition, not implementation IDs.
+  // New editions should update this fingerprint only after their sources are reviewed.
+  const fingerprint=data=>{
+    const sorted=Object.fromEntries(Object.keys(data).sort().map(key=>[key,data[key]]));
+    return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+  };
+  assert.equal(Object.keys(worldDays).length,371);
+  assert.equal(Object.values(worldDays).flat().length,480);
+  assert.equal(new Set(Object.values(worldDays).flat()).size,241);
+  assert.equal(fingerprint(worldDays),'ca2a2ae91f996fb30cd564d3c35d184780eb0c9aadf2d54b06010d4f1c697e88');
+  assert.equal(fingerprint(officialObservances),'e0c43a35bf0748feb05941ff24b32b85cf6adb0f11d0060cd2c7d54ec063acab');
+  assert.equal(fingerprint(officialHolidayComponents),'8783b77cb080811a1ab92e82498fc2d4cef1daf8fd798c4880d1f60a1e4372ca');
+  assert.equal(fingerprint(observanceAliases),'353fe073523f131edaa36802aa031e49543f644d81e9aeb8ae31d712c72a0322');
+  assert.equal(fingerprint(observanceSections),'2578954a0b92dcd8c41dc2f4f2099bc0888b11b944ad3d90609dbb08b8ccdd04');
+  assert.equal(fingerprint(observanceTraditions),'be87ac1381e97dc05d99f715b653e1ef46f42110391df592f066873b83d78595');
+  assert.equal(fingerprint(holidayTraditions),'5a7162b6ac00140cf4e118c2b7412e214fbd3a7d4065df62566c3a467545dce7');
+});
 
 test('Worker calendar routes are public only after the existing environment and maintenance guards',()=>{
   const worker = readFileSync('worker/index.ts','utf8');
