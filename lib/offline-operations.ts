@@ -11,20 +11,46 @@ type Body={
 };
 export type Operation={
  id:string;account:string;space:string|null;record:string;body:Body;
- created:number;attempts:number;next:number;conflict?:boolean;
+ created:number;attempts:number;next:number;conflict?:boolean;personal?:true;reviewOnly?:true;
 };
+export function personalOfflineEvent(event:Event,account:string){
+ return event.owner_id===account&&(event.offline_personal??event.shared===0)&&!event.external_source;
+}
 export function snapshot(data:Data):Data{
- const {me,couple,members,events,personal_tasks,tasks,goal_sessions,preferences,features,
+ const {me,members,events,personal_tasks,goal_sessions,preferences,features,
   usageMode,syncedAt,notificationsEnabled,defaultReminderMinutes,offlineRevision}=data;
- return {me,couple,members,events:events.filter(e=>!e.external_source),personal_tasks,tasks,
-  goal_sessions,preferences,features,usageMode,syncedAt,notificationsEnabled,defaultReminderMinutes,
+ return {me,couple:null,members:members.filter(member=>member.id===me),events:events.filter(event=>personalOfflineEvent(event,me)),personal_tasks,tasks:[],
+  goal_sessions:goal_sessions?.filter(row=>row.owner_id===me&&row.shared===0),
+  preferences,features,usageMode,syncedAt,notificationsEnabled,defaultReminderMinutes,
   offlineRevision,comments:[],milestones:[]};
 }
-export function goalSnapshot({goals,sessions,progress}:Payload):Payload{
- return {goals,sessions,progress:progress.map(({id,goal_id,amount,occurred_at})=>({id,goal_id,amount,occurred_at})),
+export function goalSnapshot({goals,sessions,progress}:Payload,account:string,couple:string|null):Payload{
+ const personal=goals.filter(goal=>goal.owner_id===account&&!!goal.space_id&&goal.space_id!==couple);
+ const ids=new Set(personal.map(goal=>goal.id));
+ return {goals:personal,sessions:sessions.filter(row=>ids.has(row.goal_id)),
+  progress:progress.filter(row=>ids.has(row.goal_id)).map(({id,goal_id,amount,occurred_at})=>({id,goal_id,amount,occurred_at})),
   suggestions:[],impossible:[],conflicts:[]};
 }
-
+export const localPrivacyVersion=2;
+export function migrateVault(state:Vault){
+ const calendar=state.calendar,account=calendar.me;
+ const saved=snapshot(calendar);
+ if(state.goals)state.goals=goalSnapshot(state.goals,account,calendar.couple??null);
+ const personalEvents=new Set(saved.events.filter(event=>!event.google_sync).map(event=>event.id));
+ const personalGoals=new Set(state.goals?.goals.map(goal=>goal.id));
+ state.queue=state.queue.filter(op=>op.account===account).map(op=>{
+  const {action,event,requestId}=op.body;
+  if(op.reviewOnly)return op;
+  const safe=op.personal||action.startsWith('personal_')||
+    action==='progress'&&personalGoals.has(op.record)||
+    (action==='save'&&!event?.shared&&!event?.google_sync&&(!!requestId||personalEvents.has(op.record)))||
+    (action==='delete'&&personalEvents.has(op.record));
+  // Previously queued shared edits stay encrypted as a generic review item.
+  return safe?{...op,space:null,personal:true}:{...op,conflict:true,reviewOnly:true};
+ });
+ state.calendar=saved;
+ state.privacyVersion=localPrivacyVersion;
+}
 async function recordId(account:string,kind:string,id:string){
  // Keep in lockstep with requestRecordId on the server (including reminder keys).
  const bytes=new TextEncoder().encode(JSON.stringify([account,kind,id]));
@@ -32,18 +58,19 @@ async function recordId(account:string,kind:string,id:string){
  return [hash.slice(0,8),hash.slice(8,12),'8'+hash.slice(13,16),'a'+hash.slice(17,20),hash.slice(20,32)].join('-');
 }
 
-export async function operation(data:Data,input:Record<string,unknown>,key?:string):Promise<Operation|undefined>{
+export async function operation(data:Data,input:Record<string,unknown>,key?:string,personalGoal=false):Promise<Operation|undefined>{
  const body={...input} as Body;
  if(input.suggestion||input.reschedule_goal_sessions)return;
  const action=body.action;
- if(!['save','delete','personal_save','personal_delete','personal_toggle','task_toggle','progress'].includes(action))return;
+ if(!['save','delete','personal_save','personal_delete','personal_toggle','progress'].includes(action))return;
  const event=body.event;
  if(action==='save'||action==='delete'){
   const current=data.events.find(row=>row.id===(event?.id||body.id));
   if(event?.shared||event?.google_sync||current?.shared||current?.external_source||current?.google_sync)return;
-  if(current&&current.owner_id!==data.me)return;
+  if(current&&!personalOfflineEvent(current,data.me))return;
+  if(!current&&(action==='delete'||event?.id))return;
  }
- if(action==='task_toggle'&&!data.couple)return;
+ if(action==='progress'&&!personalGoal)return;
  const id=body.entry_id||key||crypto.randomUUID();
  let record=body.goal_id||event?.id||body.id;
  if(!record){
@@ -51,7 +78,7 @@ export async function operation(data:Data,input:Record<string,unknown>,key?:stri
   record=await recordId(data.me,action==='save'?'events':'personal_tasks',id);
   body.requestId=id;
  }
- return {id,record,body,account:data.me,space:data.couple??null,created:Date.now(),attempts:0,next:0};
+ return {id,record,body,account:data.me,space:null,personal:true,created:Date.now(),attempts:0,next:0};
 }
 
 function personal(op:Operation,calendar:Data){
@@ -83,25 +110,20 @@ function apply(op:Operation,state:Vault){
    break;
   }
   case 'save':{
-   const event={...body.event!,id:record,revision:(body.event?.revision||0)+1,owner_id:op.account,shared:0,invitation_status:'none'};
+   const event={...body.event!,id:record,revision:(body.event?.revision||0)+1,owner_id:op.account,offline_personal:true,shared:0,invitation_status:'none'};
    calendar.events=[event,...calendar.events.filter(e=>e.id!==record)];
    break;
   }
   case 'delete':calendar.events=calendar.events.filter(e=>e.id!==record);break;
-  case 'task_toggle':{
-   const task=calendar.tasks.find(t=>t.id===record);
-   if(task){task.done=Number(body.done);task.revision++}
-   break;
-  }
   default:personal(op,calendar);
  }
 }
 
 export function check(calendar:Data,op:Operation){
  const {body,record}=op;
- if(op.account!==calendar.me||op.space!==(calendar.couple??null))return 'conflict';
+ if(op.account!==calendar.me||!op.personal||op.reviewOnly||body.action==='task_toggle')return 'conflict';
  if(body.action==='progress')return 'send';
- const rows=body.action==='task_toggle'?calendar.tasks:body.action.startsWith('personal_')?calendar.personal_tasks:calendar.events;
+ const rows=body.action.startsWith('personal_')?calendar.personal_tasks:calendar.events;
  const existing=rows.find(row=>row.id===record);
  if(body.requestId)return existing?'received':'send';
  if(!existing)return body.action.endsWith('delete')?'received':'conflict';

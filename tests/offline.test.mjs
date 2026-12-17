@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {importTestBundle} from './helpers/coverage.mjs';
 
-const {operation,check,project,acknowledge,enqueue,snapshot,head,delay,retry,localCookie,offlineKey,needsDevice,requestRecordId}=await importTestBundle(`
+const {operation,check,project,acknowledge,enqueue,snapshot,migrateVault,head,delay,retry,localCookie,offlineKey,needsDevice,requestRecordId}=await importTestBundle(`
  export * from './lib/offline-operations';
  export * from './lib/offline-sync';
  export * from './lib/offline-key';
@@ -10,7 +10,7 @@ const {operation,check,project,acknowledge,enqueue,snapshot,head,delay,retry,loc
 `);
 function calendar(){
  return {me:'one',couple:'pair',members:[],personal_tasks:[],
-  tasks:[{id:'shared',done:0,revision:3}],events:[{id:'event',title:'Original',owner_id:'one',revision:5}]};
+  tasks:[{id:'shared',done:0,revision:3}],events:[{id:'event',title:'Original',owner_id:'one',shared:0,revision:5}]};
 }
 test('edit and delete use the observed version, never resurrect a missing event',async()=>{
  const data=calendar();
@@ -32,15 +32,34 @@ test('edit and delete use the observed version, never resurrect a missing event'
  assert.equal(check(data,remove),'received');
  assert.deepEqual(project(state).calendar.events,[]);
 });
-test('completion by both partners is safe, changed membership never is',async()=>{
+test('legacy mixed vault becomes a personal-only view before replay; no shared change is silently retried',async()=>{
  const data=calendar();
- const op=await operation(data,{action:'task_toggle',id:'shared',done:true,revision:3});
- assert.equal(check(data,op),'send');
- data.tasks[0]={id:'shared',revision:4,done:1};
- assert.equal(check(data,op),'received');
- assert.equal(check({...data,couple:null},op),'conflict');
- assert.equal(check({...data,couple:'new'},op),'conflict');
- assert.equal(check({...data,me:'two'},op),'conflict');
+ data.members=[{id:'one',name:'Own profile'},{id:'two',name:'Partner profile'}];
+ data.events.push({id:'shared-event',owner_id:'one',title:'My shared event',shared:1},
+  {id:'busy',owner_id:'two',title:'Busy',shared:0},{id:'other',owner_id:'two',title:'Partner event',shared:0});
+ data.goal_sessions=[{id:'private-session',owner_id:'one',shared:0},{id:'shared-session',owner_id:'one',shared:1},{id:'partner-session',owner_id:'two',shared:0}];
+ const task={id:'legacy-toggle',record:'shared',account:'one',space:'pair',body:{action:'task_toggle',id:'shared',done:true,revision:3},attempts:0,next:0};
+ const edit=await operation(data,{action:'save',event:{...data.events[0],title:'Pending own edit'}});
+ const state={calendar:data,queue:[task,{...edit,personal:undefined,space:'pair'}],generation:0,
+  goals:{goals:[{id:'mine',owner_id:'one',space_id:'solo'},{id:'shared-goal',owner_id:'one',space_id:'pair'},{id:'partner-goal',owner_id:'two',space_id:'pair'}],
+   sessions:[{goal_id:'mine'},{goal_id:'shared-goal'}],progress:[{goal_id:'mine'},{goal_id:'partner-goal'}],suggestions:[]}};
+ migrateVault(state);
+ assert.equal(state.privacyVersion,2);
+ assert.equal(state.calendar.couple,null);
+ assert.deepEqual(state.calendar.members.map(row=>row.id),['one']);
+ assert.deepEqual(state.calendar.events.map(row=>row.id),['event']);
+ assert.deepEqual(state.calendar.goal_sessions.map(row=>row.id),['private-session']);
+ assert.deepEqual(state.calendar.tasks,[]);
+ assert.deepEqual(state.goals.goals.map(row=>row.id),['mine']);
+ assert.deepEqual(state.goals.sessions.map(row=>row.goal_id),['mine']);
+ assert.deepEqual(state.goals.progress.map(row=>row.goal_id),['mine']);
+ assert.equal(state.queue[0].reviewOnly,true);
+ assert.equal(check(state.calendar,state.queue[0]),'conflict');
+ assert.equal((await operation(data,task.body)),undefined);
+ assert.equal(head(state.queue).id,edit.id);
+ assert.equal(check({...state.calendar,couple:'new'},state.queue[1]),'send');
+ assert.equal(check({...state.calendar,me:'two'},state.queue[1]),'conflict');
+ assert.equal(project(state).calendar.events[0].title,'Pending own edit');
 });
 test('server and offline IDs match and acknowledgement preserves dependent edits',async()=>{
  const data=calendar();
@@ -65,8 +84,8 @@ test('duplicate goal entries and retries are bounded',async()=>{
  const data=calendar();
  const state={calendar:data,queue:[],goals:{goals:[{id:'g',completed:0}],progress:[]}};
  const body={action:'progress',entry_id:'once',goal_id:'g',revision:2,amount:4};
- enqueue(state,await operation(data,body));
- enqueue(state,await operation(data,body));
+ enqueue(state,await operation(data,body,undefined,true));
+ enqueue(state,await operation(data,body,undefined,true));
  assert.equal(project(state).goals.goals[0].completed,4);
  assert.equal(state.queue.length,1);
  state.queue[0].attempts=6;

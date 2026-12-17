@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './helpers/d1.mjs';
 import {importTestBundle} from './helpers/coverage.mjs';
-const {notificationsRequest,runNoticeSchedule,digest,defaultPreferences,quietAt}=await importTestBundle("export * from './lib/notifications';export * from './lib/notice-schedule';export {digest} from './lib/multiuser-auth'");
+const {notificationsRequest,runNoticeSchedule,digest,defaultPreferences,quietAt,telegramNoticePolicy}=await importTestBundle("export * from './lib/notifications';export * from './lib/notice-schedule';export {digest} from './lib/multiuser-auth'");
 test('staging reminder projection and inbox isolate users, reject stale writes and deduplicate repeated jobs',async t=>{
  const {db,sql}=database();t.after(()=>sql.close());
  const env={DB:db,APP_ORIGIN:'https://synthetic.invalid',NOTIFICATIONS_ENABLED:'true'};
@@ -15,12 +15,21 @@ test('staging reminder projection and inbox isolate users, reject stale writes a
  sql.prepare('INSERT INTO mu_sessions VALUES(?,?,?)').run(await digest(token),'a',now+60000);
  const req=(body,account='a',origin=env.APP_ORIGIN)=>new Request(env.APP_ORIGIN+'/api/notifications',{method:body?'POST':'GET',headers:{Cookie:'__Host-rooz_staging='+token,Origin:origin,'X-Rooz-Account':account},body:body&&JSON.stringify(body)});
  const read=async()=>await (await notificationsRequest(req(),env)).json();
+ const legacy={...defaultPreferences,inApp:false,push:false,telegram:false,categories:['tasks'],quietStart:'23:00',quietEnd:'06:00'};
+ const inboxEnv={DB:db,APP_ORIGIN:env.APP_ORIGIN};
+ assert.equal((await (await notificationsRequest(req(),inboxEnv)).json()).preferences.inApp,true);
+ sql.prepare("INSERT INTO mu_notice_preferences(user_id,settings) VALUES('a',?)").run(JSON.stringify(legacy));
  const body={title:'private',remind_at:new Date(now).toISOString(),reminder_count:1,done:false};
  sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('task','a','a','personal_tasks',?,?)").run(JSON.stringify(body),now);
  await runNoticeSchedule(env,now);
  await runNoticeSchedule(env,now);
  const item=(await read()).history[0];assert.equal((await read()).unread,1);
  assert.ok(!JSON.stringify(item).includes('private'));
+ const inbox=await (await notificationsRequest(req(),inboxEnv)).json();
+ assert.equal(inbox.unread,1);
+ assert.deepEqual(inbox.preferences,{...legacy,inApp:true});
+ assert.equal((await notificationsRequest(req({action:'preferences',preferences:legacy}),inboxEnv)).status,200);
+ assert.deepEqual(JSON.parse(sql.prepare("SELECT settings FROM mu_notice_preferences WHERE user_id='a'").get().settings),{...legacy,inApp:true});
  assert.equal((await notificationsRequest(req({action:'clear'},'b'),env)).status,409);
  assert.equal((await notificationsRequest(req({action:'clear'},'a','https://other.invalid'),env)).status,403);
  await notificationsRequest(req({action:'read',id:item.id}),env);
@@ -90,4 +99,29 @@ test('fresh partner invitations stop appearing after disconnect and opt-in diges
  sql.exec("DELETE FROM mu_members WHERE user_id='two'");
  const response=await notificationsRequest(req,env);
  assert.ok(!(await response.json()).history.some(n=>n.category==='couple'||n.category==='cycle'));
+});
+
+test('Telegram eligibility and sensitive-preview defaults do not depend on unified notifications being enabled',async t=>{
+ const {db,sql}=database();t.after(()=>sql.close());
+ const env={DB:db};
+ const now=Date.parse('2026-04-30T10:00:00Z');
+ const insert=sql.prepare("INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,'fixture',?)");
+ for(const [id,verified] of [['eligible',1],['paused',1],['pending',0],['requesting-deletion',1]])insert.run(id,id+'@synthetic.invalid',id,verified);
+ sql.exec("UPDATE ops_user_state SET suspended=1 WHERE user_id='paused'");
+ sql.prepare("INSERT INTO mu_account_deletions(user_id,state,receipt_hash,deleted_at) VALUES('requesting-deletion','pending','synthetic-receipt',?)").run(now);
+ for(const enabled of ['false','true']){
+  env.NOTIFICATIONS_ENABLED=enabled;
+  assert.deepEqual(await telegramNoticePolicy(env,'eligible','cycle',now),{allow:true,preview:false});
+  for(const user of ['paused','pending','requesting-deletion','unknown']){
+   assert.deepEqual(await telegramNoticePolicy(env,user,'cycle',now),{allow:false,preview:false});
+  }
+  assert.deepEqual(await telegramNoticePolicy({...env,DELETION_ACCESS_GUARD:async()=>true},'eligible','cycle',now),{allow:false,preview:false});
+ }
+ const write=sql.prepare("INSERT INTO mu_notice_preferences(user_id,settings) VALUES('eligible',?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings");
+ const optedIn={...defaultPreferences,categories:['cycle'],sensitivePreview:true};
+ write.run(JSON.stringify(optedIn));
+ assert.deepEqual(await telegramNoticePolicy({...env,NOTIFICATIONS_ENABLED:'false'},'eligible','cycle',now),{allow:true,preview:false});
+ assert.deepEqual(await telegramNoticePolicy(env,'eligible','cycle',now),{allow:true,preview:true});
+ write.run(JSON.stringify({...optedIn,telegram:false}));
+ assert.deepEqual(await telegramNoticePolicy(env,'eligible','cycle',now),{allow:false,preview:false});
 });

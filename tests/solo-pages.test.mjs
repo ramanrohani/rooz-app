@@ -21,7 +21,9 @@ try{
    React.useState=initial=>{const n=index++;return originalState(n===16?data:n===19?false:n===22?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
-   assert.equal((bottom.match(/<button /g)||[]).length,cycleEligible?6:5);
+   const rapidAdd=(bottom.match(/<button [^>]*class="fab"[^>]*aria-label="رویداد جدید"/g)||[]).length;
+   assert.equal(rapidAdd,Number(page==='today'||page==='calendar'||(page==='partner'&&!couple)));
+   assert.equal((bottom.match(/<button /g)||[]).length-rapidAdd,cycleEligible?6:5);
    assert.equal(bottom.includes('هدف‌های من'),true);
    assert.equal(bottom.includes('چرخه من'),cycleEligible);
    assert.equal(bottom.includes('تنظیمات'),false);

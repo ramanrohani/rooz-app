@@ -47,7 +47,7 @@ export function audienceFilter(c:CampaignContent,now:number){
   AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id=u.id)
   AND (${filter.sql})
   AND (p.settings IS NULL OR EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value=?))
-  AND ((? AND COALESCE(json_extract(p.settings,'$.inApp'),1)=1) OR
+  AND (?=1 OR
        (? AND json_extract(p.settings,'$.push')=1 AND EXISTS(SELECT 1 FROM mu_push_devices d JOIN mu_sessions s ON s.hash=d.session_hash WHERE d.user_id=u.id AND s.expires>?)) OR
        (? AND json_extract(p.settings,'$.telegram')=1 AND EXISTS(SELECT 1 FROM mu_telegram t WHERE t.user_id=u.id AND t.chat_id IS NOT NULL)))`,
   args:[...filter.args,campaignCategory(c),Number(c.channels.includes('inApp')),Number(c.channels.includes('push')),now,Number(c.channels.includes('telegram'))]

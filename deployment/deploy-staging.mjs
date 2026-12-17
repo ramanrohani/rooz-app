@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {verifyWorkerMetadata} from './staging-worker-metadata.mjs';
-import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,assertTelegramReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,assertTelegramReadiness,checkRemoteTelegramUndoReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -28,8 +28,11 @@ for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'
 }
 console.log('Cloudflare Worker credential can read the expected rooz-staging secret names.');
 await verifyWorkerMetadata(workerEnv);
-const row=readRemoteReadiness({...workerEnv,CLOUDFLARE_API_TOKEN:d1Token});
+const readOnlyD1Env={...workerEnv,CLOUDFLARE_API_TOKEN:d1Token};
+const row=readRemoteReadiness(readOnlyD1Env);
 assertTelegramReadiness(row);
+checkRemoteTelegramUndoReadiness(readOnlyD1Env);
+console.log('Staging D1 migration 0022 receipt and four Telegram Undo triggers verified.');
 if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);
  else assertMigrationPending(row);

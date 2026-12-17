@@ -12,12 +12,22 @@ const names:Record<Notice['category'],[string,string]>={
  couple:['فعالیت مشترک','Couple activity'],anniversaries:['مناسبت','Special date'],cycle:['یادآوری خصوصی','Private reminder'],
  summaries:['خلاصه','Summary'],announcements:['اطلاعیه','Announcement'],suggestions:['پیشنهاد رویداد','Suggested event'],test:['اعلان آزمایشی','Test notification']
 };
+function validTimeZone(zone:string){
+ if(!zone||zone.length>64)return false;
+ try{new Intl.DateTimeFormat('en',{timeZone:zone});return true}catch{return false}
+}
+function timeZones(){
+ return ['UTC',...(Intl.supportedValuesOf?.('timeZone')||['Europe/London','Europe/Berlin','America/Toronto','America/Vancouver','Asia/Dubai','Asia/Istanbul'])];
+}
+
 export default function NotificationCenter({account,navigate,children}:{account:string;navigate:(page:string,source?:string|null)=>void;children?:ReactNode}){
  const en=typeof document!=='undefined'&&document.documentElement.lang.startsWith('en');
  const t=(fa:string,eng:string)=>en?eng:fa,locale=en?'en':'fa';
  const [inbox,setInbox]=useState<Inbox|null>(null),[open,setOpen]=useState(false),[settings,setSettings]=useState(false);
  const [pending,setPending]=useState(false),[error,setError]=useState(false),[clear,setClear]=useState(false);
  const [editing,setEditing]=useState<NoticePreferences|null>(null);
+ const [timezoneError,setTimezoneError]=useState(false);
+ const timezoneInput=useRef<HTMLInputElement>(null);
  const channel=useRef<BroadcastChannel|null>(null),sequence=useRef(0),dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement>(null);
  const reload=useCallback(async()=>{
   const version=++sequence.current;
@@ -47,8 +57,9 @@ export default function NotificationCenter({account,navigate,children}:{account:
   const onMessage=(e:MessageEvent)=>{if(e.data?.type==='open-notifications')show()};
   const url=new URL(location.href);
   if(url.searchParams.get('notifications')==='1'){url.searchParams.delete('notifications');history.replaceState(history.state,'',url);queueMicrotask(show)}
+  window.addEventListener('rooz-open-notifications',show);
   navigator.serviceWorker?.addEventListener('message',onMessage);
-  return ()=>navigator.serviceWorker?.removeEventListener('message',onMessage);
+  return ()=>{window.removeEventListener('rooz-open-notifications',show);navigator.serviceWorker?.removeEventListener('message',onMessage)};
  },[reload]);
  useEffect(()=>{
   if(!open)return;
@@ -75,13 +86,20 @@ export default function NotificationCenter({account,navigate,children}:{account:
  {open&&<dialog ref={dialog} data-motion="open" className="notice-center" aria-label={heading} onCancel={()=>setOpen(false)}><header><h2>{heading}</h2><button type="button" aria-label={t('بستن','Close')} onClick={()=>setOpen(false)}><X/></button></header>
  {error&&<p role="alert">{navigator.onLine?t('دریافت یا ذخیره انجام نشد.','Could not load or save changes.'):t('آفلاین هستی.','You are offline.')} <button onClick={()=>void reload()}>{t('تلاش دوباره','Retry')}</button></p>}
  {!inbox&&!error&&<p role="status">{t('در حال دریافت…','Loading…')}</p>}
- {inbox&&<><button className="outline-button" type="button" onClick={()=>{setEditing({...inbox.preferences});setSettings(!settings)}}>{settings?t('بازگشت به اعلان‌ها','Back to notifications'):t('تنظیمات اعلان‌ها','Notification settings')}</button>
- {settings&&editing?<form onSubmit={async e=>{e.preventDefault();if(await act('preferences',{preferences:{...editing,language:en?'en':'fa'}}))setSettings(false)}}>
- <label><input type="checkbox" checked={editing.inApp} onChange={e=>setEditing({...editing,inApp:e.target.checked})}/>{t('اعلان در برنامه','In-app notifications')}</label>
+ {inbox&&<><button className="outline-button" type="button" onClick={()=>{setEditing({...inbox.preferences});setTimezoneError(false);setSettings(!settings)}}>{settings?t('بازگشت به اعلان‌ها','Back to notifications'):t('تنظیمات اعلان‌ها','Notification settings')}</button>
+ {settings&&editing?<form onSubmit={async e=>{e.preventDefault();const timezone=editing.timezone.trim();
+  if(!validTimeZone(timezone)){setTimezoneError(true);timezoneInput.current?.focus();return}
+  setTimezoneError(false);
+  if(await act('preferences',{preferences:{...editing,timezone,inApp:true,language:en?'en':'fa'}}))setSettings(false)}}>
  <label><input type="checkbox" checked={editing.telegram} onChange={e=>setEditing({...editing,telegram:e.target.checked})}/>{t('یادآوری‌های تلگرام','Telegram reminders')}</label>
  <label><input type="checkbox" checked={editing.sensitivePreview} onChange={e=>setEditing({...editing,sensitivePreview:e.target.checked})}/>{t('نمایش جزئیات یادآوری خصوصی در تلگرام','Include private reminder details in Telegram')}</label>
  <fieldset><legend>{t('دسته‌ها','Categories')}</legend>{(Object.keys(names) as Notice['category'][]).filter((c):c is NoticeCategory=>c!=='test').map(c=><label key={c}><input type="checkbox" checked={editing.categories.includes(c)} onChange={e=>setEditing({...editing,categories:e.target.checked?[...editing.categories,c]:editing.categories.filter(v=>v!==c)})}/>{names[c][en?1:0]}</label>)}</fieldset>
- <label>{t('منطقهٔ زمانی','Time zone')}<input value={editing.timezone} onChange={e=>setEditing({...editing,timezone:e.target.value})}/></label>
+ <div className="notice-zone">
+  <label htmlFor="notice-timezone">{t('منطقهٔ زمانی','Time zone')}</label>
+  <input id="notice-timezone" ref={timezoneInput} dir="ltr" list="notice-timezone-options" spellCheck={false} autoCapitalize="off" autoComplete="off" maxLength={64} value={editing.timezone} onChange={e=>{setEditing({...editing,timezone:e.target.value});setTimezoneError(false)}} aria-invalid={timezoneError||undefined} aria-describedby={timezoneError?'notice-timezone-error':'notice-timezone-hint'}/>
+  <datalist id="notice-timezone-options"><option value="Asia/Tehran" label={t('تهران','Tehran')}/>{timeZones().filter(zone=>zone!=='Asia/Tehran').map(zone=><option key={zone} value={zone}/>)}</datalist>
+  {timezoneError?<p className="notice-field-error" id="notice-timezone-error" role="alert">{t('این نام معتبر نیست. برای تهران از فهرست «Asia/Tehran» را انتخاب کن یا همان را بنویس.','Choose a valid time zone, such as Asia/Tehran or UTC.')}</p>:<p className="helper" id="notice-timezone-hint">{t('نام شهر را جست‌وجو کن؛ برای تهران Asia/Tehran را انتخاب کن.','Search for a city or enter a time zone such as Asia/Tehran.')}</p>}
+ </div>
  <label>{t('زمان پیش‌فرض یادآوری رویداد','Default event reminder')}<select value={editing.defaultMinutes} onChange={e=>setEditing({...editing,defaultMinutes:Number(e.target.value)})}>
  {[0,5,10,15,30,60,1440].map(n=><option key={n} value={n}>{n?n.toLocaleString(locale)+' '+t('دقیقه قبل','minutes before'):t('زمان رویداد','At event time')}</option>)}</select></label>
  <fieldset><legend>{t('ساعت سکوت','Quiet hours')}</legend><TimePicker label={t('شروع','Start')} value={editing.quietStart} onChange={quietStart=>setEditing({...editing,quietStart})}/><TimePicker label={t('پایان','End')} value={editing.quietEnd} onChange={quietEnd=>setEditing({...editing,quietEnd})}/></fieldset>

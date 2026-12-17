@@ -40,8 +40,9 @@ export async function goalsRequest(req:Request,env:MultiEnv){
  const scope=couple?.space_id||'';
  const expectedSpace=req.headers.get('X-Rooz-Space');
  if(expectedSpace!==null&&expectedSpace!==scope)return reply({error:errors.conflict},409);
- const visible=async()=> (await db.prepare(`SELECT g.* FROM mu_goals g WHERE ${accessible} ORDER BY g.status,g.deadline,g.created_at DESC`).bind(user.id,solo.space_id,scope,user.id).all<any>()).results;
- const goal=async(id:unknown)=>typeof id==='string'?(await db.prepare(`SELECT g.* FROM mu_goals g WHERE g.id=? AND (${accessible})`).bind(id,user.id,solo.space_id,scope,user.id).first<any>()):null;
+ const accessArgs=[user.id,solo.space_id,scope,user.id] as const;
+ const visible=async()=> (await db.prepare(`SELECT g.* FROM mu_goals g WHERE ${accessible} ORDER BY g.status,g.deadline,g.created_at DESC`).bind(...accessArgs).all<any>()).results;
+ const goal=async(id:unknown)=>typeof id==='string'?(await db.prepare(`SELECT g.* FROM mu_goals g WHERE g.id=? AND (${accessible})`).bind(id,...accessArgs).first<any>()):null;
  let b:any;
  if(req.method!=='GET'){
   if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return reply({error:'درخواست نامعتبر'},403);
@@ -54,13 +55,16 @@ export async function goalsRequest(req:Request,env:MultiEnv){
  if(req.method==='GET'||refreshSchedule){
   const goals=await visible(),ids=goals.map(g=>g.id);
   if(!ids.length)return reply({goals:[],sessions:[],progress:[],suggestions:[],impossible:[],conflicts:[]});
-  const q=ids.map(()=>'?').join(',');
+  // D1 permits 100 bindings per statement, not per owner. Keep the original
+  // snapshot in one parameter and recheck visibility on every follow-up query.
+  const visibleIds=`SELECT g.id FROM mu_goals g WHERE g.id IN (SELECT value FROM json_each(?)) AND (${accessible})`;
+  const snapshot=[JSON.stringify(ids),...accessArgs] as const;
   const today=tehranDateKey(),timeNow=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
-  if(refreshSchedule)await db.prepare(`UPDATE mu_goal_sessions SET status='missed',revision=revision+1 WHERE goal_id IN (${q}) AND goal_id IN (SELECT id FROM mu_goals WHERE owner_id=?) AND status='scheduled' AND (date<? OR (date=? AND end<?))`).bind(...ids,user.id,today,today,timeNow).run();
-  const sessions=(await db.prepare(`SELECT * FROM mu_goal_sessions WHERE goal_id IN (${q}) ORDER BY date,start`).bind(...ids).all<GoalSession>()).results;
+  if(refreshSchedule)await db.prepare(`UPDATE mu_goal_sessions SET status='missed',revision=revision+1 WHERE goal_id IN (${visibleIds} AND g.owner_id=?) AND status='scheduled' AND (date<? OR (date=? AND end<?))`).bind(...snapshot,user.id,today,today,timeNow).run();
+  const sessions=(await db.prepare(`SELECT * FROM mu_goal_sessions WHERE goal_id IN (${visibleIds}) ORDER BY date,start`).bind(...snapshot).all<GoalSession>()).results;
   for(const session of sessions)if(session.status==='scheduled'&&(session.date<today||session.date===today&&session.end<timeNow))session.status='missed';
-  const progress=(await db.prepare(`SELECT * FROM mu_goal_progress WHERE goal_id IN (${q}) ORDER BY occurred_at DESC LIMIT 1000`).bind(...ids).all<any>()).results;
-  const totals=(await db.prepare(`SELECT goal_id,SUM(amount) AS completed FROM mu_goal_progress WHERE goal_id IN (${q}) GROUP BY goal_id`).bind(...ids).all<{goal_id:string;completed:number}>()).results;
+  const progress=(await db.prepare(`SELECT * FROM mu_goal_progress WHERE goal_id IN (${visibleIds}) ORDER BY occurred_at DESC LIMIT 1000`).bind(...snapshot).all<any>()).results;
+  const totals=(await db.prepare(`SELECT goal_id,SUM(amount) AS completed FROM mu_goal_progress WHERE goal_id IN (${visibleIds}) GROUP BY goal_id`).bind(...snapshot).all<{goal_id:string;completed:number}>()).results;
   const summaries=goals.map(g=>({...g,completed:totals.find(t=>t.goal_id===g.id)?.completed||0,scheduled:sessions.filter(s=>s.goal_id===g.id&&s.status==='scheduled').reduce((n,s)=>n+(g.unit==='minute'?minutes(s.end)-minutes(s.start):1),0)}));
   const from=tehranDateKey(),to=goals.reduce((max,g)=>g.deadline>max?g.deadline:max,from);
   const records=(await db.prepare(`SELECT r.body,r.owner_id FROM mu_records r WHERE r.kind='events' AND (${goalEventScope}) AND (json_extract(r.body,'$.date')<=? OR json_extract(r.body,'$.repeat_rule')<>'none') LIMIT 5000`).bind(user.id,solo.space_id,scope,scope,to).all<any>()).results;
@@ -78,7 +82,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
     conflicts.push({session_id:session.id,goal_id:g.id,date:session.date,start:session.start,end:session.end,event_title:own?hit.title:'زمان مشغول',event_start:hit.start,event_end:hit.end});
    }
   }
-  const rejected=(await db.prepare(`SELECT goal_id,date,start FROM mu_goal_rejections WHERE goal_id IN (${q})`).bind(...ids).all<any>()).results;
+  const rejected=(await db.prepare(`SELECT goal_id,date,start FROM mu_goal_rejections WHERE goal_id IN (${visibleIds})`).bind(...snapshot).all<any>()).results;
   const members=scope?(await db.prepare('SELECT u.available_start AS start,u.available_end AS end FROM mu_users u JOIN mu_members m ON m.user_id=u.id WHERE m.space_id=?').bind(scope).all<any>()).results:[];
   const partnerBusy:GoalSession[]=scope?(await db.prepare("SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id JOIN mu_members pair ON pair.user_id=g.owner_id AND pair.space_id=? WHERE g.owner_id<>? AND g.space_id<>? AND s.status='scheduled'").bind(scope,user.id,scope).all<GoalSession>()).results:[];
   // Personal plans use the owner's availability; shared plans use both members.

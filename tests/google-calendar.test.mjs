@@ -444,3 +444,90 @@ test('multi-user isolation, shared event opt-in, active channel stop, duplicate 
  assert.equal(stoppedChannels.length,1,'active watch channel must be stopped at Google on disconnect');
  assert.equal(stoppedChannels[0].body.id,chId);
 });
+
+async function automaticAccount(sql,id,{suspended=false,expired=false}={}){
+ const now=Date.now(),idCal='cal-'+id,owner='connection-'+id,rec='event-'+id;
+ const seal=(token,purpose)=>api.encryptSecret(token,key,id,purpose);
+ sql.prepare("INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,'synthetic',1)").run(id,id+'@example.test',id);
+ sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").run(id);
+ sql.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").run(id,id);
+ sql.prepare('UPDATE ops_user_state SET suspended=? WHERE user_id=?').run(+suspended,id);
+ sql.prepare("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,sync_mode,sync_enabled,auto_sync,export_calendar_id,connected_at,updated_at) VALUES(?,?,?,?,?,?,'two_way',1,1,?,?,?)")
+  .run(owner,id,await seal(id+'-access','access_token'),await seal(id+'-refresh','refresh_token'),expired?0:now+3600000,api.GOOGLE_REQUIRED_SCOPES.join(' '),idCal,now,now);
+ sql.prepare("INSERT INTO mu_gcal_calendars(connection_id,user_id,calendar_id,summary,access_role,is_primary,is_writable,selected_import,sync_token,updated_at) VALUES(?,?,?,'Synthetic calendar','owner',1,1,1,'before',?)").run(owner,id,idCal,now);
+ sql.prepare("INSERT INTO mu_gcal_watch_channels(channel_id,connection_id,user_id,calendar_id,resource_id,token_hash,expiration,last_message_number,dirty,created_at,updated_at) VALUES(?,?,?,?,'synthetic-watch','local-test-hash',?,2,1,?,?)").run('watch-'+id,owner,id,idCal,now+60000,now,now);
+ const event=JSON.stringify({title:'Local event '+id,date:today,start:'12:00',end:'12:30',notes:'',visibility:'busy',repeat_rule:'none',google_sync:true});
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'events',?,?)").run(rec,id,id,event,now);
+ sql.prepare("INSERT INTO mu_gcal_outbox(id,user_id,connection_id,rooz_record_kind,rooz_event_id,operation,target_calendar_id,payload,idempotency_key,next_attempt_at,created_at,updated_at) VALUES(?,?,?,'events',?,'upsert',?,?,?,?,?,?)")
+  .run('entry-'+id,id,owner,rec,idCal,event,'idem-'+id,now,now,now);
+ return {id,owner,idCal};
+}
+function automaticGoogleEnv(db){
+ return {DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,GOOGLE_CLIENT_ID:'synthetic-client',GOOGLE_CLIENT_SECRET:'synthetic-key',GOOGLE_REDIRECT_URI:origin+path+'callback',GOOGLE_TOKEN_ENCRYPTION_KEY:key};
+}
+function automaticSnapshot(sql,user){
+ return {
+  connection:sql.prepare('SELECT * FROM mu_gcal_connections WHERE user_id=?').get(user.id),
+  calendar:sql.prepare('SELECT * FROM mu_gcal_calendars WHERE user_id=?').get(user.id),
+  outbox:sql.prepare('SELECT * FROM mu_gcal_outbox WHERE user_id=?').get(user.id),
+  watch:sql.prepare('SELECT * FROM mu_gcal_watch_channels WHERE user_id=?').get(user.id)
+ };
+}
+
+test('automatic Google sync pauses suspended connections without starving active work, and resumes without unlink',async t=>{
+ const {sql,db}=database();t.after(()=>sql.close());
+ const env=automaticGoogleEnv(db);
+ const paused=[];
+ for(let i=0;i<6;i++)paused.push(await automaticAccount(sql,'paused-'+i,{suspended:true,expired:i>0}));
+ const active=await automaticAccount(sql,'active');
+ let allowed=active;const calls=[];
+ t.mock.method(globalThis,'fetch',async (input,init={})=>{
+  const url=new URL(input),method=init.method||'GET';
+  assert.equal(new Headers(init.headers).get('Authorization'),'Bearer '+allowed.id+'-access');
+  assert.equal(url.hostname,'www.googleapis.com');
+  calls.push(url.pathname+':'+method);
+  if(url.pathname.endsWith('/users/me/calendarList'))return Response.json({items:[{id:allowed.idCal,summary:'Synthetic calendar',accessRole:'owner',primary:true}]});
+  if(url.pathname.endsWith('/channels/stop'))return new Response(null,{status:204});
+  if(url.pathname.endsWith('/events/watch'))return Response.json({resourceId:'renewed-watch'});
+  if(url.pathname.endsWith('/events')&&method==='GET')return Response.json(url.searchParams.has('privateExtendedProperty')?{items:[]}:{items:[],nextSyncToken:'after'});
+  if(url.pathname.endsWith('/events')&&method==='POST')return Response.json({id:'saved-remote',etag:'"synced"'});
+  assert.fail('Unexpected synthetic Google job');
+ });
+ const before=paused.map(user=>automaticSnapshot(sql,user));
+ assert.deepEqual(await api.flushConnectionOutbox(env,paused[0].owner),{processed:0,conflicts:0,failed:0});
+ assert.equal(calls.length,0);
+ await api.runGoogleCalendarCron(env);
+ assert.ok(calls.some(c=>c.endsWith('/events/watch:POST')));
+ assert.ok(calls.some(c=>c.endsWith('/events:POST')));
+ assert.ok(calls.some(c=>c.endsWith('/calendarList:GET')));
+ assert.equal(automaticSnapshot(sql,active).calendar.sync_token,'after');
+ assert.equal(automaticSnapshot(sql,active).outbox.status,'done');
+ assert.deepEqual(paused.map(user=>automaticSnapshot(sql,user)),before,'pause preserves connection, watch, cursor and queue');
+ allowed=paused[0];
+ sql.prepare('UPDATE ops_user_state SET suspended=0 WHERE user_id=?').run(allowed.id);
+ await api.runGoogleCalendarCron(env);
+ assert.equal(automaticSnapshot(sql,allowed).outbox.status,'done');
+ assert.equal(automaticSnapshot(sql,allowed).connection.id,allowed.owner);
+ assert.equal(automaticSnapshot(sql,allowed).calendar.sync_token,'after');
+});
+
+test('a suspension pauses the next retry of a queued Google job without spending its retry budget',async t=>{
+ const {sql,db}=database();t.after(()=>sql.close());
+ const env=automaticGoogleEnv(db),account=await automaticAccount(sql,'retry-account');
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async ()=>{
+  calls++;
+  sql.prepare('UPDATE ops_user_state SET suspended=1 WHERE user_id=?').run(account.id);
+  return Response.json({message:'synthetic provider timeout'},{status:503});
+ });
+ const before=automaticSnapshot(sql,account);
+ assert.deepEqual(await api.flushConnectionOutbox(env,account.owner),{processed:0,conflicts:0,failed:0});
+ assert.equal(calls,1);
+ const after=automaticSnapshot(sql,account);
+ assert.equal(after.outbox.status,'pending');
+ assert.equal(after.outbox.lease_until,0);
+ assert.equal(after.outbox.attempts,before.outbox.attempts);
+ assert.equal(after.outbox.payload,before.outbox.payload);
+ assert.equal(after.outbox.last_error,before.outbox.last_error);
+ assert.deepEqual(after.connection,before.connection);
+});

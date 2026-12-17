@@ -91,6 +91,11 @@ export function accountPage(mode='login'){
        <span class="field-label">نام نمایشی</span>
        <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
       </label>
+      <label class="field-group" for="signup-birth">
+       <span class="field-label">تاریخ تولد میلادی <small class="field-hint">(حداقل ۱۸ سال)</small></span>
+       <div class="field-shell"><input id="signup-birth" name="birthDate" type="text" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" maxlength="10" placeholder="YYYY-MM-DD" autocomplete="bday" aria-describedby="birth-help" required dir="ltr"></div>
+       <small id="birth-help" class="field-hint">سال-ماه-روز میلادی، مثل 2000-06-15. فقط برای بررسی سن استفاده می‌شود و در حساب ذخیره نمی‌شود.</small>
+      </label>
       <label class="field-group" for="signup-password">
        <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
        <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
@@ -120,7 +125,7 @@ export function accountPage(mode='login'){
       <div class="pw-field field-shell">${lockIcon}<input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
      </div>
      <p id="explain" class="auth-explain"></p>
-     <button id="submit" class="btn-primary" type="submit">ادامه</button>
+     ${mode==='invite'?'<div class="actions"><button id="invite-cancel" class="btn-secondary" type="button">انصراف</button><button id="submit" class="btn-primary" type="submit" disabled hidden>پذیرش دعوت</button></div>':'<button id="submit" class="btn-primary" type="submit">ادامه</button>'}
     </form>`;
 
  const css=`
@@ -704,6 +709,7 @@ if(mode==='register'){
   if(action==='signup-verify')payload.code=String(fields.get('code')||'').trim();
   if(action==='signup-complete'){
    payload.name=fields.get('name');
+   payload.birthDate=fields.get('birthDate');
    payload.password=fields.get('password');
    payload.confirmPassword=fields.get('confirmPassword');
    payload.ticket=ticket;
@@ -729,6 +735,9 @@ if(mode==='register'){
   if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}
   if(step===2){
    if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}
+   const birthday=get('signup-birth');
+   birthday.value=birthday.value.trim().replace(/[۰-۹٠-٩]/g,digit=>String((digit.charCodeAt(0)&15)));
+   if(!birthday.checkValidity()){setStatus('تاریخ تولد میلادی را وارد کن.',true);get('signup-birth').focus();return}
    if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}
    if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}
   }
@@ -736,7 +745,7 @@ if(mode==='register'){
   try{
    if(step===0){await send('signup-start');step=1;update();get('code').focus()}
    else if(step===1){ticket=(await send('signup-verify')).ticket;step=2;update();get('signup-name').focus()}
-   else{const result=await send('signup-complete');navigateSmooth(result.next||'/onboarding',true);return}
+   else{const result=await send('signup-complete');const invite=token.match(/^invite:([a-f0-9]{64})$/)?.[1];navigateSmooth(invite?'/account?mode=invite#'+invite:result.next||'/onboarding',true);return}
   }catch(error){setStatus(error.message,true)}
   finally{busy=false;setLoading(get('wizard-submit'),false,submitLabels[step])}
  };
@@ -753,8 +762,8 @@ if(mode==='register'){
  if(!showPassword){toggle.disabled=true;toggle.hidden=true;}
  bindToggle(toggle,get('password'));
 
- get('explain').textContent=mode==='invite'?'با پذیرش، فضای مشترک با فرستنده ساخته می‌شود. کارهای شخصی خصوصی می‌مانند.':mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
- const defaultSubmit=mode==='login'?'ورود به روزاما':mode==='forgot'?'ارسال لینک بازیابی':mode==='reset'?'ذخیره رمز جدید':mode==='verify'?'تأیید ایمیل':mode==='resend'?'ارسال مجدد ایمیل':mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':'ادامه';
+ get('explain').textContent=mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
+ const defaultSubmit=mode==='login'?'ورود به روزاما':mode==='forgot'?'ارسال لینک بازیابی':mode==='reset'?'ذخیره رمز جدید':mode==='verify'?'تأیید ایمیل':mode==='resend'?'ارسال مجدد ایمیل':mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':mode==='invite'?'پذیرش دعوت':'ادامه';
  get('submit').textContent=defaultSubmit;
  const inviteToken=mode==='invite'?token:token.startsWith('invite:')?token.slice(7):'';
  if(inviteToken)for(const link of document.querySelectorAll('nav a,.mode-tabs a')){
@@ -764,15 +773,46 @@ if(mode==='register'){
    link.href=target.href;
   }
  }
- if(mode==='invite')fetch('/api/auth/status').then(r=>r.json()).then(result=>{if(!result.authenticated)setStatus('ابتدا از لینک ورود یا ثبت‌نام پایین وارد حساب شو، سپس دعوت را تأیید کن.')}).catch(()=>{});
+ let inviteAccount=null,submitting=false,cancelled=false;
+ if(mode==='invite'){
+  const preview=new AbortController(),submit=get('submit'),cancel=get('invite-cancel');
+  cancel.onclick=()=>{
+   if(submitting)return;
+   cancelled=true;preview.abort();submit.disabled=true;
+   navigateSmooth('/',true);
+  };
+  setStatus('در حال بررسی دعوت…');
+  fetch('/api/partner/invite-preview',{
+   method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+   signal:preview.signal,body:JSON.stringify({action:'invite_preview',token})
+  }).then(async response=>{
+   if(cancelled)return;
+   if(response.status===401){setStatus('برای دیدن نام دعوت‌کننده و تصمیم‌گیری، از پایین وارد حساب شو یا ثبت‌نام کن.');return}
+   const result=await response.json();
+   if(!response.ok){setStatus(result.error||'دعوت بررسی نشد. لینک اصلی را دوباره باز کن.',true);return}
+   if(cancelled)return;
+   if(typeof result.inviterName!=='string'||!result.inviterName.trim()||typeof result.account!=='string')throw Error('نام دعوت‌کننده دریافت نشد. از فرستنده لینک تازه بگیر.');
+   inviteAccount=result.account;
+   const name=document.createElement('bdi');
+   name.dir='auto';name.textContent=result.inviterName;
+   get('subhead').replaceChildren('دعوت برای فضای دونفره از طرف ',name);
+   get('explain').textContent='با پذیرش، با همین فرد فضای دونفره می‌سازی. کارهای شخصی خصوصی می‌مانند؛ زمان یا جزئیات رویدادهای شخصی طبق تنظیم نمایش هر رویداد به پارتنر نشان داده می‌شود.';
+   submit.hidden=false;submit.disabled=false;
+   setStatus('');
+  }).catch(()=>{if(!cancelled)setStatus('نتوانستیم دعوت را بررسی کنیم. لینک اصلی دعوت را دوباره باز کن.',true)});
+ }
  if(mode==='partner'){
   const link=document.createElement('a');link.href='/account?mode=disconnect';link.textContent='قطع ارتباط فعلی';get('explain').append(link);
  }
  get('form').onsubmit=async event=>{
-  event.preventDefault();setStatus('');
+  event.preventDefault();
+  if(submitting||mode==='invite'&&(!inviteAccount||cancelled))return;
+  setStatus('');
   if(showEmail&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
   if(showPassword&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
   if(mode==='reset'&&get('password').value.length<12){setStatus('رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.',true);get('password').focus();return}
+  submitting=true;
+  if(mode==='invite')get('invite-cancel').disabled=true;
   setLoading(get('submit'),true,defaultSubmit);
   try{
    const dataMode=['invite','partner','disconnect'].includes(mode);
@@ -781,6 +821,7 @@ if(mode==='register'){
    payload.token=token;
    payload.action=mode==='invite'?'accept':mode==='partner'?'invite':mode;
    payload.confirm=mode==='disconnect';
+   if(mode==='invite')payload.account=inviteAccount;
    const response=await fetch(dataMode?'/api/calendar':'/api/auth/'+mode,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
    });
@@ -791,7 +832,11 @@ if(mode==='register'){
    else if(['login','invite','disconnect'].includes(mode)){navigateSmooth('/');return}
    else setStatus(result.message||'انجام شد.');
   }catch(error){setStatus(error.message,true)}
-  finally{setLoading(get('submit'),false,defaultSubmit)}
+  finally{
+   submitting=false;
+   setLoading(get('submit'),false,defaultSubmit);
+   if(mode==='invite')get('invite-cancel').disabled=false;
+  }
  };
 }
 `;
