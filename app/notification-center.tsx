@@ -10,7 +10,7 @@ type Inbox={history:Notice[];unread:number;preferences:NoticePreferences};
 const names:Record<Notice['category'],[string,string]>={
  events:['رویداد تقویم','Calendar event'],tasks:['یادآوری کار','Task reminder'],goals:['جلسهٔ هدف','Goal session'],
  couple:['فعالیت مشترک','Couple activity'],anniversaries:['مناسبت','Special date'],cycle:['یادآوری خصوصی','Private reminder'],
- summaries:['خلاصه','Summary'],announcements:['اطلاعیه','Announcement'],suggestions:['پیشنهاد رویداد','Suggested event'],test:['اعلان آزمایشی','Test notification']
+ summaries:['خلاصه','Summary'],announcements:['اطلاعیه','Announcement'],suggestions:['پیشنهادهای روزاما','Roozama suggestions'],test:['اعلان آزمایشی','Test notification']
 };
 export default function NotificationCenter({account,navigate,children}:{account:string;navigate:(page:string,source?:string|null)=>void;children?:ReactNode}){
  const en=typeof document!=='undefined'&&document.documentElement.lang.startsWith('en');
@@ -33,8 +33,9 @@ export default function NotificationCenter({account,navigate,children}:{account:
   if(typeof BroadcastChannel!=='undefined'){
    const bus=new BroadcastChannel('rooz-inbox-'+account);channel.current=bus;bus.onmessage=()=>void reload();
   }
+  window.addEventListener('rooz-campaign-state',reload);
   window.addEventListener('focus',reload);window.addEventListener('online',reload);window.addEventListener('offline',reload);
-  return ()=>{active=false;sequence.current++;channel.current?.close();channel.current=null;window.removeEventListener('focus',reload);window.removeEventListener('online',reload);window.removeEventListener('offline',reload)};
+  return ()=>{window.removeEventListener('rooz-campaign-state',reload);active=false;sequence.current++;channel.current?.close();channel.current=null;window.removeEventListener('focus',reload);window.removeEventListener('online',reload);window.removeEventListener('offline',reload)};
  },[account,reload]);
  useEffect(()=>{
   if(!('setAppBadge' in navigator))return;
@@ -61,6 +62,7 @@ export default function NotificationCenter({account,navigate,children}:{account:
   try{
    const res=await fetch('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json','X-Rooz-Account':account},body:JSON.stringify({action,...extra})});
    if(!res.ok)throw Error();
+   if(action==='clear'||action==='delete')window.dispatchEvent(new Event('rooz-campaign-state'));
    channel.current?.postMessage('refresh');await reload();return true;
   }catch{setError(true);return false}finally{setPending(false)}
  }
