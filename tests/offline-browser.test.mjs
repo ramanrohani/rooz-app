@@ -42,7 +42,7 @@ try{
   const path=url.pathname==='/'?'/offline-app.html':url.pathname;
   if(files.includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.png')?'image/png':'text/html; charset=utf-8');
-   if(path==='/offline-app.html'&&api.needsDevice(req.headers.cookie||''))res.setHeader('Set-Cookie',api.localCookie(new Response(),true).headers.get('Set-Cookie'));
+   if(url.pathname==='/'&&api.needsDevice(req.headers.cookie||''))res.setHeader('Set-Cookie',api.localCookie(new Response(),true).headers.get('Set-Cookie'));
    res.end(readFileSync('public'+path));return;
   }
   if(!['/api/calendar','/api/offline-key','/api/goals'].includes(path)){res.writeHead(404);res.end('{}');return}
@@ -109,10 +109,13 @@ try{
   return navigator.serviceWorker.controller?.scriptURL.endsWith(version)&&names.length===1&&names[0].endsWith(version);
  },env.ROOZ_RELEASE_SHA));
  if(!isWebkit)await context.setOffline(true);
+ // Keep the automation context alive in WebKit while closing the only app tab.
+ // The replacement is still blank until after the old app has been closed.
+ const coldPage=await context.newPage();
  await page.close();
- page=await context.newPage();
+ page=coldPage;
  await page.goto(origin);
- await page.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor();
+ await page.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor({timeout:22000});
  await board();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  const second=await context.newPage();
@@ -179,7 +182,7 @@ try{
  sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
  await offline(false);
  await page.getByText('Other device',{exact:true}).filter({visible:true}).first().waitFor();
- await page.getByRole('button',{name:/نیاز به بررسی/}).click();
+ await page.getByRole('button',{name:/نیاز به بررسی/}).click({timeout:22000});
  await page.getByText('My conflicting edit',{exact:true}).waitFor();
  page.once('dialog',dialog=>dialog.accept());
  await page.getByRole('button',{name:'استفاده از نسخهٔ سرور'}).click();
