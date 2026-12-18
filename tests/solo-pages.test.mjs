@@ -21,7 +21,12 @@ try{
    React.useState=initial=>{const n=index++;return originalState(n===16?data:n===19?false:n===22?page:initial)};
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
-   assert.equal((bottom.match(/<button /g)||[]).length,cycleEligible?6:5);
+   const navButtons=bottom.match(/<button\b[^>]*>/g)||[];
+   const quickAdd=navButtons.filter(tag=>tag.includes('class="fab"'));
+   assert.equal(navButtons.length-quickAdd.length,cycleEligible?6:5,'tab count excludes quick-add action');
+   const expectQuickAdd=!['cycle','settings','board','goals'].includes(page)&&!(page==='partner'&&couple);
+   assert.equal(quickAdd.length,Number(expectQuickAdd),'quick-add stays reachable once on the eligible pages');
+   if(expectQuickAdd)assert.ok(quickAdd[0].includes('aria-label="رویداد جدید"'));
    assert.equal(bottom.includes('هدف‌های من'),true);
    assert.equal(bottom.includes('چرخه من'),cycleEligible);
    assert.equal(bottom.includes('تنظیمات'),false);
