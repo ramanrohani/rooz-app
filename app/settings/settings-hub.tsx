@@ -91,6 +91,7 @@ export type SettingsHubProps = {
  me?: Member;
  partner?: Member;
  hasPartner: boolean;
+ offline?: boolean;
  ready: boolean;
  members: Member[];
  theme: string;
@@ -323,7 +324,7 @@ export default function SettingsHub(props: SettingsHubProps) {
     {
      id: 'partner',
      title: 'مدیریت پارتنر',
-     subtitle: props.hasPartner ? `متصل به ${props.partner?.name || 'پارتنر'}` : 'دعوت یا پذیرش فضای دونفره',
+     subtitle: props.offline ? 'در حالت آفلاین در دسترس نیست' : props.hasPartner ? `متصل به ${props.partner?.name || 'پارتنر'}` : 'دعوت یا پذیرش فضای دونفره',
      keywords: 'پارتنر همسر همراه دونفره دعوت قطع ارتباط couple partner invite',
      icon: HeartHandshake,
      badge: props.hasPartner ? 'متصل' : undefined,
@@ -738,7 +739,7 @@ export default function SettingsHub(props: SettingsHubProps) {
      )}
 
      {props.activeSubpage === 'partner' && (
-      <>
+      props.offline ? <p role="status">برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.</p> : <>
        <CoupleSettings
         partner={props.hasPartner ? props.partner : undefined}
         ready={props.ready}

@@ -24,9 +24,14 @@ async function documentResponse(response){
  }});
 }
 async function navigate(request){
- const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),10000);
- try{return await fetch(request,{signal:controller.signal})}
+ // Passing a RequestInit to fetch reconstructs a navigation as a same-origin
+ // subrequest. Keep the browser's original navigation and its cookie context.
+ // A slow response may finish later, but is neither cached nor replayed.
+ let timer;
+ try{
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Navigation unavailable')),10000)});
+  return await Promise.race([fetch(request),deadline]);
+ }
  catch{
   const cache=await caches.open(CACHE);
   if(enabled&&new URL(request.url).pathname==='/'){
@@ -39,7 +44,11 @@ async function navigate(request){
 self.addEventListener('fetch',event=>{
  const request=event.request,url=new URL(request.url);
  if(request.method!=='GET'||url.origin!==self.location.origin)return;
- if(request.mode==='navigate')event.respondWith(navigate(request));
+ if(request.mode==='navigate'){
+  // Account transitions must be native navigations, never cached offline pages.
+  if(/^\/(?:account|auth|login|register|onboarding)(?:\/|$)/.test(url.pathname))return;
+  event.respondWith(navigate(request));
+ }
  else if(enabled&&shell.includes(url.pathname)&&!url.search){
   event.respondWith(caches.open(CACHE).then(async cache=>await cache.match(request)||fetch(request)));
  }

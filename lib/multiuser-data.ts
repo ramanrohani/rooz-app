@@ -73,6 +73,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   const page=records.slice(0,500),data:any={me:user.id,notificationsEnabled:env.NOTIFICATIONS_ENABLED==='true',campaignsEnabled:campaignsEnabled(env),...(env.NOTIFICATIONS_ENABLED==='true'?{defaultReminderMinutes:(await noticePreferences(db,user.id)).defaultMinutes}:{}),cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
+   if(record.kind==='events'&&record.owner_id===user.id)value.offline_personal=record.space_id===solo.space_id;
    if(record.kind==='events'&&record.owner_id!==user.id){
     if(value.transparency==='transparent')continue;
     if(value.visibility==='busy'){

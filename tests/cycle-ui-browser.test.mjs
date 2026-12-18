@@ -84,8 +84,19 @@ try{
     await page.getByRole('button',{name:'قطع ارتباط',exact:true}).click();
     await page.getByRole('button',{name:'تأیید قطع ارتباط',exact:true}).click();
     await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor();
-    failCalendar=true;releaseCalendar();await page.getByRole('status').filter({hasText:'هنوز پارتنری متصل نیست.'}).waitFor();
-    await page.waitForTimeout(150);assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');failCalendar=false;
+    const failedRefresh=page.waitForEvent('requestfailed',{predicate:request=>request.method()==='GET'&&new URL(request.url()).pathname==='/api/calendar'});
+    failCalendar=true;releaseCalendar();
+    await failedRefresh;
+    const status=(text)=>page.getByRole('status').filter({hasText:text});
+    await status('برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.').waitFor();
+    assert.equal(await status('هنوز پارتنری متصل نیست.').count(),0,'failed refresh must not show an unverified relationship status');
+    assert.equal(await page.getByRole('button',{name:'قطع ارتباط',exact:true}).count(),0,'relationship controls are unavailable offline');
+    assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');
+    assert.equal(await page.locator('.partner-cycle-card').count(),0,'partner cycle remains hidden after failed refresh');
+    failCalendar=false;await page.evaluate(()=>dispatchEvent(new Event('focus')));
+    await status('هنوز پارتنری متصل نیست.').waitFor();
+    assert.equal(await status('برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.').count(),0,'verified reconnect restores the online settings state');
+    assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'fresh reconnect confirms that the pair is still disconnected');
    }else{shared=false;await page.evaluate(()=>dispatchEvent(new Event('focus')));await nav.getByRole('button',{name:'زمان من',exact:true}).waitFor()}
    assert.equal(await page.locator('.partner-cycle-card').count(),0);
   }
