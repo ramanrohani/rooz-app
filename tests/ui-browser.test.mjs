@@ -117,12 +117,28 @@ try{
    await page.locator('dialog').waitFor({state:'visible'});
    if(!active)assert.ok(!/پارتنر|دونفره/.test(await page.locator('dialog').innerText()));
    assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`modal overflow ${width}`);
+   const shown=page.locator('dialog.event-sheet');
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.event-sheet')).opacity==='1');
+   if(process.env.ROOZ_FORM_SCREENSHOT_DIR&&[375,1366].includes(width)){
+    await page.screenshot({path:process.env.ROOZ_FORM_SCREENSHOT_DIR+'/'+width+'-'+(active?'couple':'solo')+'.png',animations:'disabled'});
+   }
+   assert.equal(await shown.locator('.event-content').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'content fits '+width);
+   assert.equal(await shown.locator('.quick-entry button').innerText(),'پرکردن فرم');
+   assert.match(await shown.locator('.event-title-field').innerText(),/عنوان رویداد/);
+   const dateTrigger=shown.getByRole('button',{name:'تاریخ رویداد'});
+   const startTrigger=shown.getByRole('button',{name:'ساعت شروع'});
+   const endTrigger=shown.getByRole('button',{name:'ساعت پایان'});
+   const [dateBox,startBox,endBox]=await Promise.all([dateTrigger.boundingBox(),startTrigger.boundingBox(),endTrigger.boundingBox()]);
+   assert.ok(dateBox.width>=startBox.width+endBox.width,'full-width date, two time columns at '+width);
+   assert.ok(dateBox.y<startBox.y&&Math.abs(startBox.y-endBox.y)<2,'times share a row after the date');
+   assert.ok([dateBox,startBox,endBox].every(b=>b.height>=44),'accessible picker targets');
+   assert.ok((await shown.locator('.event-when .date-hint').innerText()).trim());
    if(width===390&&active){
     const sheet=page.locator('.event-sheet');
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('.event-sheet')).opacity==='1');
     assert.ok((await sheet.boundingBox()).height<680);
-    assert.equal(await sheet.locator('.when-values .rooz-picker-trigger').count(),3);
-    assert.equal(await sheet.locator('.event-options details[open]').count(),0);
+    assert.equal(await sheet.locator('.event-when .rooz-picker-trigger').count(),3);
+    assert.equal(await sheet.locator('details.event-options[open]').count(),0);
     const head=sheet.locator('.modal-head');
     const original=await page.locator('html').evaluate(el=>({...el.dataset}));
     for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light']){
@@ -155,13 +171,39 @@ try{
     assert.ok(await body.evaluate(el=>el.scrollTop>0));
     assert.ok(Math.abs((await head.boundingBox()).y-top)<1,'scroll keeps header in place');
     await page.setViewportSize({width,height:950});
-    await sheet.locator('.event-repeat summary').click();
+    const extras=sheet.locator('details.event-options');
+    assert.match(await extras.locator('summary').innerText(),/دسته‌بندی، رنگ و یادداشت/);
+    await extras.locator('summary').click();
+    assert.equal(await extras.locator('textarea').isVisible(),true);
+    await extras.locator('summary').click();
     await sheet.locator('.event-repeat select').selectOption('weekly');
-    await sheet.locator('.event-repeat summary').click();
-    assert.match(await sheet.locator('.event-repeat summary').innerText(),/هفتگی/);
+    assert.match(await sheet.locator('.event-repeat option:checked').innerText(),/هفتگی/);
+    assert.ok(await sheet.locator('.event-schedule select').last().isVisible());
     const title=sheet.getByLabel('عنوان رویداد',{exact:true});
     const save=sheet.getByRole('button',{name:'ذخیره رویداد'});
     assert.ok(await save.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+    const visibility=sheet.locator('#event-partner-visibility');
+    const submissions=[];
+    await page.route('**/api/calendar',route=>{
+     if(route.request().method()!=='POST')return route.fallback();
+     submissions.push(route.request().postDataJSON().event);
+     return route.fulfill({status:409,json:{error:'دوباره تلاش کن'}});
+    });
+    await title.fill('تمرین');
+    assert.equal(await visibility.inputValue(),'');
+    await save.click();
+    await sheet.locator('#event-visibility-error').waitFor();
+    assert.equal(await visibility.getAttribute('aria-invalid'),'true');
+    assert.ok(await visibility.evaluate(el=>el===document.activeElement));
+    assert.equal(submissions.length,0,'an explicit visibility decision is required');
+    for(const choice of ['busy','details']){
+     await visibility.selectOption(choice);
+     await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/calendar')&&r.request().method()==='POST'),save.click()]);
+     await sheet.getByRole('alert').waitFor();
+     assert.equal(submissions.at(-1).visibility,choice);
+     assert.equal(submissions.at(-1).shared,false);
+    }
+    await page.unroute('**/api/calendar');
     await sheet.getByRole('button',{name:/دونفره · با دعوت/}).click();
     const sentence=sheet.getByLabel('جملهٔ رویداد');
     await sentence.fill('فردا ساعت ۱۸ تا ۲۰ پیاده‌روی');
@@ -178,7 +220,9 @@ try{
     assert.equal(await sheet.getByRole('button',{name:'ساعت پایان'}).innerText(),'۱۹:۰۰');
     await title.fill('');
     await save.click();
-    assert.ok(await sheet.locator('.form-error').evaluate(el=>el===document.activeElement));
+    assert.equal(await title.getAttribute('aria-invalid'),'true');
+    assert.match(await sheet.locator('#'+await title.getAttribute('aria-describedby')).innerText(),/عنوان رویداد را وارد کن/);
+    assert.ok(await title.evaluate(el=>el===document.activeElement));
     await title.fill('پیاده‌روی');
     let payload;
     await page.route('**/api/calendar',route=>{

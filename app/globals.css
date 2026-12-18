@@ -1495,34 +1495,28 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .event-sheet .modal-head #event-heading:focus{outline:none}
 .event-sheet .modal-head .cancel-event:focus-visible svg{color:var(--accent)}
 .event-content{overflow:auto;min-height:0;overscroll-behavior:contain;scroll-padding-block:10px;padding:4px 14px 12px}
-.event-sheet .sentence-row{display:flex;align-items:center;color:var(--accent);gap:6px;padding-inline-start:6px}
-:root[data-theme] .event-sheet .sentence-row input{min-width:0;flex:1;background:none;box-shadow:none;border:0;margin:0;padding-inline:0;min-height:44px;font-size:16px}
-.event-sheet .sentence-row input::placeholder{font-size:13px;color:var(--muted)}
-.sentence-row button{display:grid;place-items:center;min-height:44px;min-width:44px;color:var(--accent)}
-.event-sheet .participation{margin:4px 0 8px;padding:2px;gap:2px}
+/* Classic form: quick fill, visible labels, full-width date and paired times. */
+.event-sheet .quick-entry{margin:5px 0 14px;padding:12px}
+.event-sheet .quick-entry h3{font-size:13px;line-height:1.8}
+.event-sheet .quick-entry .inline-form{display:flex;flex-flow:row nowrap;gap:6px;align-items:center;margin-top:8px}
+.event-sheet .quick-entry .inline-form input{flex:1;min-width:0;margin:0}
+.event-sheet .quick-entry .inline-form button{width:auto;min-height:44px;flex:none;padding-inline:10px;font-size:13px}
+.event-sheet .quick-entry .inline-form input::placeholder{color:var(--muted);font-size:13px;opacity:1}
+.event-sheet #event-editor label{font-size:13px;line-height:1.7}
+.event-sheet #event-editor .rooz-picker-trigger{line-height:1.6;padding-block:8px}
+.event-sheet .modal-head .cancel-event{font-size:13px}
 .event-sheet .participation button{min-height:44px;padding:4px;font-size:13px}
-.event-sheet :is(input:not([type=checkbox],[type=radio]),select,.rooz-picker-trigger){min-height:44px}
-.event-sheet .event-title-field,.event-sheet .event-title-field input{margin:0;font-size:16px}
+.event-sheet :is(input:not([type=checkbox],[type=radio]),select,textarea,.rooz-picker-trigger){min-height:44px;font-size:16px}
 .event-sheet .event-title-field input::placeholder{color:var(--muted)}
-.event-when{margin-top:8px}
-.when-values{display:grid;grid-template-columns:minmax(0,1.7fr) repeat(2,minmax(0,1fr));gap:6px}
-.when-values label:only-child{grid-column:1/-1}
-.event-sheet .when-values label{min-width:0;margin:0;display:grid;grid-template-rows:auto 1fr;gap:3px;font-size:13px;color:var(--muted)}
-.event-sheet .when-values .rooz-picker-trigger{padding:5px 3px;white-space:normal;width:100%;height:auto;margin:0;line-height:1.55;font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
-.when-meta{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
-.event-sheet .when-meta label{min-height:44px;margin:0!important;font-size:13px!important}
-.event-options details{border-top:1px solid var(--line);margin:0;min-width:0}
-.event-options details[open]{padding-bottom:8px}
-.event-options summary{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px;padding-block:4px;font-size:14px;list-style:none;color:var(--ink)}
-.event-options summary::-webkit-details-marker{display:none}
-.event-options summary>svg{color:var(--accent);flex:none}
-.event-swatch{width:16px;height:16px;border-radius:50%;flex:none}
-.event-options summary span{flex:1;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;text-align:end}
-.event-options summary::after{content:"";width:7px;height:7px;margin-inline:3px;border:solid var(--muted);border-width:0 0 1.5px 1.5px;transform:rotate(45deg);flex:none}
-.event-options details[open] summary::after{transform:rotate(-45deg)}
-.event-options details>label{margin:4px 0 8px;font-size:13px}
+.event-sheet .event-when .form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.event-sheet .event-when label,.event-sheet .event-when .rooz-picker-trigger{width:100%;min-width:0}
+.event-sheet .event-when .date-hint{display:block;line-height:1.7}
+.event-sheet .event-when .modal-inline-check{margin-block:4px;gap:8px}
+.event-sheet .event-options{border-block:1px solid var(--line);margin-block:14px}
+.event-sheet .event-options[open]{padding-bottom:12px}
+.event-sheet .event-options summary{cursor:pointer;color:var(--accent);font-size:14px;font-weight:600;line-height:1.7;padding-block:12px;min-height:44px}
 .event-options .event-palette button{min-height:44px}
-.event-schedule fieldset{margin:4px 0;min-width:0;border:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.event-schedule fieldset{margin:14px 0;min-width:0;border:1px solid var(--line);border-radius:14px;padding:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
 .event-schedule fieldset label.cycle-check{min-height:44px;margin:0;padding:4px;line-height:1.55}
 .event-schedule fieldset button{grid-column:1/-1;white-space:normal;height:auto;min-height:44px}
 .event-sheet :focus-visible,.planner-board :focus-visible,.free-panel :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -1532,6 +1526,9 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
   inset:auto 0 calc(var(--sheet-inset,0px) + max(10px,env(safe-area-inset-bottom)));width:min(440px,calc(100% - 20px));margin:0 auto;
   max-height:calc(var(--sheet-height,100dvh) - max(10px,env(safe-area-inset-top)) - max(10px,env(safe-area-inset-bottom)));border-radius:20px
  }
+ /* Keep the actions reachable while the form scrolls above the keyboard. */
+ dialog.event-sheet{max-height:min(42rem,calc(var(--sheet-height,100dvh) - max(10px,env(safe-area-inset-top)) - max(10px,env(safe-area-inset-bottom))))}
+ .event-sheet .sheet-handle{display:block!important;flex:none;width:34px;height:4px;margin:9px auto 0;border-radius:5px;background:var(--line)}
  .event-sheet .modal-icon,.event-sheet .cancel-event span{display:none}
  .event-sheet .modal-head .cancel-event{padding:0}
 }
@@ -1648,3 +1645,27 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .app-shell:has(.goal-dialog-backdrop)>.toast{
  top:max(10px,env(safe-area-inset-top));bottom:auto;pointer-events:none
 }
+
+/* Keep the partner visibility decision explicit, outside the optional details. */
+.event-sheet .event-sharing-panel{display:grid;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:10px;margin:10px 0;min-width:0}
+.event-sheet .event-sharing-panel>p:first-child,.event-sheet .event-visibility-picker label{color:var(--ink);font-size:14px;font-weight:600}
+.event-sheet .event-sharing-panel .participation{margin:0;padding:2px}
+.event-sheet .event-sharing-panel p:not(:first-child),.event-sheet .event-visibility-picker p{font-size:12px;line-height:1.72}
+.event-sheet .event-visibility-picker{display:grid;gap:5px;margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.event-sheet .event-visibility-picker label{margin:0;display:flex;align-items:center;gap:7px}
+.event-sheet .event-visibility-picker select{margin:0;width:100%;max-width:100%}
+.event-sheet .event-field-error{margin-block:3px 5px}
+
+/* Keep rapid add in the mobile navigation, not on top of scrollable actions. */
+@media(max-width:767px){
+ .bottom-nav>.fab{position:relative;inset:auto;z-index:auto;display:grid;place-items:center;align-self:center;flex:0 0 44px;width:44px;height:44px;min-width:44px;min-height:44px;margin-inline-start:4px;padding:0;border-radius:14px;box-shadow:none}
+ .bottom-nav>.fab>svg{width:22px}
+}
+/* Keep the bars proportional, and rely on the labeled control/list at short durations. */
+.day-timeline .timeline-busy{container:timeline-mark / inline-size;min-width:0}
+@container timeline-mark (max-width:72px){
+ .day-timeline .timeline-busy>span,.day-timeline .timeline-busy>small{display:none}
+}
+.day-timeline .timeline-busy:focus-visible{z-index:1;outline:2px solid var(--ink);outline-offset:2px}
+.event-sheet .form-error{color:#ffacb6}
+[data-theme=light] .event-sheet .form-error{color:#9d1b30}

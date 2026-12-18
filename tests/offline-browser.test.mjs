@@ -90,7 +90,7 @@ try{
  await offline(true);
  await page.locator('.fab').click();
  await save('Unsent event');
- await page.getByText('Unsent event',{exact:true}).first().waitFor();
+ await page.getByText('Unsent event',{exact:true}).filter({visible:true}).first().waitFor();
  await page.locator('.event-card').filter({hasText:'Unsent event'}).first().click();
  await save('Offline edited');
  await board();
@@ -112,12 +112,12 @@ try{
  await page.close();
  page=await context.newPage();
  await page.goto(origin);
- await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ await page.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor();
  await board();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  const second=await context.newPage();
  await second.goto(origin);
- await second.getByText('Offline edited',{exact:true}).first().waitFor();
+ await second.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor();
  assert.equal(posts.length,0);
  await offline(false);
  await waitFor(()=>posts.length>0);
@@ -163,7 +163,7 @@ try{
  await login('a');
  await waitFor(()=>JSON.parse(records('personal_tasks')[0].body).done===0);
  assert.equal(posts.at(-1).account,'a');
- await page.getByText('Offline edited',{exact:true}).first().waitFor();
+ await page.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor();
  await page.getByRole('button',{name:pending}).waitFor({state:'hidden'});
  // Replacing a shell and recovering from expiry must retain an encrypted vault.
  assert.ok(await page.evaluate(async()=>{
@@ -178,7 +178,7 @@ try{
  const row=records('events')[0];
  sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
  await offline(false);
- await page.getByText('Other device',{exact:true}).first().waitFor();
+ await page.getByText('Other device',{exact:true}).filter({visible:true}).first().waitFor();
  await page.getByRole('button',{name:/نیاز به بررسی/}).click();
  await page.getByText('My conflicting edit',{exact:true}).waitFor();
  page.once('dialog',dialog=>dialog.accept());
