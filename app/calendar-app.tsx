@@ -75,7 +75,7 @@ export default function CalendarApp(){
    if(local.connection&&!local.connection.valid()){location.reload();return}
    if(!navigator.onLine){const account=await local.restore();if(account){loadedAccount.current=account;setError('');return}}
    const started=Date.now();
-   const j=await readCalendar();
+   const j=await readCalendar(()=>{local.hidePartner();setReminder(null);setPartnerCycle(null)});
    if(loadedAccount.current&&loadedAccount.current!==j.me){setData(null);location.reload();return}
    if(version!==membershipVersion.current||!navigator.onLine)return;
    loadedAccount.current=j.me;
