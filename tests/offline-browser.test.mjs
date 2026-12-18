@@ -67,6 +67,21 @@ try{
  context.setDefaultTimeout(9000);
  const errors=[];
  context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
+ // Capture timing only if a required transition fails; do not log cookies or payloads.
+ const calendarTrace=[];
+ context.on('request',req=>{
+  if(!req.url().startsWith(origin+'/api/calendar'))return;
+  calendarTrace.push({at:Date.now(),method:req.method(),state:'requested'});
+ });
+ context.on('response',res=>{
+  const req=res.request();
+  if(!req.url().startsWith(origin+'/api/calendar'))return;
+  calendarTrace.push({at:Date.now(),method:req.method(),state:'response',status:res.status()});
+ });
+ context.on('requestfailed',req=>{
+  if(!req.url().startsWith(origin+'/api/calendar'))return;
+  calendarTrace.push({at:Date.now(),method:req.method(),state:'failed'});
+ });
  let page=await context.newPage();
  async function waitFor(check){
   for(let n=0;n<120;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100))}
@@ -181,8 +196,19 @@ try{
  const row=records('events')[0];
  sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
  await offline(false);
- await page.getByText('Other device',{exact:true}).filter({visible:true}).first().waitFor();
- await page.getByRole('button',{name:/نیاز به بررسی/}).click({timeout:22000});
+ try{
+  await page.getByText('Other device',{exact:true}).filter({visible:true}).first().waitFor();
+  await page.getByRole('button',{name:/نیاز به بررسی/}).click({timeout:22000});
+ }catch(error){
+  const observed=await page.evaluate(()=>({
+   onLine:navigator.onLine,
+   appHasLocalDevice:document.cookie.split(';').some(x=>x.trim().startsWith('__Host-rooz_local=')),
+   calendarNotifications:[...document.querySelectorAll('button')].map(x=>x.textContent?.trim()).filter(x=>/آفلاین|همگام‌سازی|نیاز به بررسی|روی دستگاه/.test(x||'')).slice(0,5),
+   eventTitles:[...document.querySelectorAll('.event-card')].slice(0,3).map(x=>x.innerText.split('\n')[0]),
+  })).catch(()=>null);
+  console.error('Offline conflict transition diagnostics',JSON.stringify({engine:isWebkit?'webkit':'chromium',observed,calendarTrace:calendarTrace.slice(-16)}));
+  throw error;
+ }
  await page.getByText('My conflicting edit',{exact:true}).waitFor();
  page.once('dialog',dialog=>dialog.accept());
  await page.getByRole('button',{name:'استفاده از نسخهٔ سرور'}).click();
