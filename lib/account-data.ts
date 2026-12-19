@@ -181,7 +181,7 @@ async function reserveDeletion(db:D1Database,user:{id:string;password:string},se
   ON CONFLICT DO NOTHING`).bind(user.id,receiptHash,now,user.password,sessionHash,CONFIRMED_INTENT);
  const confirmed='EXISTS(SELECT 1 FROM mu_account_deletions WHERE user_id=?1 AND receipt_hash=?2 AND next_attempt=?3)';
  const pause=(sql:string)=>db.prepare(sql).bind(user.id,receiptHash,CONFIRMED_INTENT);
- const [result]=await db.batch([
+ const resultSet=await db.batch([
   reserve,
   pause(` UPDATE mu_gcal_connections SET status='disconnected',sync_enabled=0,auto_sync=0 WHERE user_id=?1 AND ${confirmed}`),
   pause(` UPDATE mu_telegram SET chat_id=NULL,link_hash=NULL,link_expires=NULL WHERE user_id=?1 AND ${confirmed}`),
@@ -190,7 +190,10 @@ async function reserveDeletion(db:D1Database,user:{id:string;password:string},se
   pause(` DELETE FROM mu_tokens WHERE user_id=?1 AND ${confirmed}`),
   pause(` DELETE FROM mu_sessions WHERE user_id=?1 AND ${confirmed}`),
  ]);
- return result.meta.changes?{user_id:user.id,receipt_hash:receiptHash,deleted_at:now}:null;
+ if(!Array.isArray(resultSet)||resultSet.length!==7||
+   resultSet.some(result=>result?.success!==true||!Array.isArray(result.results))||
+   ![0,1].includes(resultSet[0].meta?.changes))throw Error('Deletion intent acknowledgement unavailable.');
+ return resultSet[0].meta.changes===1?{user_id:user.id,receipt_hash:receiptHash,deleted_at:now}:null;
 }
 
 async function purgeConfirmedDeletion(db:D1Database,intent:ConfirmedIntent,now:number){
@@ -205,9 +208,19 @@ async function purgeConfirmedDeletion(db:D1Database,intent:ConfirmedIntent,now:n
   WHERE user_id=?1 AND receipt_hash=?2 AND next_attempt=${CONFIRMED_INTENT}
    AND EXISTS(SELECT 1 FROM mu_users u WHERE u.id=d.user_id AND ${googleIdle})`)
   .bind(intent.user_id,intent.receipt_hash,now);
- await db.batch([finalize,...purgeStatements(db,intent.user_id,intent.receipt_hash)]);
- return db.prepare('SELECT state,next_attempt,attempts FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
-  .bind(intent.user_id,intent.receipt_hash).first<{state:D1DeletionState;next_attempt:number;attempts:number}>();
+ type PurgeReceipt={state:D1DeletionState;next_attempt:number;attempts:number};
+ const statements=[finalize,...purgeStatements(db,intent.user_id,intent.receipt_hash),
+  db.prepare('SELECT state,next_attempt,attempts FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
+   .bind(intent.user_id,intent.receipt_hash)];
+ const results=await db.batch<PurgeReceipt>(statements);
+ if(!Array.isArray(results)||results.length!==statements.length||
+   results.some(result=>result?.success!==true||!Array.isArray(result.results)))throw Error('Deletion purge not verified.');
+ const receipts=results[results.length-1].results;
+ if(receipts.length>1)throw Error('Deletion purge not verified.');
+ const row=receipts[0];
+ if(receipts.length&&(!row||!['pending','complete','manual_revoke'].includes(row.state)||
+   !Number.isSafeInteger(row.next_attempt)||!Number.isSafeInteger(row.attempts)))throw Error('Deletion purge not verified.');
+ return row??null;
 }
 
 // For an isolated restore snapshot only. It never uses restored provider secrets.
@@ -373,7 +386,7 @@ async function completeConfirmedDeletion(env:MultiEnv,store:DeletionLedgerStore,
  const advanced=row.state==='pending'
   ? await advanceLedgerFromD1(env,intent.user_id,row.state)
   : await reconcileTerminalDeletion(env,{user_id:intent.user_id,state:row.state,attempts:row.attempts});
- return {state:row.state,lifecycleState:advanced?lifecycleForD1State(row.state):'tombstone_committed'};
+ return {state:advanced?row.state:'pending',lifecycleState:advanced?lifecycleForD1State(row.state):'tombstone_committed'};
 }
 
 async function resumeConfirmedDeletions(env:MultiEnv){
@@ -458,7 +471,20 @@ async function confirmAccountDeletion(
   const code=error instanceof DeletionLedgerError?error.code:'LEDGER_STORAGE_UNAVAILABLE';
   return reply({error:'دفتر مستقل حذف حساب آماده نیست.',code},503);
  }
- const intent=await reserveDeletion(env.DB,user,sessionHash,receiptHash);
+ let intent;
+ try {
+  intent=await reserveDeletion(env.DB,user,sessionHash,receiptHash);
+ } catch {
+  // A committed reservation may lose its response. Never purge from that
+  // ambiguous invocation; only acknowledge an independently observed receipt.
+  recordStagingFailure('account_deletion_ledger_failed');
+  try {
+   const observed=await env.DB.prepare('SELECT 1 AS confirmed FROM mu_account_deletions WHERE user_id=? AND receipt_hash=?')
+    .bind(user.id,receiptHash).first<{confirmed:number}>();
+   if(observed?.confirmed===1)return reply({receipt,state:'pending',lifecycleState:'deletion_pending'},202,{'Set-Cookie':cookieCleared});
+  } catch { /* No trustworthy positive acknowledgement is available. */ }
+  return reply({code:'DELETION_INTENT_UNCONFIRMED',state:'pending',receipt},503);
+ }
  if(!intent)return reply({error:'حذف شروع نشد. اگر همگام‌سازی در جریان است، کمی بعد دوباره تلاش کن.'},409);
  let result;
  try{
@@ -477,8 +503,11 @@ export async function accountDataRequest(req:Request,env:MultiEnv,background?:{w
  const body=await readBody(req,2048);
  if(url.pathname==='/api/account/deletion-status'){
   if(typeof body?.receipt!=='string'||!/^[a-f0-9]{64}$/.test(body.receipt))return reply({error:'رسید نامعتبر است.'},400);
-  const result=await env.DB.prepare('SELECT state,next_attempt FROM mu_account_deletions WHERE receipt_hash=?').bind(await digest(body.receipt)).first<{state:D1DeletionState;next_attempt:number}>();
-  return result?reply({state:result.state,lifecycleState:result.next_attempt===CONFIRMED_INTENT?'deletion_pending':lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
+  const result=await env.DB.prepare('SELECT state,next_attempt,lease_until FROM mu_account_deletions WHERE receipt_hash=?')
+   .bind(await digest(body.receipt)).first<{state:D1DeletionState;next_attempt:number;lease_until:number}>();
+  if(result?.next_attempt===CONFIRMED_INTENT)return reply({state:'pending',lifecycleState:'deletion_pending'});
+  if(result&&result.state!=='pending'&&result.lease_until!==0)return reply({state:'pending',lifecycleState:'tombstone_committed'});
+  return result?reply({state:result.state,lifecycleState:lifecycleForD1State(result.state)}):reply({error:'رسید پیدا نشد.'},404);
  }
  if(!['/api/account/export','/api/account/delete'].includes(url.pathname))return reply({error:'مسیر پیدا نشد.'},404);
  if(url.pathname.endsWith('/delete')){

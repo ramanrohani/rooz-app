@@ -15,12 +15,39 @@ function checkpointError() {
  return new DeletionLedgerError('LEDGER_CHECKPOINT_MISMATCH', 'The independent D1 ledger checkpoints disagree.');
 }
 
+function latestStatement(db: D1Database) {
+ return db.prepare('SELECT sequence,digest,content FROM ledger_checkpoints ORDER BY sequence DESC LIMIT 1');
+}
+
 function latest(db: D1Database) {
- return db.prepare('SELECT sequence,digest,content FROM ledger_checkpoints ORDER BY sequence DESC LIMIT 1').first<Checkpoint>();
+ return latestStatement(db).first<Checkpoint>();
+}
+
+function readObjectStatement(db: D1Database, key: string) {
+ return db.prepare('SELECT content AS value,digest AS etag FROM ledger_objects WHERE object_key=?').bind(key);
 }
 
 function readObject(db: D1Database, key: string) {
- return db.prepare('SELECT content AS value,digest AS etag FROM ledger_objects WHERE object_key=?').bind(key).first<LedgerObject>();
+ return readObjectStatement(db, key).first<LedgerObject>();
+}
+
+function checkedBatch<T>(results: D1Result<unknown>[], size: number, entry: number): T | null {
+ if (!Array.isArray(results) || results.length !== size ||
+     results.some(result => result?.success !== true || !Array.isArray(result.results)) ||
+     results[entry].results.length > 1) throw checkpointError();
+ const row = results[entry].results[0];
+ if (results[entry].results.length && (!row || typeof row !== 'object' || Array.isArray(row))) throw checkpointError();
+ return (row as T | undefined) ?? null;
+}
+
+function validCheckpoint(head: Checkpoint) {
+ return Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
+  typeof head.digest === 'string' && /^[a-f0-9]{64}$/.test(head.digest) && typeof head.content === 'string';
+}
+
+async function verifySnapshot(head: Checkpoint, staged: LedgerObject | null) {
+ if (!validCheckpoint(head) || staged?.value !== head.content || staged.etag !== head.digest ||
+   await digest(head.content) !== head.digest) throw checkpointError();
 }
 
 async function putImmutable(db: D1Database, key: string, content: string, checksum: string) {
@@ -46,11 +73,15 @@ async function listObjects(db: D1Database, prefix: string) {
 }
 
 async function verifyWitness(records: D1Database, backup: D1Database, head: Checkpoint) {
- const staged = await readObject(records, 'snapshots/' + head.digest);
- if (staged?.value !== head.content || staged.etag !== head.digest || await digest(head.content) !== head.digest) {
-  throw checkpointError();
- }
- const witness = await latest(records);
+ // The snapshot and witnessed tip must come from the same record-side observation.
+ const observed = await records.batch([
+  readObjectStatement(records, 'snapshots/' + head.digest),
+  latestStatement(records),
+ ]);
+ const staged = checkedBatch<LedgerObject>(observed, 2, 0);
+ const witness = checkedBatch<Checkpoint>(observed, 2, 1);
+ await verifySnapshot(head, staged);
+ if (witness && !validCheckpoint(witness)) throw checkpointError();
  if (witness && witness.sequence > head.sequence) return false;
  if (witness?.sequence === head.sequence) {
   if (witness.digest !== head.digest) throw checkpointError();
@@ -61,10 +92,13 @@ async function verifyWitness(records: D1Database, backup: D1Database, head: Chec
    .bind(witness.sequence).first<{ digest: string }>();
   if (prior?.digest !== witness.digest) throw checkpointError();
  }
- await records.prepare('INSERT INTO ledger_checkpoints(sequence,digest,content) VALUES(?,?,?) ON CONFLICT(sequence) DO NOTHING')
-  .bind(head.sequence, head.digest, head.content).run();
- const accepted = await records.prepare('SELECT digest FROM ledger_checkpoints WHERE sequence=?')
-  .bind(head.sequence).first<{ digest: string }>();
+ const mirrored = await records.batch([
+  records.prepare('INSERT INTO ledger_checkpoints(sequence,digest,content) VALUES(?,?,?) ON CONFLICT(sequence) DO NOTHING')
+   .bind(head.sequence, head.digest, head.content),
+  records.prepare('SELECT digest FROM ledger_checkpoints WHERE sequence=?').bind(head.sequence),
+ ]);
+ if (checkedBatch(mirrored, 2, 0) !== null) throw checkpointError();
+ const accepted = checkedBatch<{ digest: string }>(mirrored, 2, 1);
  if (accepted?.digest !== head.digest) throw checkpointError();
  return true;
 }
@@ -94,9 +128,28 @@ async function publish(records: D1Database, backup: D1Database, value: string, e
   'SELECT ?,?,? WHERE COALESCE((SELECT digest FROM ledger_checkpoints ORDER BY sequence DESC LIMIT 1),\'\')=? ' +
   'AND COALESCE((SELECT MAX(sequence) FROM ledger_checkpoints),-1)+1=? ON CONFLICT DO NOTHING RETURNING sequence'
  ).bind(sequence, checksum, value, expected ?? '', sequence).first<{ sequence: number }>();
- if (!published) return false;
- await readHead(records, backup);
- return true;
+ // A missing RETURNING row is not itself proof that this CAS lost. A request
+ // may have committed but lost its acknowledgement. Independently confirm
+ // the candidate sequence, including a newer head winning the read race.
+ const head = await readHead(records, backup);
+ if (!head || head.sequence < sequence) throw checkpointError();
+ let atSequence = head;
+ if (head.sequence !== sequence) {
+  const historical = await backup.prepare('SELECT sequence,digest,content FROM ledger_checkpoints WHERE sequence=?')
+   .bind(sequence).first<Checkpoint>();
+  if (!historical || historical.sequence !== sequence) throw checkpointError();
+  await verifySnapshot(historical, await readObject(records, 'snapshots/' + historical.digest));
+  atSequence = historical;
+ }
+ if (published) {
+  if (published.sequence !== sequence || atSequence.digest !== checksum) throw checkpointError();
+  return true;
+ }
+ // Sequence zero can only be published with a null expected head. A
+ // same-content stale update supplying an ETag therefore did not commit.
+ if (sequence === 0 && expected !== null) return false;
+ if (atSequence.digest === checksum) throw checkpointError();
+ return false;
 }
 
 export function createD1LedgerStore(records: D1Database, backup: D1Database): DeletionLedgerStore {
