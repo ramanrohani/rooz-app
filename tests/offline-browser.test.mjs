@@ -170,10 +170,30 @@ try{
  // Keep the automation context alive in WebKit while closing the only app tab.
  // The replacement is still blank until after the old app has been closed.
  const coldPage=await context.newPage();
+ if(process.env.ROOZ_TEST_COLD_INDETERMINATE==='1')await coldPage.addInitScript(()=>{
+  const marker='rooz-fixture-one-indeterminate-cold-read';
+  if(sessionStorage.getItem(marker))return;
+  const store=window.cookieStore;
+  const get=store?.get;
+  if(typeof get!=='function')return;
+  const shim={get(name){
+   if(name==='__Host-rooz_local'&&!sessionStorage.getItem(marker)){
+    sessionStorage.setItem(marker,'1');
+    return Promise.reject(new DOMException('Transient synthetic startup read failure','UnknownError'));
+   }
+   return get.call(store,name);
+  }};
+  Object.defineProperty(window,'cookieStore',{configurable:true,value:shim});
+ });
  await page.close();
  page=coldPage;
  await page.goto(origin);
+ if(process.env.ROOZ_TEST_COLD_INDETERMINATE==='1'){
+  await waitFor(()=>page.evaluate(()=>sessionStorage.getItem('rooz-fixture-one-indeterminate-cold-read')==='1'));
+  console.log('SYNTHETIC_COLD_READ_INDETERMINATE_ONCE');
+ }
  await page.getByText('Offline edited',{exact:true}).filter({visible:true}).first().waitFor({timeout:22000});
+ if(process.env.ROOZ_TEST_COLD_INDETERMINATE==='1')console.log('SYNTHETIC_COLD_DRAFT_VISIBLE');
  await board();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).waitFor();
  const second=await context.newPage();
@@ -280,16 +300,58 @@ try{
   db.close();
   return rows.length>=3&&rows.every(r=>r.iv.length===12&&r.cipher.byteLength>16&&Object.keys(r).length===2);
  }));
+ // In this isolated synthetic browser only, verify its own durable encrypted
+ // draft and active wrapper agree with the synthetic test service.
+ const conflictState=async(record,title,expectedKey)=>page.evaluate(async ({record,title,expectedKey})=>{
+  const decode=new TextDecoder();
+  const key=hex=>crypto.subtle.importKey('raw',Uint8Array.from(hex.match(/../g),h=>parseInt(h,16)),{name:'AES-GCM'},false,['decrypt']);
+  const open=async(hex,value)=>JSON.parse(decode.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:value.iv},await key(hex),value.cipher)));
+  const secret=globalThis.cookieStore?(await cookieStore.get('__Host-rooz_local'))?.value:
+   document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith('__Host-rooz_local='))?.split('=')[1];
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('rooz-local');r.onsuccess=()=>resolve(r.result);r.onerror=reject});
+  try{
+   const [entry,own]=await new Promise((resolve,reject)=>{
+    const tx=db.transaction('vault'),store=tx.objectStore('vault'),active=store.get('active'),vault=store.get('calendar:a');
+    tx.oncomplete=()=>resolve([active.result,vault.result]);tx.onerror=()=>reject(Error('Synthetic vault read failed'));tx.onabort=tx.onerror;
+   });
+   if(!/^[a-f0-9]{64}$/.test(secret||'')||!entry||!own)return {owner:false,keyMatches:false,queued:0};
+   const access=await open(secret,entry);
+   if(access.account!=='a'||access.key!==expectedKey)return {owner:access.account==='a',keyMatches:false,queued:0};
+   const state=await open(access.key,own);
+   const pending=state.queue.filter(op=>op.record===record&&op.body.event?.title===title);
+   const saved=state.calendar.events.find(event=>event.id===record);
+   return {owner:state.calendar.me==='a',keyMatches:true,queued:pending.length,
+    flags:pending.map(op=>({personal:op.personal===true,own:op.account==='a'&&op.space===null,
+     conflict:op.conflict===true,reviewOnly:op.reviewOnly===true,revision:op.body.event.revision,attempts:op.attempts})),
+    queueTotal:state.queue.length,serverRevision:saved?.revision??null,draftInSnapshot:saved?.title===title};
+  }finally{db.close()}
+ },{record,title,expectedKey}).catch(()=>({readability:'unavailable'}));
+ const pendingTitle='My conflicting edit';
+ const expectedOfflineKey=JSON.parse(records('offline_key').find(r=>r.id==='offline:a').body).key;
+ const row=records('events')[0];
+ const beforeConflictPosts=posts.length;
  await offline(true);
  await page.locator('.event-card').filter({hasText:'Offline edited'}).first().click();
- await save('My conflicting edit');
- const row=records('events')[0];
+ await save(pendingTitle);
+ const beforeConflict=await conflictState(row.id,pendingTitle,expectedOfflineKey);
+ console.log('SYNTHETIC_CONFLICT_BEFORE_SERVER',JSON.stringify(beforeConflict));
+ assert.equal(beforeConflict.owner,true,'Offline draft is owned by the current synthetic account');
+ assert.equal(beforeConflict.keyMatches,true,'Offline wrapper key matches the synthetic current account key');
+ assert.equal(beforeConflict.queued,1,'Closing the editor must follow persisting exactly one own draft');
+ assert.equal(beforeConflict.flags[0].personal&&beforeConflict.flags[0].own,true);
+ assert.equal(beforeConflict.flags[0].revision,row.revision,'Durable draft preserves the edited server revision');
+ assert.equal(posts.length,beforeConflictPosts,'No conflict draft POST acknowledges before reconnect');
+ await page.getByText(pendingTitle,{exact:true}).filter({visible:true}).first().waitFor();
  sql.prepare('UPDATE mu_records SET revision=revision+1, body=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.body),title:'Other device'}),row.id);
  await offline(false);
  try{
   await page.getByText('Other device',{exact:true}).filter({visible:true}).first().waitFor();
   await page.getByRole('button',{name:/نیاز به بررسی/}).click({timeout:22000});
+  const after=await conflictState(row.id,pendingTitle,expectedOfflineKey);
+  console.log('SYNTHETIC_CONFLICT_AFTER_SERVER',JSON.stringify(after));
+  assert.equal(after.keyMatches,true);assert.equal(after.queued,1);assert.equal(after.flags[0].conflict,true);
  }catch(error){
+  console.log('SYNTHETIC_CONFLICT_FAILURE',JSON.stringify({vault:await conflictState(row.id,pendingTitle,expectedOfflineKey),posts:posts.slice(beforeConflictPosts).map(p=>({action:p.action,forEditedEvent:p.event?.id===row.id,own:p.account==='a'}))}));
   const observed=await page.evaluate(()=>({
    onLine:navigator.onLine,
    appHasLocalDevice:document.cookie.split(';').some(x=>x.trim().startsWith('__Host-rooz_local=')),

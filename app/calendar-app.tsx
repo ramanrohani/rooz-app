@@ -88,7 +88,7 @@ export default function CalendarApp(){
     }
    }
    if(!navigator.onLine){const account=await local.restore();if(account){loadedAccount.current=account;setError('');return}}
-   lease??=await captureDevice();
+   lease??=await captureDevice({retryIndeterminate:true});
    if(!lease.readable){
     staleDevice(false);setError(document.documentElement.lang==='en'?'Could not check the device. Try again.':'اعتبار دستگاه بررسی نشد. دوباره تلاش کن.');return;
    }
