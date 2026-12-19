@@ -7,170 +7,259 @@ import {postJson,Unconfirmed} from '../lib/browser-fetch';
 
 export type LocalState={offline:boolean;queue:Operation[];failed?:boolean;goals?:Payload;syncing?:boolean;visibilityEpoch?:number};
 export const initial:LocalState={offline:false,queue:[]};
-const message=()=>document.documentElement.lang==='en'?'Could not save on this device. Reconnect and review your changes.':'روی دستگاه ذخیره نشد. اتصال و تغییرات را بررسی کن.';
+const storageFailure=()=>document.documentElement.lang==='en'?'Could not save on this device. Reconnect and review your changes.':'روی دستگاه ذخیره نشد. اتصال و تغییرات را بررسی کن.';
+const onlineOnly=()=>document.documentElement.lang==='en'?'Reconnect to make this change.':'برای این تغییر به اینترنت وصل شو.';
 
+const browser={connect,forgetDevice,notifyTabs,supported,drain,postJson};
+const foreground=(data:Data)=>navigator.onLine&&(!data.couple||document.visibilityState==='visible');
+type Authorization={data:Data;generation:number};
+type Replay={authorization:Authorization;connection:Connection};
+
+// Rendering, persistence and transmission have different lifetimes. An
+// authenticated read authorizes only the current foreground context; a device
+// connection may retain its own encrypted drafts after that context is gone.
 export class LocalCalendar{
  connection?:Connection;
- live?:Data;
- privateView?:Data;
- private privacyTimer?:number;
  status=initial;
  refresh?:()=>void;
- timer?:number;
- failures=0;
- constructor(private readonly render:(data:Data|null)=>void,private readonly update:(value:LocalState)=>void){}
- set(changes:Partial<LocalState>){
+ private authorization?:Authorization;
+ private ownView?:Data;
+ private generation=0;
+ private session=0;
+ private privacyTimer?:number;
+ private wakeTimer?:number;
+ private restoreFailures=0;
+ private requestedReplay?:Replay;
+ private pumping=false;
+
+ constructor(private readonly render:(data:Data|null)=>void,private readonly update:(value:LocalState)=>void,
+  private readonly io:typeof browser=browser){}
+
+ get live(){return this.authorization?.data}
+ private set(changes:Partial<LocalState>){
   this.status={...this.status,...changes};
   this.update(this.status);
  }
- show(state:Vault){
-  if(!this.connection?.valid())return;
+ private active(connection:Connection){
+  return this.connection===connection&&connection.valid();
+ }
+ private nextRead(){
+  window.clearTimeout(this.privacyTimer);
+  this.authorization=undefined;
+  this.requestedReplay=undefined;
+  return ++this.generation;
+ }
+ private publish(connection:Connection,state:Vault){
+  if(!this.active(connection)||state.calendar.me!==connection.account)return;
   const view=project(state);
-  this.privateView=view.calendar;
-  const live=navigator.onLine&&this.live?.me===view.calendar.me?this.live:undefined;
-  const calendar=live?{
+  this.ownView=view.calendar;
+  const current=this.live;
+  const live=current?.me===connection.account&&foreground(current)?current:undefined;
+  this.render(live?{
    ...live,events:[...view.calendar.events,...live.events.filter(event=>!personalOfflineEvent(event,live.me))],
    personal_tasks:view.calendar.personal_tasks
-  }:view.calendar;
-  this.render(calendar);
+  }:view.calendar);
   this.set({queue:view.queue,goals:view.goals,offline:!live,failed:false});
  }
+
  hidePartner(){
-  window.clearTimeout(this.privacyTimer);
   const live=this.live;
-  this.live=undefined;
-  if(live)this.render(this.privateView?.me===live.me?this.privateView:snapshot(live));
-  this.set({offline:true,visibilityEpoch:(this.status.visibilityEpoch??0)+Number(!!live)});
+  this.nextRead();
+  if(live)this.render(this.ownView?.me===live.me?this.ownView:snapshot(live));
+  this.set({offline:true,syncing:false,visibilityEpoch:(this.status.visibilityEpoch??0)+Number(!!live)});
+ }
+ async disconnected(){
+  this.hidePartner();
+  this.io.notifyTabs('privacy-hide');
  }
  schedule(wait?:number){
-  window.clearTimeout(this.timer);
-  if(wait!==undefined&&navigator.onLine)this.timer=window.setTimeout(()=>this.refresh?.(),Math.max(250,wait));
+  window.clearTimeout(this.wakeTimer);
+  if(wait!==undefined&&navigator.onLine)this.wakeTimer=window.setTimeout(()=>this.refresh?.(),Math.max(250,wait));
+ }
+ private detach(){
+  this.nextRead();
+  this.schedule();
+  this.session++;
+  this.connection=undefined;
+  this.ownView=undefined;
+  this.render(null);
+  this.status=initial;
+  this.update(initial);
  }
  async lock(){
-  this.schedule();
-  this.connection=undefined;
-  this.live=undefined;
-  this.privateView=undefined;
-  window.clearTimeout(this.privacyTimer);
-  this.render(null);
-  this.set(initial);
-  await forgetDevice();
+  this.detach();
+  await this.io.forgetDevice();
  }
  async restore(){
   this.hidePartner();
+  const generation=this.generation;
   try{
-   this.connection??=await connect();
-   if(!this.connection?.valid())return;
-   const state=await this.connection.transaction();
-   this.show(state);
-   if(this.failures++<6)this.schedule(Math.min(60000,1000*2**this.failures));
+   const connection=this.connection?.valid()?this.connection:await this.io.connect();
+   if(generation!==this.generation||!connection?.valid())return;
+   this.connection=connection;
+   const state=await connection.transaction();
+   if(generation!==this.generation||!this.active(connection))return;
+   this.publish(connection,state);
+   if(this.restoreFailures++<6)this.schedule(Math.min(60000,1000*2**this.restoreFailures));
    return state.calendar.me;
-  }catch{this.set({failed:true})}
+  }catch{if(generation===this.generation)this.set({failed:true})}
  }
  async accept(data:Data,started:number){
   if(!navigator.onLine){this.hidePartner();return}
-  this.failures=0;
-  const visible=!data.couple||document.visibilityState==='visible';
-  this.live=visible?data:undefined;
-  window.clearTimeout(this.privacyTimer);
-  if(data.couple)this.privacyTimer=window.setTimeout(()=>this.hidePartner(),75000);
-  if(!data.offlineRevision||!supported()){
+  const previous=this.live;
+  const owner=previous?.me??this.connection?.account??this.ownView?.me;
+  const visible=foreground(data);
+  if(owner&&owner!==data.me)this.detach();
+  else if(previous&&(!visible||previous.couple!==data.couple))this.hidePartner();
+  const generation=this.nextRead();
+  this.restoreFailures=0;
+  const authorization=visible?{data,generation}:undefined;
+  this.authorization=authorization;
+  if(authorization&&data.couple)this.privacyTimer=window.setTimeout(()=>{
+   if(this.authorization===authorization)this.hidePartner();
+  },75000);
+  if(!data.offlineRevision||!this.io.supported()){
    this.render(visible?data:snapshot(data));
-   this.set({...initial,offline:!visible,failed:!!data.offlineRevision,visibilityEpoch:this.status.visibilityEpoch});
+   this.set({...initial,offline:!visible,failed:!!data.offlineRevision});
    return;
   }
   try{
-   if(!this.connection?.valid())this.connection=await connect(data.me);
-   const connection=this.connection;
-   if(!connection||connection.account!==data.me)throw Error('Account changed');
+   const connection=this.connection?.valid()?this.connection:await this.io.connect(data.me);
+   if(generation!==this.generation)return;
+   if(!connection?.valid()||connection.account!==data.me)throw Error('Account changed');
+   this.connection=connection;
    const saved=snapshot(data);
+   const onlineRecords=new Set(data.events.filter(event=>!personalOfflineEvent(event,data.me)).map(event=>event.id));
    const state=await connection.transaction(current=>{
-    // A different tab may already have acknowledged a write since GET started.
+    // A newer foreground context or a concurrent acknowledgement won.
+    if(generation!==this.generation||!this.active(connection))throw Error('Offline context changed');
     if(current.generation>started)return;
-    const onlineOnly=new Set(data.events.filter(event=>!personalOfflineEvent(event,data.me)).map(event=>event.id));
     for(const op of current.queue){
-     if((op.body.action==='save'||op.body.action==='delete')&&onlineOnly.has(op.record)){
+     if((op.body.action==='save'||op.body.action==='delete')&&onlineRecords.has(op.record)){
       op.reviewOnly=true;
       op.conflict=true;
      }
     }
     current.calendar=saved;
    },saved);
-   this.show(state);
+   if(generation!==this.generation||!this.active(connection))return;
+   this.publish(connection,state);
    this.schedule(state.generation>started?500:undefined);
-   if(this.live===data&&state.queue.length)void this.process(connection,data);
+   if(authorization&&state.queue.length)this.requestReplay({authorization,connection});
   }catch{
-   if(this.live!==data||!navigator.onLine)return;
+   if(generation!==this.generation||!authorization||!foreground(data))return;
    this.render(data);
    this.set({failed:true,offline:false});
   }
  }
- async disconnected(){
-  this.hidePartner();
-  notifyTabs('privacy-hide');
+
+ private usable(replay:Replay){
+  return this.authorization===replay.authorization&&replay.authorization.generation===this.generation&&
+   foreground(replay.authorization.data)&&this.active(replay.connection);
  }
- async process(connection:Connection,data:Data){
-  this.set({syncing:true});
+ private requestReplay(replay:Replay){
+  // At most one replay per tab. Bursts replace the pending authorization
+  // instead of starting another attempt against a stale partnership.
+  this.requestedReplay=replay;
+  if(this.pumping)return;
+  this.pumping=true;
+  void this.pump();
+ }
+ private async pump(){
   try{
-   const result=await drain(connection,data.couple??null,()=>this.live===data);
-   if(result==='expired'){
-    await this.lock();
-    location.reload();
-    return;
+   while(this.requestedReplay){
+    const replay=this.requestedReplay;
+    this.requestedReplay=undefined;
+    if(!this.usable(replay))continue;
+    const {connection,authorization}=replay;
+    this.set({syncing:true});
+    try{
+     const result=await this.io.drain(connection,authorization.data.couple??null,()=>this.usable(replay),()=>this.active(connection));
+     if(result==='expired'&&this.active(connection)){
+      // Loss of session is authoritative for this device attachment, even if
+      // another calendar read refreshed its partnership in the meantime.
+      await this.lock();
+      location.reload();
+      return;
+     }
+     if(!this.usable(replay))continue;
+     if(result==='busy'){this.schedule(16000);continue}
+     const state=await connection.transaction();
+     if(!this.usable(replay))continue;
+     this.publish(connection,state);
+     this.schedule(delay(state.queue));
+    }catch{if(this.usable(replay))this.set({failed:true})}
    }
-   if(result==='busy'){this.schedule(16000);return}
-   const state=await connection.transaction();
-   this.show(state);
-   this.schedule(delay(state.queue));
-  }catch{this.set({failed:true})}
-  finally{this.set({syncing:false})}
+  }finally{
+   this.pumping=false;
+   if(this.status.syncing)this.set({syncing:false});
+  }
  }
  async changed(){
-  if(!this.connection?.valid())return;
-  try{this.show(await this.connection.transaction())}catch{this.set({failed:true})}
+  const connection=this.connection;
+  if(!connection?.valid())return;
+  try{this.publish(connection,await connection.transaction())}
+  catch{if(this.active(connection))this.set({failed:true})}
  }
  async resolve(record?:string){
-  if(!this.connection){this.refresh?.();return}
+  const connection=this.connection;
+  if(!connection?.valid()){this.refresh?.();return}
   try{
-   const state=await this.connection.transaction(current=>{
+   const state=await connection.transaction(current=>{
+    if(!this.active(connection))throw Error('Offline device changed');
     if(record)current.queue=current.queue.filter(op=>op.record!==record);
     else retry(current);
    });
-   this.show(state);
-   notifyTabs('changed');
+   if(!this.active(connection))return;
+   this.publish(connection,state);
+   this.io.notifyTabs('changed');
    this.refresh?.();
-  }catch{this.set({failed:true})}
+  }catch{if(this.active(connection))this.set({failed:true})}
  }
  async rememberGoals(data:Payload,me:string,space:string|null){
-  if(this.connection?.account!==me||this.live?.me!==me||(this.live.couple??null)!==space)return;
+  const connection=this.connection,authorization=this.authorization;
+  const current=()=>this.authorization===authorization&&authorization?.data.me===me&&
+   (authorization.data.couple??null)===space;
+  if(!connection||connection.account!==me||!this.active(connection)||!current())return;
   try{
-   const state=await this.connection.transaction(current=>{
-    if(this.live?.me===me&&(this.live.couple??null)===space)current.goals=goalSnapshot(data,me,space);
+   const state=await connection.transaction(cache=>{
+    if(!current()||!this.active(connection))throw Error('Offline context changed');
+    cache.goals=goalSnapshot(data,me,space);
    });
-   this.set({goals:project(state).goals});
-  }catch{this.set({failed:true})}
+   if(current()&&this.active(connection))this.set({goals:project(state).goals});
+  }catch{if(current()&&this.active(connection))this.set({failed:true})}
  }
- async write(calendar:Data,body:Record<string,unknown>,key?:string,personalGoal=false){
-  const connection=this.connection;
-  const live=this.live?.me===calendar.me?this.live:undefined;
+ async write(calendar:Data,body:Record<string,unknown>,key?:string,personalGoal=false,space=calendar.couple??null){
+  const session=this.session;
+  const connection=this.connection?.account===calendar.me?this.connection:undefined;
+  const prior=this.live;
   const op=connection?.valid()?await operation(calendar,body,key,personalGoal):undefined;
+  const live=this.live;
   const pending=this.status.queue.some(item=>item.record===op?.record);
-  if(!pending&&live&&!this.status.offline&&navigator.onLine){
+  if(!pending&&prior?.me===calendar.me&&(prior.couple??null)===space&&live?.me===calendar.me&&
+     (live.couple??null)===space&&this.session===session&&(!connection||this.active(connection))&&
+     !this.status.offline&&foreground(live)){
    try{
-    return await postJson(body.action==='progress'?'/api/goals':'/api/calendar',{
-     ...body,account:calendar.me,space:live.couple??null,requestId:key
+    const received=await this.io.postJson(body.action==='progress'?'/api/goals':'/api/calendar',{
+     ...body,account:calendar.me,space,requestId:key
     });
-   }catch(error){
-    if(!(error instanceof Unconfirmed)||!op)throw error;
-   }
+    const current=this.live;
+    if(this.session!==session||(connection&&!this.active(connection))||
+       (current&&(current.me!==calendar.me||(current.couple??null)!==space)))throw Error(onlineOnly());
+    return received;
+   }catch(error){if(!(error instanceof Unconfirmed)||!op)throw error}
   }
-  if(!op||!connection)throw Error(document.documentElement.lang==='en'?'Reconnect to make this change.':'برای این تغییر به اینترنت وصل شو.');
+  if(!op||!connection||!this.active(connection))throw Error(onlineOnly());
   try{
-   const state=await connection.transaction(current=>enqueue(current,op));
-   this.show(state);
-   notifyTabs('changed');
+   const state=await connection.transaction(current=>{
+    if(!this.active(connection))throw Error(onlineOnly());
+    enqueue(current,op);
+   });
+   if(!this.active(connection))throw Error(onlineOnly());
+   this.publish(connection,state);
+   this.io.notifyTabs('changed');
    this.schedule(1000);
    return {local:true};
-  }catch{throw Error(message())}
+  }catch{throw Error(storageFailure())}
  }
 }

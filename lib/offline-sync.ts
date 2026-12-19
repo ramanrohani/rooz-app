@@ -2,7 +2,7 @@ import {fetchWithTimeout} from './browser-fetch';
 import {acknowledge,check,type Operation} from './offline-operations';
 import {notifyTabs,type Connection,type Vault} from './offline-store';
 
-const limit=6;
+const maxAttempts=6,maxBatch=30;
 export function head(queue:Operation[]){
  const blocked=new Set<string>();
  for(const op of queue){
@@ -10,13 +10,16 @@ export function head(queue:Operation[]){
   if(!blocked.has(op.record))return op;
  }
 }
+const remaining=(op:Operation)=>op.attempts<maxAttempts?Math.max(0,op.next-Date.now()):undefined;
 export function delay(queue:Operation[]){
  const op=head(queue);
- if(!op||op.attempts>=limit)return;
- return Math.max(0,op.next-Date.now());
+ return op&&remaining(op);
 }
 
-async function transmit(op:Operation,space:string|null){
+type Settlement='received'|'conflict'|'retry';
+type Outcome=Settlement|'expired';
+
+async function transmit(op:Operation,space:string|null):Promise<Outcome>{
  const url=op.body.action==='progress'?'/api/goals':'/api/calendar';
  try{
   const response=await fetchWithTimeout(url,{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -32,39 +35,59 @@ async function transmit(op:Operation,space:string|null){
 }
 
 export function retry(state:Vault){
- for(const op of state.queue){
-  op.attempts=0;
-  op.next=0;
+ for(const op of state.queue){op.attempts=0;op.next=0}
+}
+function settle(state:Vault,id:string,result:Settlement){
+ const item=state.queue.find(row=>row.id===id);
+ // Preserve a more recent discard/review decision. Only the exact still
+ // pending operation may receive an acknowledgement.
+ if(!item||item.conflict||item.reviewOnly)return false;
+ switch(result){
+  case 'received':acknowledge(state,item);break;
+  case 'conflict':item.conflict=true;break;
+  case 'retry':
+   item.attempts++;
+   item.next=Date.now()+Math.min(60000,2000*2**(item.attempts-1));
+   break;
  }
+ return true;
 }
 
-// Called only after a complete authenticated calendar read. No transaction is
-// held over the network. Each acknowledgement and its projection commit together.
-export function drain(connection:Connection,space:string|null,allowed:()=>boolean){
- return navigator.locks.request('rooz-sync',{ifAvailable:true},async lock=>{
+type DrainResult='busy'|'idle'|'changed'|'expired';
+
+// The per-origin replay lock holds one short batch, not a vault transaction
+// over the network. A completed POST can settle only on the same live device;
+// subsequent POSTs always recheck the foreground authorization.
+export async function drain(connection:Connection,space:string|null,allowed:()=>boolean,attached=()=>true):Promise<DrainResult>{
+ const active=()=>connection.valid()&&attached();
+ const canSend=()=>navigator.onLine&&active()&&allowed();
+ return await navigator.locks.request('rooz-sync',{ifAvailable:true},async lock=>{
   if(!lock)return 'busy';
   let changed=false;
-  for(let i=0;i<30&&navigator.onLine&&allowed();i++){
-   const state=await connection.transaction();
-   const op=head(state.queue);
-   if(!op||delay(state.queue)!==0||!allowed())break;
-   const status=check(state.calendar,op);
-   const result=status==='send'?await transmit(op,space):status;
-   if(result==='expired')return 'expired';
-   await connection.transaction(current=>{
-    const item=current.queue.find(row=>row.id===op.id);
-    if(!item)return;
-    if(result==='received')acknowledge(current,item);
-    else if(result==='conflict')item.conflict=true;
-    else{
-     item.attempts++;
-     item.next=Date.now()+Math.min(60000,2000*2**(item.attempts-1));
-    }
-   });
-   changed=true;
-   if(result==='retry')break;
+  try{
+   for(let i=0;i<maxBatch&&canSend();i++){
+    const state=await connection.transaction();
+    const op=head(state.queue);
+    if(!op||remaining(op)!==0||!canSend())break;
+    const intent=check(state.calendar,op);
+    const outcome=intent==='send'?await transmit(op,space):intent;
+    if(outcome==='expired')return 'expired';
+    if(!active())break;
+    let committed=false;
+    try{
+     await connection.transaction(current=>{
+      if(!active())throw Error('Offline device changed');
+      committed=settle(current,op.id,outcome);
+     });
+    }catch(error){if(!active())break;throw error}
+    if(committed)changed=true;
+    if(outcome==='retry')break;
+   }
+   return changed?'changed':'idle';
+  }finally{
+   // A later failure or session expiry must not suppress a prior committed
+   // acknowledgement in sibling tabs.
+   if(changed)notifyTabs('changed');
   }
-  if(changed)notifyTabs('changed');
-  return changed?'changed':'idle';
  });
 }

@@ -100,7 +100,7 @@ export default function Goals({me,couple,hasPartner,calendar='persian',onChanged
    if(state.calendar.me!==me)throw Error('حساب تغییر کرده است.');
    const change=body as Record<string,unknown>;
    const personal=!!state.goals?.goals.some(goal=>goal.id===change.goal_id);
-   const result=await local.write(state.calendar,change,undefined,personal);
+   const result=await local.write(state.calendar,change,undefined,personal,couple??null);
    if('local' in result)return true;
   }else await call(body);
   await load();onChanged?.();setMessageType('ok');setMessage(success);return true}catch(e){setMessageType('error');setMessage((e as Error).message);if(form)setFormError((e as Error).message);if(progressGoal)setProgressError((e as Error).message);return false}finally{setBusy(false)}}
