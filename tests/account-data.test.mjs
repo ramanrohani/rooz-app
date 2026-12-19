@@ -175,15 +175,122 @@ test('Google jobs survive local deletion, retry briefly, and never write origina
 test('a concurrent Google cleanup completion is recorded using its persisted outcome',async t=>{
  const {sql,call,env,ledgerStore}=await fixture(t);
  sql.exec("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES('gcal','a','','',0,'',0,0)");
- const prepare=env.DB.prepare;
- t.mock.method(env.DB,'prepare',query=>{
-  if(query.startsWith('SELECT state,next_attempt,attempts')){
+ const batch=env.DB.batch.bind(env.DB);
+ t.mock.method(env.DB,'batch',async statements=>{
+  const result=await batch(statements);
+  // Race only after the actual atomic transaction and before its caller
+  // can act on its (correct but now older) pending receipt.
+  if(result.at(-1)?.results?.[0]?.state==='pending'){
    sql.exec("UPDATE mu_account_deletions SET state='complete',attempts=1,lease_until=-1 WHERE user_id='a'");
   }
-  return prepare(query);
+  return result;
  });
- assert.equal((await call('delete','a',{password,confirmation:phrase})).status,200);
+ const deletion=await call('delete','a',{password,confirmation:phrase});
+ assert.equal(deletion.status,202);
+ const receipt=(await deletion.json()).receipt;
+ const pre=await (await call('deletion-status','guest',{receipt})).json();
+ assert.equal(pre.state,'pending');
+ assert.equal(pre.lifecycleState,'tombstone_committed');
+ await api.runAccountDeletionCleanup(env);
+ const post=await (await call('deletion-status','guest',{receipt})).json();
+ assert.equal(post.state,'complete');
  const record=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a');
  assert.equal(record.lifecycleState,'deletion_completed');
  assert.equal(record.externalCleanup.googleCalendar,'revoked');
+});
+
+test('reservation whose atomic acknowledgement was lost fences without purging in that invocation',async t=>{
+ const {sql,call,env,ledgerStore}=await fixture(t);
+ const batch=env.DB.batch.bind(env.DB);
+ let faults=0;
+ t.mock.method(env.DB,'batch',async statements=>{
+  const answer=await batch(statements);
+  if(!faults&&answer.length===7&&answer[0].meta.changes===1){
+   faults++;
+   throw Error('Synthetic loss of reservation acknowledgement');
+  }
+  return answer;
+ });
+ const res=await call('delete','a',{password,confirmation:phrase});
+ assert.equal(res.status,202);
+ assert.equal(faults,1);
+ const receipt=(await res.json()).receipt;
+ const status=await (await call('deletion-status','guest',{receipt})).json();
+ assert.equal(status.lifecycleState,'deletion_pending');
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_users WHERE id='a'").get().n,1);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_sessions WHERE user_id='a'").get().n,0);
+ assert.equal(await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a'),null);
+ await api.runAccountDeletionCleanup(env);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_users WHERE id='a'").get().n,0);
+});
+
+test('dedicated staged deletion holds safely until three separate slots prove freshness',async t=>{
+ const {sql,call,env}=await fixture(t);
+ env.ACCOUNT_DELETION_DEDICATED_CRON='true';
+ const held=async()=>{
+  const response=await call('delete','a',{password,confirmation:phrase});
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).code,'DELETION_CRON_UNVERIFIED');
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_sessions WHERE user_id='a'").get().n,1);
+  assert.equal(sql.prepare("SELECT active FROM mu_spaces WHERE id='pair'").get().active,1);
+ };
+ await held();
+ await api.runDedicatedAccountDeletionUnit(env,0);
+ await api.runDedicatedAccountDeletionUnit(env,120000);
+ await api.runDedicatedAccountDeletionUnit({...env,MAINTENANCE_MODE:'true'},240000);
+ await held();
+ await api.runDedicatedAccountDeletionUnit(env,240000);
+ sql.prepare('UPDATE mu_limits SET expires=0 WHERE key=?').run('rooz-dedicated-deletion-terminal-v1');
+ await held();
+ await api.runDedicatedAccountDeletionUnit(env,120000);
+ const result=await call('delete','a',{password,confirmation:phrase});
+ assert.equal(result.status,200);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_sessions WHERE user_id='a'").get().n,0);
+});
+
+test('dedicated Google tick persists bounded chunks and never reports ready before terminal witness',async t=>{
+ const {sql,call,env,ledgerStore,request}=await fixture(t);
+ env.ACCOUNT_DELETION_DEDICATED_CRON='true';
+ for(const time of [0,120000,240000])await api.runDedicatedAccountDeletionUnit(env,time);
+ const access=await api.encryptSecret('synthetic-access',env.GOOGLE_TOKEN_ENCRYPTION_KEY,'a','access_token');
+ const refresh=await api.encryptSecret('synthetic-refresh',env.GOOGLE_TOKEN_ENCRYPTION_KEY,'a','refresh_token');
+ sql.prepare("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES('gcal','a',?,?,0,'',0,0)").run(access,refresh);
+ for(let i=0;i<7;i++){
+  sql.prepare("INSERT INTO mu_gcal_watch_channels(channel_id,connection_id,user_id,calendar_id,resource_id,token_hash,expiration,created_at,updated_at) VALUES(?,'gcal','a',?,'resource','hash',?,0,0)")
+   .run('synthetic-watch'+i,'synthetic-calendar'+i,Date.now()+60000);
+ }
+ const seen=[];
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const path=new URL(input).pathname;
+  assert.equal(init?.method,'POST');
+  assert.ok(['/calendar/v3/channels/stop','/revoke'].includes(path));
+  seen.push(path);
+  return new Response(null,{status:204});
+ });
+ const callbacks=[];
+ const response=await api.accountDataRequest(request('delete','a',{password,confirmation:phrase}),env,{waitUntil:p=>callbacks.push(p)});
+ assert.equal(response.status,202);
+ const receipt=(await response.json()).receipt;
+ assert.equal(callbacks.length,0);
+ assert.equal(seen.length,0);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM mu_sessions WHERE user_id='a'").get().n,0);
+ assert.equal(sql.prepare("SELECT active FROM mu_spaces WHERE id='pair'").get().active,0);
+ const state=()=>sql.prepare("SELECT state,attempts,channels,lease_until,access_token_enc,refresh_token_enc FROM mu_account_deletions WHERE user_id='a'").get();
+ await api.runDedicatedAccountDeletionUnit(env,240000);
+ assert.equal(seen.length,6);
+ assert.equal(JSON.parse(state().channels).length,1);
+ assert.equal(state().state,'pending');
+ assert.equal(state().attempts,0);
+ await api.runDedicatedAccountDeletionUnit(env,240000);
+ assert.equal(seen.length,8);
+ assert.equal(seen.at(-1),'/revoke');
+ assert.equal(state().state,'complete');
+ assert.equal(state().lease_until,-1);
+ assert.deepEqual([state().access_token_enc,state().refresh_token_enc],['','']);
+ assert.equal((await (await call('deletion-status','guest',{receipt})).json()).state,'pending');
+ await api.runDedicatedAccountDeletionUnit(env,120000);
+ assert.equal(seen.length,8);
+ assert.equal((await (await call('deletion-status','guest',{receipt})).json()).state,'complete');
+ const ledger=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a');
+ assert.equal(ledger.externalCleanup.googleCalendar,'revoked');
 });

@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {importTestBundle} from './helpers/coverage.mjs';
 
-const {LocalCalendar,drain,operation,snapshot}=await importTestBundle(`
+const {LocalCalendar,drain,operation,snapshot,device,captureDevice,forgetDevice}=await importTestBundle(`
  export {LocalCalendar} from './app/local-calendar';
  export {drain} from './lib/offline-sync';
  export {operation,snapshot} from './lib/offline-operations';
+ export {device,captureDevice,forgetDevice} from './lib/offline-store';
 `);
 const now=()=>Date.now()+1000;
 const pause=()=>new Promise(resolve=>setImmediate(resolve));
@@ -47,7 +48,7 @@ function fixture(t){
 function vault(data,queue=[]){
  let state={calendar:snapshot(data),queue,generation:0};
  return {
-  account:data.me,valid:()=>true,
+  account:data.me,valid:async()=>true,lease:{current:async()=>true,revoke:async()=>{}},
   before:undefined,
   async transaction(update){
    const before=this.before;
@@ -262,4 +263,140 @@ test('two tabs share replay lock; committed ack is signaled even if later operat
  assert.deepEqual(connection.state().queue.map(item=>item.id),[second.id]);
  assert.equal(connection.state().calendar.personal_tasks[0].title,'first');
  assert.deepEqual(globals.notices,['changed']);
+});
+
+
+test('native device reads never fall back to a stale document value; old browsers use the document only without the API',async t=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'cookieStore');
+ const current=fixture(t);
+ const stale='a'.repeat(64),live='b'.repeat(64);
+ current.document.cookie='__Host-rooz_local='+stale;
+ let calls=0,next={value:live};
+ Object.defineProperty(globalThis,'cookieStore',{configurable:true,value:{async get(name){
+  assert.equal(name,'__Host-rooz_local');calls++;
+  if(next instanceof Error)throw next;
+  return next;
+ }}});
+ t.after(()=>previous?Object.defineProperty(globalThis,'cookieStore',previous):delete globalThis.cookieStore);
+ assert.equal(await device(),live);
+ next=null;
+ assert.equal(await device(),undefined);
+ next=new Error('restricted');
+ assert.equal(await device(),undefined);
+ next={value:'malformed'};
+ assert.equal(await device(),undefined);
+ assert.equal(calls,4);
+ delete globalThis.cookieStore;
+ assert.equal(await device(),stale);
+});
+
+
+test('disconnect while checking the device cannot re-authorize an older partner snapshot',async t=>{
+ fixture(t);
+ const old=calendar('a','old'),connection=vault(old);
+ const {local,renders}=controller(connection);
+ await local.accept(old,now());
+ assert.equal(renders.at(-1).events.some(event=>event.title==='Partner old'),true);
+ const entered=deferred(),release=deferred();
+ const stale=local.accept(old,now(),{
+  async current(){entered.resolve();await release.promise;return true},
+  async revoke(){},
+ });
+ await entered.promise;
+ await local.disconnected();
+ const redacted=renders.length;
+ assert.equal(renders.at(-1).events.some(event=>event.title==='Partner old'),false);
+ release.resolve();
+ await stale;
+ assert.equal(local.live,undefined,'The older response must not become an active foreground authorization');
+ assert.equal(renders.length,redacted,'The older response must not render or publish');
+});
+
+test('confirmed missing device and a failed identity read are not the same lease',async t=>{
+ fixture(t);
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'cookieStore');
+ let failure=false;
+ Object.defineProperty(globalThis,'cookieStore',{configurable:true,value:{async get(){
+  if(failure)throw Error('cookie IPC temporarily failed');
+  return null;
+ }}});
+ t.after(()=>previous?Object.defineProperty(globalThis,'cookieStore',previous):delete globalThis.cookieStore);
+ const absent=await captureDevice();
+ assert.equal(await absent.current(),true,'This is a confirmed absence for the authenticated online-only path');
+ failure=true;
+ assert.equal(await absent.current(),false,'A failed current read does not prove the device remains absent');
+ const unknown=await captureDevice();
+ assert.equal(await unknown.current(),false,'Repeated read errors never prove an unchanged device');
+ failure=false;
+ assert.equal(await unknown.current(),false,'A lease whose starting identity was unknown cannot be retroactively granted');
+});
+
+
+test('an observed denial fences offline restore in the current controller even when persistent cleanup cannot be confirmed',async t=>{
+ const globals=fixture(t);
+ const own=calendar(),connection=vault(own,[await personal(own,'pending-before-denial')]);
+ let revocations=0;
+ const {local,renders}=controller(connection,{async forgetDevice(){revocations++;/* Both browser-backed cleanup operations failed. */}});
+ await local.accept(own,now());
+ assert.ok(local.connection);
+ await local.lock(connection.lease);
+ assert.equal(revocations,1);
+ assert.equal(renders.at(-1),null);
+ globals.navigator.onLine=false;
+ assert.equal(await local.restore(),undefined,'A browser failure must not undo the authenticated denial');
+ assert.equal(local.connection,undefined);
+ assert.equal(connection.state().queue.length,1);
+ globals.navigator.onLine=true;
+ await local.accept(own,now());
+ assert.equal(local.connection,connection,'A fresh authenticated online read may reopen the original account');
+});
+
+
+test('a replay denial still locks its captured device when the cookie reader becomes unavailable',async t=>{
+ const globals=fixture(t);
+ const own=calendar(),pending=await personal(own,'pending-after-401');
+ const connection=vault(own,[pending]);
+ const posted=deferred(),response=deferred(),revoked=deferred();
+ let valid=true;
+ connection.valid=async()=>valid;
+ useFetch(t,async(path,request)=>{
+  assert.equal(path,'/api/calendar');
+  assert.equal(JSON.parse(request.body).requestId,pending.id);
+  posted.resolve();
+  await response.promise;
+  return new Response(null,{status:401});
+ });
+ const {local,renders}=controller(connection,{drain,async forgetDevice(lease){
+  assert.equal(lease,connection.lease);
+  revoked.resolve(); // Even if the persistence layer then cannot remove it.
+ }});
+ await local.accept(own,now());
+ let deadline;
+ try{
+  await Promise.race([posted.promise,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Expected replay was not sent')),3000)})]);
+  clearTimeout(deadline);
+  valid=false;
+  response.resolve();
+  await Promise.race([revoked.promise,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Observed 401 did not revoke the captured lease')),3000)})]);
+ }finally{clearTimeout(deadline);response.resolve()}
+ await pause();
+ assert.equal(local.status.sessionExpired,true);
+ assert.equal(renders.at(-1),null);
+ assert.equal(globals.reloads,0,'A browser reload would discard the controller fence');
+ valid=true;globals.navigator.onLine=false;
+ assert.equal(await local.restore(),undefined);
+ assert.equal(connection.state().queue[0].id,pending.id);
+});
+
+
+test('forgetting an absent or already-revoked lease does not rebroadcast a new lock',async t=>{
+ const globals=fixture(t);
+ globals.document.cookie='';
+ await forgetDevice(await captureDevice());
+ assert.deepEqual(globals.notices,[]);
+ globals.document.cookie='__Host-rooz_local='+'a'.repeat(64);
+ const lease=await captureDevice();
+ await forgetDevice(lease);
+ await forgetDevice(lease);
+ assert.deepEqual(globals.notices,['lock']);
 });

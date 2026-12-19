@@ -59,27 +59,27 @@ type DrainResult='busy'|'idle'|'changed'|'expired';
 // over the network. A completed POST can settle only on the same live device;
 // subsequent POSTs always recheck the foreground authorization.
 export async function drain(connection:Connection,space:string|null,allowed:()=>boolean,attached=()=>true):Promise<DrainResult>{
- const active=()=>connection.valid()&&attached();
- const canSend=()=>navigator.onLine&&active()&&allowed();
+ const active=async()=>attached()&&await connection.valid()&&attached();
+ const canSend=async()=>await active()&&navigator.onLine&&allowed();
  return await navigator.locks.request('rooz-sync',{ifAvailable:true},async lock=>{
   if(!lock)return 'busy';
   let changed=false;
   try{
-   for(let i=0;i<maxBatch&&canSend();i++){
+   for(let i=0;i<maxBatch&&await canSend();i++){
     const state=await connection.transaction();
     const op=head(state.queue);
-    if(!op||remaining(op)!==0||!canSend())break;
+    if(!op||remaining(op)!==0||!await canSend())break;
     const intent=check(state.calendar,op);
     const outcome=intent==='send'?await transmit(op,space):intent;
     if(outcome==='expired')return 'expired';
-    if(!active())break;
+    if(!await active())break;
     let committed=false;
     try{
      await connection.transaction(current=>{
-      if(!active())throw Error('Offline device changed');
+      if(!attached())throw Error('Offline device changed');
       committed=settle(current,op.id,outcome);
      });
-    }catch(error){if(!active())break;throw error}
+    }catch(error){if(!await active())break;throw error}
     if(committed)changed=true;
     if(outcome==='retry')break;
    }

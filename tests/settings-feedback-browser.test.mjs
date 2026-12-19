@@ -25,6 +25,7 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
  const server=createServer((req,res)=>{
   if(req.url==='/app.js'){res.setHeader('content-type','text/javascript');return res.end(outputFiles[0].contents)}
   res.setHeader('Content-Type','text/html; charset=utf-8');
+  if(req.url==='/login')return res.end('<!doctype html><title>Synthetic sign-in landing</title>');
   res.end(`<!doctype html><html lang="fa" dir="rtl" data-theme="green" data-appearance="normal"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script src="/app.js"></script>`);
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
@@ -51,6 +52,7 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
    const page=await context.newPage();
    const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
+   let currentAccount='u1',logouts=0;
 
    const submittedReports=[
     {
@@ -85,9 +87,13 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
     if(url.pathname==='/api/auth/sessions'){
      return route.fulfill({json:{totalActive:2,sessions:[{id:1,current:true,expiresAt:Date.now()+86400000},{id:2,current:false,expiresAt:Date.now()+43200000}],ok:true,revoked:1}});
     }
+    if(url.pathname==='/api/auth/logout'){
+     logouts++;
+     return route.fulfill({json:{ok:true}});
+    }
     if(url.pathname==='/api/calendar'){
      return route.fulfill({json:{
-      me:'u1',couple:'c1',cycleEligible:true,cycleGender:'female',
+      me:currentAccount,couple:'c1',cycleEligible:true,cycleGender:'female',
       features:['tasks','goals','reminders','couple','free-time'],
       members:[{id:'u1',name:'رامان',slot:1},{id:'u2',name:'پارتنر',slot:2}],
       events:[],tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],
@@ -187,6 +193,20 @@ test('redesigned Settings hub, search, subpages, contextual feedback and admin n
 
     await page.getByRole('button',{name:'بازگشت به تنظیمات'}).click();
     assert.equal(await page.getByRole('button',{name:/داشبورد مدیریت گزارش‌ها/}).count(),0);
+
+    // The Settings page still belongs to u1, but an ordinary server read
+    // now authenticates u2. A stale UI must not send an actual sign-out.
+    currentAccount='u2';
+    const signOut=page.getByRole('button',{name:'خروج از حساب کاربری'});
+    await signOut.click();
+    await page.getByText('ارتباط برقرار نشد.',{exact:true}).waitFor();
+    assert.equal(logouts,0,'Stale settings must not sign out the replacement account');
+    currentAccount='u1';
+    const authorizedLogout=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/logout');
+    await signOut.click();
+    assert.equal((await authorizedLogout).status(),200);
+    await page.waitForURL(origin+'/login');
+    assert.equal(logouts,1,'A matching account still signs out normally');
    }
 
    assert.deepEqual(errors,[]);

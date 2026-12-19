@@ -1,6 +1,7 @@
 'use client';
 
-import {connect,forgetDevice} from '../../lib/offline-store';
+import {captureDevice,connect,forgetDevice,type DeviceLease} from '../../lib/offline-store';
+import {fetchWithTimeout} from '../../lib/browser-fetch';
 import { useState, type FormEvent } from 'react';
 import {
  AlertCircle,
@@ -81,6 +82,7 @@ type CategoryGroup = {
 
 export type SettingsHubProps = {
  account: string;
+ deviceLease?: DeviceLease;
  activeSubpage: SettingsSubpage;
  onSelectSubpage: (next: SettingsSubpage) => void;
  contextualFeedback: ContextualFeedbackSeed | null;
@@ -451,14 +453,26 @@ export default function SettingsHub(props: SettingsHubProps) {
 
  async function handleLogout() {
   if (loggingOut) return;
-  const connection=await connect().catch(()=>undefined);
-  const state=await connection?.transaction().catch(()=>undefined);
-  if(state?.queue.length&&!confirm(document.documentElement.lang==='en'?'Unsent changes will stay locked on this device. Sign back into this account to sync. Sign out?':'تغییرات ارسال‌نشده روی این دستگاه قفل می‌شوند. برای همگام‌سازی دوباره وارد همین حساب شو. خارج می‌شوی؟'))return;
   setLoggingOut(true);
   try {
+   const lease=props.deviceLease??await captureDevice();
+   if(!props.account||(lease.readable&&!await lease.current()))throw new Error();
+   const connection=lease.readable?await connect().catch(()=>undefined):undefined;
+   if(connection&&connection.account!==props.account)throw new Error();
+   const state=await connection?.transaction().catch(()=>undefined);
+   if(state?.queue.length&&!confirm(document.documentElement.lang==='en'?'Unsent changes will stay locked on this device. Sign back into this account to sync. Sign out?':'تغییرات ارسال‌نشده روی این دستگاه قفل می‌شوند. برای همگام‌سازی دوباره وارد همین حساب شو. خارج می‌شوی؟')){
+    setLoggingOut(false);return;
+   }
+   if(!connection&&!props.deviceLease){
+    // An online-only view needs a fresh authenticated account check. It
+    // must not log out B when the visible settings still belong to A.
+    const scope=await fetchWithTimeout('/api/calendar',{credentials:'include',cache:'no-store'});
+    if(!scope.ok||(await scope.json() as {me?:string}).me!==props.account)throw new Error();
+   }
+   if(lease.readable&&!await lease.current())throw new Error();
    const response = await fetch('/api/auth/logout', { method: 'POST' });
    if (!response.ok) throw new Error();
-   await forgetDevice();
+   await forgetDevice(lease);
    window.location.replace('/login');
   } catch {
    props.toast('ارتباط برقرار نشد.');

@@ -21,6 +21,7 @@ import {useDialogMotion} from '../hooks/use-dialog-motion';
 import {useGlassMotion} from '../hooks/use-glass-motion';
 import {normalizeAppearance,DEFAULT_APPEARANCE,type AppearancePreference} from '../lib/appearance';
 import {fetchWithTimeout} from '../lib/browser-fetch';
+import {captureDevice,listenToTabs,type DeviceLease} from '../lib/offline-store';
 import PeriodTracker,{cycleLabels,type CycleData} from './period-tracker';
 import {cycleMarks} from '../lib/period-cycle';
 import {useEffect,useRef,useState,useCallback,useMemo} from 'react';
@@ -70,25 +71,57 @@ export default function CalendarApp(){
   }
   busy.current=true;
   const version=membershipVersion.current;
+  let lease:DeviceLease|undefined;
+  const staleDevice=(retry=true)=>{
+   if(version!==membershipVersion.current)return;
+   local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
+   if(retry)revalidate.current=true;
+  };
   if(!quiet)setSyncing(true);
   try{
-   if(local.connection&&!local.connection.valid()){location.reload();return}
+   const connection=local.connection;
+   if(connection){
+    const valid=await connection.valid();
+    if(local.connection===connection){
+     if(!valid){setData(null);location.reload();return}
+     lease=connection.lease;
+    }
+   }
    if(!navigator.onLine){const account=await local.restore();if(account){loadedAccount.current=account;setError('');return}}
+   lease??=await captureDevice();
+   if(!lease.readable){
+    staleDevice(false);setError(document.documentElement.lang==='en'?'Could not check the device. Try again.':'اعتبار دستگاه بررسی نشد. دوباره تلاش کن.');return;
+   }
+   if(!await lease.current()){staleDevice();return}
+   if(version!==membershipVersion.current)return;
    const started=Date.now();
    const j=await readCalendar(()=>{local.hidePartner();setReminder(null);setPartnerCycle(null)});
-   if(loadedAccount.current&&loadedAccount.current!==j.me){setData(null);location.reload();return}
+   if(!await lease.current()){staleDevice();return}
    if(version!==membershipVersion.current||!navigator.onLine)return;
+   if(loadedAccount.current&&loadedAccount.current!==j.me){setData(null);location.reload();return}
    loadedAccount.current=j.me;
-   await local.accept(j,started);
+   await local.accept(j,started,lease);
+   if(!await lease.current()){staleDevice();return}
+   if(version!==membershipVersion.current)return;
    setError('');setUnauthorized(false);
    setLastSync(new Date().toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}));
   }catch(e){
+   if(e instanceof SessionEnded&&lease){
+    // A real denial belongs to the captured request, even if the cookie
+    // reader cannot answer now. Redact immediately and revoke that wrapper;
+    // the lease will expire a cookie only if it still identifies this device.
+    local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
+    // lock detaches and fences synchronously before checking persistence.
+    // Drop any already coalesced focus/online request for the denied view.
+    revalidate.current=false;
+    await local.lock(lease);
+    revalidate.current=false;
+    setUnauthorized(true);setError(e.message);return;
+   }
+   if(lease&&!await lease.current()){staleDevice();return}
    if(version!==membershipVersion.current)return;
    local.hidePartner();setReminder(null);setPartnerCycle(null);
-   if(e instanceof SessionEnded){
-    await local.lock();
-    setUnauthorized(true);
-   }else if(e instanceof TypeError||e instanceof DOMException||e instanceof Unavailable){
+   if(e instanceof TypeError||e instanceof DOMException||e instanceof Unavailable){
     const account=await local.restore();
     if(account){loadedAccount.current=account;setError('');return}
    }
@@ -98,30 +131,36 @@ export default function CalendarApp(){
    // Preserve a connectivity change during an in-flight read. Coalesce bursts.
    if(revalidate.current){
     revalidate.current=false;
-    queueMicrotask(()=>local.refresh?.());
+    if(!local.status.sessionExpired)queueMicrotask(()=>{if(!local.status.sessionExpired)local.refresh?.()});
    }
   }
  },[local]);
  useEffect(()=>{
   local.refresh=()=>void refresh(true);
-  const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('rooz-local');
-  const guard=()=>{
-   if(local.connection&&!local.connection.valid()){setData(null);location.reload()}
+  const guard=async()=>{
+   const connection=local.connection;
+   if(connection&&!await connection.valid()&&local.connection===connection){setData(null);location.reload();return false}
+   return true;
   };
   const redact=()=>{membershipVersion.current++;local.hidePartner();setReminder(null);setPartnerCycle(null)};
-  if(channel)channel.onmessage=event=>{
-   if(event.data==='lock')guard();
+  const recheck=()=>{
+   redact();setData(null);
+   if(local.status.sessionExpired)return;
+   void guard().then(valid=>{if(valid&&!local.status.sessionExpired)void refresh(true)});
+  };
+  const stopListening=listenToTabs(event=>{
+   if(event.data==='lock')recheck();
    else if(event.data==='privacy-hide'){redact();void refresh(true)}
    else void local.changed();
-  };
+  });
   const offline=()=>{redact();void refresh(true)};
-  const restorePage=(event:PageTransitionEvent)=>{guard();if(event.persisted){redact();void refresh(true)}};
+  const restorePage=(event:PageTransitionEvent)=>{if(event.persisted)recheck();else void guard()};
   const visibility=()=>{if(document.visibilityState==='hidden'&&local.live?.couple)redact()};
   window.addEventListener('offline',offline);
   window.addEventListener('pageshow',restorePage);
   document.addEventListener('visibilitychange',visibility);
   return ()=>{
-   local.schedule();channel?.close();
+   local.schedule();stopListening?.();
    window.removeEventListener('offline',offline);
    window.removeEventListener('pageshow',restorePage);
    document.removeEventListener('visibilitychange',visibility);
@@ -298,12 +337,14 @@ export default function CalendarApp(){
   setSettingsSubpage(section);
   setPage('settings');
  }
+ const signInRequired=unauthorized||status.sessionExpired;
+ const connectionError=status.sessionExpired?'نشست ورود روی این دستگاه معتبر نیست. دوباره وارد شو. کد خطا: CALENDAR_401':error;
  const gettingAction=!data?.events.length?{label:'اولین رویدادت را بساز',run:()=>openEvent()}:featureOn('tasks')&&!data?.personal_tasks?.length?{label:'اولین کارت را اضافه کن',run:()=>setPage('board')}:featureOn('goals')?{label:'یک هدف هوشمند بساز',run:()=>setPage('goals')}:featureOn('couple')&&!hasPartner?{label:'پارتنرت را دعوت کن',run:()=>openSettings('partner')}:featureOn('reminders')?{label:'یادآوری‌ها را تنظیم کن',run:()=>openSettings('notifications')}:{label:'تنظیمات',run:()=>openSettings(null)};
  return <PickerCalendar.Provider value={cal}><div className="app-shell"><aside className="sidebar"><a className="brand" href="/" aria-label="روز"><span className="brand-mark"><CalendarDays/></span><strong>روز<span>ROOZ TOGETHER</span></strong></a><p className="brand-caption">{hasPartner?'دو نفر. یک ریتم مشترک.':'روزت را با ریتم خودت بساز.'}</p><button className="primary" onClick={()=>openEvent()}><Plus size={18}/>رویداد جدید</button><nav>{desktopItems.map(n=><button key={n.id} aria-current={page===n.id?'page':undefined} className={page===n.id?'active':''} onClick={()=>setPage(n.id)}><n.icon size={19}/>{n.label}</button>)}</nav>{hasPartner&&<div className="sidebar-note"><Users size={25}/><h3>کنار هم، حتی در روزهای شلوغ.</h3><p>برای زمان‌های مشترکتان جا باز کنید.</p><span className="tiny-avatars"><i><UserRound size={16}/></i><i><UserRound size={16}/></i></span></div>}<div className="sidebar-profile"><span className="avatar me"><UserRound size={19}/></span><div>{me?.name||'حساب من'}<small><ShieldCheck size={11}/>{hasPartner?'خصوصی · فضای دونفره':'خصوصی · فضای شخصی'}</small></div></div></aside>
  <main><header className="topbar has-mobile-settings"><div className="mobile-brand"><span className="brand-mark"><CalendarDays size={19}/></span><strong>روز</strong><span className="together-tag">{hasPartner?'دونفره':'شخصی'}</span></div><div className="breadcrumb">فضای شخصی <ChevronLeft size={12}/> {desktopItems.find(n=>n.id===page)?.label}</div><div className="top-actions">{data?.notificationsEnabled&&!status.offline&&<NotificationCenter key={JSON.stringify([data.me,data.couple])} account={data.me} navigate={navigateNotification}>{data.campaignsEnabled&&<CampaignCards account={data.me} accept={acceptSuggestion} edit={editSuggestion}/>}</NotificationCenter>}<button className="icon-button" aria-label="جستجوی برنامه‌ها" onClick={()=>{setSearchOpen(!searchOpen);setPage('calendar');setView('agenda')}}><Search size={19}/></button><button className="icon-button" aria-label="همگام‌سازی" onClick={()=>refresh()}><RefreshCw size={17} className={syncing?'spin':''}/></button>{<button type="button" className="icon-button header-settings" aria-label="تنظیمات" aria-current={page==='settings'?'page':undefined} title="تنظیمات" onClick={()=>navigateTab('settings')}><Settings2 size={20}/><span className="header-settings-label">تنظیمات</span></button>}</div></header>
  <section className="intro" hidden={page==='cycle'}><div><span className="eyebrow">{fmt(today(),{weekday:'long',day:'numeric',month:'long'})}<i/><bdi dir="ltr">{fmt(today(),{day:'numeric',month:'short',year:'numeric'},'gregory')}</bdi></span><h1>{page==='partner'?(hasPartner?'برای با هم بودن، وقت داریم.':'زمانی برای خودت.'):page==='board'?'کارها و روزهای خاص':page==='goals'?'هدف‌های من، قدم‌به‌قدم.':page==='cycle'?'چرخه من':page==='settings'?'تنظیمات':page==='calendar'?(hasPartner?'روزهای پیش روی ما.':'روزهای پیش روی تو.'):(hasPartner?'روزهای بهتر، کنار هم.':'روزت را با ریتم خودت بساز.')}</h1><p>{page==='board'?'کارهایت را پیگیری کن و تاریخ‌های مهم را به خاطر بسپار.':page==='partner'?(hasPartner?'برنامه‌ها را ببینید و یک زمان مشترک پیدا کنید.':'برنامه‌ها و وضعیت زمان خودت را ببین.'):page==='settings'?'حساب، ساعت‌های آزاد و ترجیح‌های تقویم.':(hasPartner?'کمی نظم برای کارها، کمی وقت برای همدیگر.':'برنامه‌ها، کارها و روزهای مهم خودت را یک‌جا ببین.')}</p></div><button className="primary desktop-add" onClick={()=>openEvent()}><Plus size={17}/>رویداد جدید</button></section>
  <SyncStatus status={status} local={local}/>
- {error&&<div className="connection-error" role="alert"><AlertCircle size={18}/><span>{error}{data&&' آخرین اطلاعات دریافت‌شده نمایش داده می‌شود.'}</span><div className="connection-error-actions">{unauthorized?<a href="/login" target="_top"><LogIn size={16}/> ورود به حساب</a>:<button type="button" onClick={()=>refresh()}>تلاش مجدد</button>}{!unauthorized&&<button type="button" className="outline-button compact-btn" onClick={()=>openContextualErrorReport('SYNC_CONNECTION_ERROR')}>گزارش مشکل</button>}</div></div>}
+ {connectionError&&<div className="connection-error" role="alert"><AlertCircle size={18}/><span>{connectionError}{data&&' آخرین اطلاعات دریافت‌شده نمایش داده می‌شود.'}</span><div className="connection-error-actions">{signInRequired?<a href="/login" target="_top"><LogIn size={16}/> ورود به حساب</a>:<button type="button" onClick={()=>refresh()}>تلاش مجدد</button>}{!signInRequired&&<button type="button" className="outline-button compact-btn" onClick={()=>openContextualErrorReport('SYNC_CONNECTION_ERROR')}>گزارش مشکل</button>}</div></div>}
  {loading&&<div className="loading"><LoaderCircle className="spin"/>در حال دریافت برنامه‌ها…</div>}
  {!loading&&needsName&&<form className="settings-card profile-completion" onSubmit={saveProfile}><h2>اسمت را چه بنویسیم؟</h2><label>نام نمایشی<input required maxLength={40} value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></label><button type="submit" className="primary" disabled={saving}>تکمیل پروفایل</button></form>}
  {!loading&&!!data&&!needsName&&<>
@@ -321,6 +362,7 @@ export default function CalendarApp(){
  {page==='goals'&&data&&<Goals local={local} status={status} key={JSON.stringify([data.me,data.couple])} me={data.me} couple={data.couple||null} hasPartner={hasPartner} calendar={cal} onChanged={()=>void refresh(true)}/>}
  {page==='cycle'&&cycleEligible&&<article className="cycle-page"><h1>چرخه من</h1><PeriodTracker account={data?.me??''} data={cycle} loading={cycleLoading} error={cycleError} reload={reloadCycle} paired={hasPartner?data?.couple:null} onOpenSharing={()=>openSettings('cycle')} onBack={()=>setPage('today')}/></article>}
  {page==='settings'&&<SettingsHub account={data?.me??''}
+  deviceLease={local.connection?.account===data?.me?local.connection?.lease:undefined}
   activeSubpage={settingsSubpage}
   onSelectSubpage={setSettingsSubpage}
   contextualFeedback={contextualFeedback}

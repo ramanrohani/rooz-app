@@ -25,7 +25,8 @@ import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {telegramWebhook} from '../lib/telegram-webhook';
 import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
-import {accountDataRequest,runAccountDeletionCleanup,withDeletionAccessGuard} from '../lib/account-data';
+import {accountDataRequest,runAccountDeletionCleanup,runDedicatedAccountDeletionUnit,withDeletionAccessGuard} from '../lib/account-data';
+import {dedicatedDeletionCron,dedicatedDeletionEnabled,deletionHttpBudget,deletionScheduledBudget,withDeletionD1Budget} from '../lib/staging-deletion-budget';
 import {feedbackRequest,runFeedbackRetentionCleanup} from '../lib/feedback';
 import {deletionStatusPage,deletionStatusScript} from '../lib/account-deletion-page';
 import {telegramRequest,runTelegram,type TelegramEnv} from '../lib/telegram';
@@ -35,10 +36,16 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
-   const multi = env as unknown as GoogleCalendarEnv;
-   const admin=env as unknown as AdminEnv;
+   const source = env as unknown as GoogleCalendarEnv & AdminEnv;
+   const dedicated=event.cron===dedicatedDeletionCron;
+   const multi=dedicated&&dedicatedDeletionEnabled(source)?withDeletionD1Budget(source,deletionScheduledBudget):source;
+   const admin=multi;
    if (multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance')) {
     console.info({component:'rooz-staging',event:'scheduled_skipped_maintenance'});
+    return;
+   }
+   if(dedicated) {
+    if(dedicatedDeletionEnabled(multi))await monitorStagingJob('account_deletion',()=>runDedicatedAccountDeletionUnit(multi,event.scheduledTime));
     return;
    }
    if (multi.AUTH_MODE==='multiuser' && multi.APP_ENV==='staging') {
@@ -69,7 +76,7 @@ const worker = {
     const telegram={...withDeletionAccessGuard(multi),OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
     ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
     ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
-    ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
+    if(!dedicatedDeletionEnabled(multi))ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
     ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi),observe('feedback_retention')));
    }else{
     ctx.waitUntil((multi.AUTH_MODE==='multiuser'?runTelegramMulti(multi):runTelegram(env as unknown as TelegramEnv)).catch(()=>console.error("Telegram scheduled delivery failed")));
@@ -78,7 +85,10 @@ const worker = {
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
 
     let installLocal=false;
-    const admin=env as unknown as AdminEnv;
+    const source=env as unknown as AdminEnv;
+    const pathForLimit=new URL(request.url).pathname;
+    const admin=dedicatedDeletionEnabled(source)&&pathForLimit==='/api/account/delete'?
+     withDeletionD1Budget(source,deletionHttpBudget):source;
     if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
     const guarded=withDeletionAccessGuard(admin);
     const multi=admin.APP_ENV==='staging'?{...guarded,
