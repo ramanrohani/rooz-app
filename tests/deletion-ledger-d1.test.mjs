@@ -61,3 +61,32 @@ test('D1 refuses a restored stale checkpoint while a current independent witness
  const stale=api.createD1LedgerStore(records.db,restored.db);
  await assert.rejects(stale.get('manifest.json'),{code:'LEDGER_CHECKPOINT_MISMATCH'});
 });
+
+for (const shape of ['missing','malformed']) {
+ test('authority commit with '+shape+' acknowledgement does not promote mirror or retry CAS',async t=>{
+  const records=fixture(t),backup=fixture(t);
+  const root=randomBytes(32).toString('base64url');
+  const store=api.createD1LedgerStore(records.db,backup.db);
+  await api.initializeDeletionLedger(store,root);
+  let dispatched=0;
+  const wrapped={...backup.db,prepare(sql){
+   const statement=backup.db.prepare(sql);
+   if(!sql.startsWith('INSERT INTO ledger_checkpoints'))return statement;
+   return {bind(...args){
+    const prepared=statement.bind(...args);
+    return {...prepared,async first(){
+     dispatched++;
+     assert.equal((await prepared.first()).sequence,1);
+     return shape==='missing'?null:{sequence:'1'};
+    }};
+   }};
+  }};
+  const user=randomUUID();
+  await assert.rejects(commit(api.createD1LedgerStore(records.db,wrapped),root,user),{code:'LEDGER_STORAGE_UNAVAILABLE'});
+  assert.equal(dispatched,1);
+  assert.equal(records.sql.prepare('SELECT MAX(sequence) AS n FROM ledger_checkpoints').get().n,0);
+  assert.equal(backup.sql.prepare('SELECT MAX(sequence) AS n FROM ledger_checkpoints').get().n,1);
+  // A later independent invocation may recover the persisted publication.
+  assert.ok(await api.readTombstoneForUser(store,root,user));
+ });
+}
