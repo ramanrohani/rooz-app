@@ -124,8 +124,15 @@ function deviceLease(expected:DeviceRead,entry?:Envelope){
 }
 export type DeviceLease=ReturnType<typeof deviceLease>;
 
-export async function captureDevice(){
- const read=await readDevice();
+export async function captureDevice({retryIndeterminate=false}={}){
+ let read=await readDevice();
+ // A just-started document can observe a transient native read failure.
+ // Try one fresh read before binding any lease; never reuse the old value,
+ // fall back to a synchronous cookie, or treat real absence as uncertainty.
+ if(retryIndeterminate&&read===unreadableDevice){
+  await new Promise(resolve=>setTimeout(resolve,75));
+  read=await readDevice();
+ }
  // Only bind an envelope that actually belongs to the captured device.
  const current=typeof read==='string'&&supported()?await active(read).catch(()=>undefined):undefined;
  return deviceLease(read,current?.entry);

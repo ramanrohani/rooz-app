@@ -332,6 +332,40 @@ test('confirmed missing device and a failed identity read are not the same lease
 });
 
 
+test('initial capture retries one indeterminate native read, without reviving stale or missing device state',async t=>{
+ const globals=fixture(t);
+ globals.document.cookie='__Host-rooz_local='+'a'.repeat(64);
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'cookieStore');
+ const active={value:'b'.repeat(64)},other={value:'c'.repeat(64)};
+ const unknown=new Error('Brief synthetic native reader failure');
+ const next=[unknown,active,active,other,null,null,unknown,unknown,unknown,active];
+ let calls=0;
+ Object.defineProperty(globalThis,'cookieStore',{configurable:true,value:{async get(name){
+  assert.equal(name,'__Host-rooz_local');calls++;
+  const value=next.shift();
+  if(value instanceof Error)throw value;
+  return value;
+ }}});
+ t.after(()=>previous?Object.defineProperty(globalThis,'cookieStore',previous):delete globalThis.cookieStore);
+ const recovered=await captureDevice({retryIndeterminate:true});
+ assert.equal(calls,2,'Capture tried one fresh read');
+ assert.equal(recovered.readable,true);
+ assert.equal(await recovered.current(),true,'The fresh current identity is required');
+ assert.equal(await recovered.current(),false,'Account/device changes never reuse that grant');
+ const absent=await captureDevice({retryIndeterminate:true});
+ assert.equal(calls,5,'Confirmed absence was never re-read during capture');
+ assert.equal(await absent.current(),true,'Confirmed absence still supports authenticated online-only behavior');
+ const unavailable=await captureDevice({retryIndeterminate:true});
+ assert.equal(calls,8,'Persistent errors consumed only one re-read');
+ assert.equal(unavailable.readable,false);
+ assert.equal(await unavailable.current(),false,'The stale document cookie was not used');
+ assert.equal(calls,8);
+ const defaultLease=await captureDevice();
+ assert.equal(defaultLease.readable,false);
+ assert.equal(calls,9,'Callers such as sign-out still take exactly one initial reading');
+ assert.equal(next.length,1);
+});
+
 test('an observed denial fences offline restore in the current controller even when persistent cleanup cannot be confirmed',async t=>{
  const globals=fixture(t);
  const own=calendar(),connection=vault(own,[await personal(own,'pending-before-denial')]);
