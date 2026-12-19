@@ -6,7 +6,7 @@ import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {importTestBundle} from './helpers/coverage.mjs';
-import {database} from './helpers/d1.mjs';
+import {database,wrapSqliteD1} from './helpers/d1.mjs';
 
 const api=await importTestBundle(`
  export * from './lib/account-data';
@@ -32,32 +32,6 @@ const phrase='حذف حساب';
 
 function randomKey(){
  return api.toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-}
-
-function wrapSqlite(sql){
- return {
-  prepare(query){
-   let params=[];
-   return {
-    bind(...args){params=args;return this},
-    async first(){return sql.prepare(query).get(...params)||null},
-    async all(){return {results:sql.prepare(query).all(...params)}},
-    async run(){const r=sql.prepare(query).run(...params);return {meta:{changes:Number(r.changes)}}},
-   };
-  },
-  async batch(statements){
-   sql.exec('BEGIN IMMEDIATE');
-   try{
-    const out=[];
-    for(const st of statements)out.push(await st.run());
-    sql.exec('COMMIT');
-    return out;
-   }catch(error){
-    sql.exec('ROLLBACK');
-    throw error;
-   }
-  },
- };
 }
 
 async function seedScenario(sql){
@@ -293,7 +267,7 @@ test('full D1 backup restoration drill with CLI scrubber prevents resurrection, 
 
   // 3. Delete u-del on the live DB with independent encrypted ledger persisted to disk
   const liveSql2=new DatabaseSync(liveDbPath);
-  const liveDb=wrapSqlite(liveSql2);
+  const liveDb=wrapSqliteD1(liveSql2);
   const ledgerStore=api.createMemoryLedgerStore();
   const env={
    DB:liveDb,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin,
@@ -302,10 +276,14 @@ test('full D1 backup restoration drill with CLI scrubber prevents resurrection, 
    DELETION_LEDGER_ENCRYPTION_KEY:ledgerKey,
    GOOGLE_TOKEN_ENCRYPTION_KEY:gcalKey,
   };
-  const delRes=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase}),env);
-  assert.equal(delRes.status,200);
-  const {receipt}=await delRes.json();
-  liveSql2.close();
+  let receipt;
+  try{
+   const delRes=await api.accountDataRequest(makeDeleteReq(cookies['u-del'],{password,confirmation:phrase}),env);
+   assert.equal(delRes.status,200);
+   ({receipt}=await delRes.json());
+  }finally{
+   liveSql2.close();
+  }
 
   // Persist the independent encrypted ledger outside the DB
   for(const [key,val] of ledgerStore.rawMap.entries()){
@@ -351,7 +329,7 @@ test('full D1 backup restoration drill with CLI scrubber prevents resurrection, 
 
   // 7. Verify restored DB behavior: deleted user cannot auth or reuse session; partner & active user intact
   const restoredSql=new DatabaseSync(restoredDbPath);
-  const restoredDb=wrapSqlite(restoredSql);
+  const restoredDb=wrapSqliteD1(restoredSql);
   const restoredEnv={DB:restoredDb,APP_ENV:'staging',AUTH_MODE:'multiuser',APP_ORIGIN:origin};
   try{
    // Deleted user old session rejected

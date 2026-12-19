@@ -5,7 +5,13 @@ export function database({legacy=false,onWrite=()=>{}}={}){
  const sql=new DatabaseSync(':memory:');
  for(const file of readdirSync('staging-migrations').filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync('staging-migrations/'+file,'utf8'));
  if(legacy)sql.exec(readFileSync('tests/fixtures/legacy-telegram.sql','utf8'));
- const db={prepare(query){let params=[];return {
+ return {sql,db:wrapSqliteD1(sql,{onWrite})};
+}
+
+// Shared by in-memory and on-disk recovery fixtures. D1 batches return
+// prepared SELECT rows and per-statement acknowledgement in transaction order.
+export function wrapSqliteD1(sql,{onWrite=()=>{}}={}){
+ return {prepare(query){let params=[];return {
   bind(...args){params=args;return this},
   async first(){return sql.prepare(query).get(...params)||null},
   async all(){return {results:sql.prepare(query).all(...params)}},
@@ -26,5 +32,4 @@ export function database({legacy=false,onWrite=()=>{}}={}){
    for(const statement of statements)results.push(statement.batchResult?statement.batchResult():await statement.run());
    sql.exec('COMMIT');return results;
   }catch(error){sql.exec('ROLLBACK');throw error}}};
- return {sql,db};
 }
