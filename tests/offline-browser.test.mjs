@@ -87,16 +87,54 @@ try{
   if(!req.url().startsWith(origin+'/api/calendar'))return;
   calendarTrace.push({at:Date.now(),method:req.method(),state:'failed'});
  });
+ // Record only synthetic UI event categories, without logging text, cookies,
+ // event payloads or HTML. The assertion and its timeout are unchanged.
+ await context.addInitScript(()=>{
+  const recent=[];
+  Object.defineProperty(window,'__roozOfflineSaveTrace',{value:recent});
+  const targetKind=target=>{
+   if(!(target instanceof Element))return 'other';
+   if(target.id==='event-editor')return 'form';
+   if(target.closest('button.event-save'))return 'save';
+   return target.closest('.event-sheet')?'sheet':'outside';
+  };
+  for(const kind of ['pointerdown','pointerup','click','submit','invalid'])document.addEventListener(kind,event=>{
+   const target=targetKind(event.target);
+   if(target==='other'||(target==='outside'&&(['submit','invalid'].includes(kind)||!document.querySelector('.event-sheet[open]'))))return;
+   recent.push({kind,target,at:Math.round(performance.now())});
+   if(recent.length>24)recent.shift();
+  },{capture:true,passive:true});
+ });
  let page=await context.newPage();
  async function waitFor(check){
   for(let n=0;n<120;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100))}
   throw Error('Timed out. '+errors.join(',')+' '+(await page.locator('body').innerText()).slice(-700)+' '+JSON.stringify(posts));
  }
  const board=()=>page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
+ let saveAttempt=0;
  const save=async title=>{
+  const attempt=++saveAttempt;
   await page.getByLabel('عنوان رویداد').fill(title);
   await page.getByRole('button',{name:'ذخیره رویداد'}).click();
-  await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
+  try{await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});}
+  catch(error){
+   const state=await page.evaluate(()=>{
+    const dialog=document.querySelector('.event-sheet');
+    const button=dialog?.querySelector('button.event-save');
+    const form=dialog?.querySelector('#event-editor');
+    const alert=form?.querySelector('.form-error');
+    const message=alert?.textContent??'';
+    const failure=!alert?'none':alert.id==='event-title-error'?'title-validation':
+     alert.id==='event-visibility-error'?'visibility-validation':
+     /روی دستگاه ذخیره نشد|Could not save on this device/.test(message)?'vault-write':
+     /برای این تغییر به اینترنت وصل شو|Reconnect to make this change/.test(message)?'needs-internet':'other-form-error';
+    return {dialogOpen:!!dialog?.open,saveDisabled:button?.disabled??null,formAssociated:!!form&&button?.form===form,
+     failure,networkOnline:navigator.onLine,focusedOnTitle:document.activeElement?.id==='event-title',
+     visible:document.visibilityState==='visible',recent:window.__roozOfflineSaveTrace};
+   }).catch(()=>null);
+   console.error('OFFLINE_SAVE_UI_DIAGNOSTIC',JSON.stringify({attempt,state}));
+   throw error;
+  }
  };
  const offline=async value=>{
   disconnected=value;
