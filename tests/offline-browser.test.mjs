@@ -28,6 +28,7 @@ try{
  execFileSync(existsSync(windowsSSL)?windowsSSL:'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe'});
  let account='a',drop=true,disconnected=false;
  const posts=[];
+ let holdDeniedRead,expiredCalendarReads=0;
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
@@ -51,6 +52,10 @@ try{
   const cookie=(req.headers.cookie||'')+'; '+api.sessionCookie+'='+account.repeat(64);
   const request=new Request(url,{method:req.method,headers:{...req.headers,cookie},body:body||undefined});
   const response=await (path==='/api/calendar'?api.dataRequest:path==='/api/goals'?api.goalsRequest:api.offlineKey)(request,env);
+  if(path==='/api/calendar'&&req.method==='GET'&&response.status===401){
+   if(account==='expired')expiredCalendarReads++;
+   if(holdDeniedRead){const pending=holdDeniedRead;holdDeniedRead=undefined;pending.entered();await pending.release}
+  }
   if(path==='/api/calendar'&&body){
    posts.push(JSON.parse(body));
    if(drop&&response.ok){drop=false;res.writeHead(200,{'Content-Type':'application/json','Content-Length':'180'});res.write('{');setTimeout(()=>res.destroy(),30);return}
@@ -161,16 +166,63 @@ try{
  await page.getByRole('button',{name:'انجام شد',exact:true}).waitFor();
  await page.getByRole('button',{name:pending}).waitFor();
  const sent=posts.length;
+ const expiryFault=process.env.ROOZ_TEST_COOKIESTORE_DENY_FAULT==='1';
+ let releaseDenial,denialEntered;
+ if(expiryFault){
+  denialEntered=new Promise(entered=>{holdDeniedRead={entered,release:new Promise(release=>{releaseDenial=release})}});
+ }
  account='expired';
  await offline(false);
+ if(expiryFault){
+  let deadline;
+  try{
+   await Promise.race([denialEntered,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Expected denied calendar request did not reach the fixture')),9000)})]);
+   await page.evaluate(()=>{
+    const original=globalThis.cookieStore;
+    if(!original?.get)throw Error('This regression needs a native Cookie Store');
+    window.restoreFixtureCookieReader=()=>Object.defineProperty(window,'cookieStore',{configurable:true,value:original});
+    Object.defineProperty(window,'cookieStore',{configurable:true,value:{async get(){throw Error('synthetic native reader unavailable after real denial')}}});
+   });
+  }finally{clearTimeout(deadline);releaseDenial()}
+ }
  await page.getByText(/CALENDAR_401/).waitFor();
+ if(expiryFault){
+  await waitFor(()=>page.evaluate(async()=>{
+   const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('rooz-local');request.onsuccess=()=>resolve(request.result);request.onerror=reject});
+   try{
+    const active=await new Promise((resolve,reject)=>{const request=db.transaction('vault').objectStore('vault').get('active');request.onsuccess=()=>resolve(request.result);request.onerror=reject});
+    return active===undefined;
+   }finally{db.close()}
+  }));
+  assert.equal((await context.cookies(origin)).some(cookie=>cookie.name==='__Host-rooz_local'),true,'Uncertain cookie identity did not blindly expire the existing browser cookie');
+  await page.evaluate(()=>window.restoreFixtureCookieReader());
+ }
+ const observedDenials=expiredCalendarReads;
+ assert.ok(observedDenials>0,'An actual 401 must have been observed');
+ // The ordinary refresh interval is a minute. During this brief idle window
+ // a lock echo would cause unprompted denied requests without user action.
+ await new Promise(resolve=>setTimeout(resolve,450));
+ assert.equal(expiredCalendarReads,observedDenials,'Lock broadcasts must not create another denied read');
  assert.equal(posts.length,sent);
+ async function browserDevice(expected){
+  // Require the real Secure host cookie and its readable browser lease, not
+  // the occasionally stale DOM cache. Subsequent assertions still require B's
+  // real offline key and completed app/replay behavior.
+  const inJar=(await context.cookies(origin)).some(cookie=>cookie.name==='__Host-rooz_local'&&
+   cookie.secure&&!cookie.httpOnly&&cookie.path==='/'&&/^[a-f0-9]{64}$/.test(cookie.value));
+  const visible=await page.evaluate(async()=>{
+   const cookie=globalThis.cookieStore? (await cookieStore.get('__Host-rooz_local'))?.value:
+    document.cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith('__Host-rooz_local='))?.split('=')[1];
+   return /^[a-f0-9]{64}$/.test(cookie||'');
+  });
+  return inJar===expected&&visible===expected;
+ }
  async function login(id){
   await page.goto(origin+'/account');
-  await waitFor(async()=>api.needsDevice(await page.evaluate(()=>document.cookie)));
+  await waitFor(()=>browserDevice(false));
   account=id;
   await page.getByRole('link',{name:'Continue'}).click();
-  await waitFor(async()=>!api.needsDevice(await page.evaluate(()=>document.cookie)));
+  await waitFor(()=>browserDevice(true));
  }
  await login('b');
  await waitFor(()=>records('offline_key').length===2);
