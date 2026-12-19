@@ -175,14 +175,25 @@ test('Google jobs survive local deletion, retry briefly, and never write origina
 test('a concurrent Google cleanup completion is recorded using its persisted outcome',async t=>{
  const {sql,call,env,ledgerStore}=await fixture(t);
  sql.exec("INSERT INTO mu_gcal_connections(id,user_id,access_token_enc,refresh_token_enc,token_expires_at,granted_scopes,connected_at,updated_at) VALUES('gcal','a','','',0,'',0,0)");
- const prepare=env.DB.prepare;
- t.mock.method(env.DB,'prepare',query=>{
-  if(query.startsWith('SELECT state,next_attempt,attempts')){
+ const batch=env.DB.batch.bind(env.DB);
+ t.mock.method(env.DB,'batch',async statements=>{
+  const result=await batch(statements);
+  // Race only after the actual atomic transaction and before its caller
+  // can act on its (correct but now older) pending receipt.
+  if(result.at(-1)?.results?.[0]?.state==='pending'){
    sql.exec("UPDATE mu_account_deletions SET state='complete',attempts=1,lease_until=-1 WHERE user_id='a'");
   }
-  return prepare(query);
+  return result;
  });
- assert.equal((await call('delete','a',{password,confirmation:phrase})).status,200);
+ const deletion=await call('delete','a',{password,confirmation:phrase});
+ assert.equal(deletion.status,202);
+ const receipt=(await deletion.json()).receipt;
+ const pre=await (await call('deletion-status','guest',{receipt})).json();
+ assert.equal(pre.state,'pending');
+ assert.equal(pre.lifecycleState,'tombstone_committed');
+ await api.runAccountDeletionCleanup(env);
+ const post=await (await call('deletion-status','guest',{receipt})).json();
+ assert.equal(post.state,'complete');
  const record=await api.readTombstoneForUser(ledgerStore,env.DELETION_LEDGER_ENCRYPTION_KEY,'a');
  assert.equal(record.lifecycleState,'deletion_completed');
  assert.equal(record.externalCleanup.googleCalendar,'revoked');

@@ -10,7 +10,7 @@ export function database({legacy=false,onWrite=()=>{}}={}){
   async first(){return sql.prepare(query).get(...params)||null},
   async all(){return {results:sql.prepare(query).all(...params)}},
   async run(){const result=sql.prepare(query).run(...params);onWrite(query,params,result);return {meta:{changes:Number(result.changes)}}},
-  async batchResult(){
+  batchResult(){
    const statement=sql.prepare(query);
    if(statement.columns().length){
     const changes=()=>sql.prepare('SELECT total_changes() AS n').get().n;
@@ -22,8 +22,8 @@ export function database({legacy=false,onWrite=()=>{}}={}){
    return {success:true,results:[],meta:{changes:Number(result.changes)}};
   },
  }},async batch(statements){sql.exec('BEGIN IMMEDIATE');try{
-   const out=statements.map(statement=>statement.batchResult?statement.batchResult():statement.run());
-   const results=await Promise.all(out);
+   const results=[];
+   for(const statement of statements)results.push(statement.batchResult?statement.batchResult():await statement.run());
    sql.exec('COMMIT');return results;
   }catch(error){sql.exec('ROLLBACK');throw error}}};
  return {sql,db};

@@ -213,7 +213,7 @@ async function revokeGoogleTokenBestEffort(token: string): Promise<boolean> {
 
 export async function cleanupDeletedGoogleAccount(env:GoogleCalendarEnv,job:{
  user_id:string; access_token_enc:string; refresh_token_enc:string; channels:string; attempts:number;
-}){
+}, stopWatchesOnly=false){
  const read=async(cipher:string,purpose:'access_token'|'refresh_token')=>
   cipher?decryptSecret(cipher,env.GOOGLE_TOKEN_ENCRYPTION_KEY,job.user_id,purpose).catch(()=>''):'';
  const refresh=await read(job.refresh_token_enc,'refresh_token');
@@ -245,6 +245,7 @@ export async function cleanupDeletedGoogleAccount(env:GoogleCalendarEnv,job:{
   }));
   stopped=stopped&&outcomes.every(Boolean);
  }
+ if (stopWatchesOnly) return stopped;
  const token=refresh||access;
  // Keep credentials for a bounded retry if some watches could not be stopped.
  if(!stopped&&job.attempts<3)return false;

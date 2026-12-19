@@ -103,14 +103,62 @@ async function verifyWitness(records: D1Database, backup: D1Database, head: Chec
  return true;
 }
 
-async function readHead(records: D1Database, backup: D1Database): Promise<Checkpoint | null> {
+async function readHead(records: D1Database, backup: D1Database, anchor?: {
+ sequence: number;
+ checksum: string;
+ value: string;
+}): Promise<Checkpoint | null> {
+ let anchored = false;
  for (let attempt = 0; attempt < 3; attempt++) {
   const head = await latest(backup);
   if (!head) {
-   if (await latest(records)) throw checkpointError();
+   if (anchor || await latest(records)) throw checkpointError();
    return null;
   }
+  if (anchor && !anchored) {
+   if (head.sequence < anchor.sequence) throw checkpointError();
+   const original = head.sequence === anchor.sequence ? head : await checkpointAt(backup, anchor.sequence);
+   if (!original || original.sequence !== anchor.sequence || original.digest !== anchor.checksum ||
+       original.content !== anchor.value) throw checkpointError();
+   if (head.sequence !== anchor.sequence) {
+    await verifySnapshot(original, await readObject(records, 'snapshots/' + anchor.checksum));
+   }
+   anchored = true;
+  }
   if (await verifyWitness(records, backup, head)) return head;
+ }
+ throw checkpointError();
+}
+
+function checkpointAt(db: D1Database, sequence: number) {
+ return db.prepare('SELECT sequence,digest,content FROM ledger_checkpoints WHERE sequence=?')
+  .bind(sequence).first<Checkpoint>();
+}
+
+async function confirmDistinctWinner(records: D1Database, backup: D1Database, sequence: number, checksum: string) {
+ // This must remain read-only: a lost RETURNING receipt must not advance any
+ // witness. Only a distinct verified winner, not a missing or matching one,
+ // is a known CAS loss. Re-read boundedly if a concurrent winner is mirroring.
+ for (let attempt = 0; attempt < 3; attempt++) {
+  const head = await latest(backup);
+  if (!head || head.sequence < sequence) throw checkpointError();
+  const winner = head.sequence === sequence ? head : await checkpointAt(backup, sequence);
+  if (!winner || winner.sequence !== sequence || winner.digest === checksum) throw checkpointError();
+  const probes = [
+   readObjectStatement(records, 'snapshots/' + winner.digest),
+   latestStatement(records),
+  ];
+  if (head.sequence !== winner.sequence) probes.push(readObjectStatement(records, 'snapshots/' + head.digest));
+  const result = await records.batch(probes);
+  const witness = checkedBatch<Checkpoint>(result, probes.length, 1);
+  await verifySnapshot(winner, checkedBatch<LedgerObject>(result, probes.length, 0));
+  if (head.sequence !== winner.sequence) {
+   await verifySnapshot(head, checkedBatch<LedgerObject>(result, probes.length, 2));
+  }
+  if (witness && witness.sequence === head.sequence) {
+   if (!validCheckpoint(witness) || witness.digest !== head.digest || witness.content !== head.content) throw checkpointError();
+   return false;
+  }
  }
  throw checkpointError();
 }
@@ -121,6 +169,9 @@ async function publish(records: D1Database, backup: D1Database, value: string, e
  }
  const { sequence } = JSON.parse(value) as { sequence?: number };
  if (sequence === undefined || !Number.isSafeInteger(sequence) || sequence < 0) throw checkpointError();
+ // The genesis predicate requires an empty authority; a non-null
+ // predecessor cannot win sequence zero, irrespective of matching content.
+ if (sequence === 0 && expected !== null) return false;
  const checksum = await digest(value);
  await putImmutable(records, 'snapshots/' + checksum, value, checksum);
  const published = await backup.prepare(
@@ -128,28 +179,10 @@ async function publish(records: D1Database, backup: D1Database, value: string, e
   'SELECT ?,?,? WHERE COALESCE((SELECT digest FROM ledger_checkpoints ORDER BY sequence DESC LIMIT 1),\'\')=? ' +
   'AND COALESCE((SELECT MAX(sequence) FROM ledger_checkpoints),-1)+1=? ON CONFLICT DO NOTHING RETURNING sequence'
  ).bind(sequence, checksum, value, expected ?? '', sequence).first<{ sequence: number }>();
- // A missing RETURNING row is not itself proof that this CAS lost. A request
- // may have committed but lost its acknowledgement. Independently confirm
- // the candidate sequence, including a newer head winning the read race.
- const head = await readHead(records, backup);
- if (!head || head.sequence < sequence) throw checkpointError();
- let atSequence = head;
- if (head.sequence !== sequence) {
-  const historical = await backup.prepare('SELECT sequence,digest,content FROM ledger_checkpoints WHERE sequence=?')
-   .bind(sequence).first<Checkpoint>();
-  if (!historical || historical.sequence !== sequence) throw checkpointError();
-  await verifySnapshot(historical, await readObject(records, 'snapshots/' + historical.digest));
-  atSequence = historical;
- }
- if (published) {
-  if (published.sequence !== sequence || atSequence.digest !== checksum) throw checkpointError();
-  return true;
- }
- // Sequence zero can only be published with a null expected head. A
- // same-content stale update supplying an ETag therefore did not commit.
- if (sequence === 0 && expected !== null) return false;
- if (atSequence.digest === checksum) throw checkpointError();
- return false;
+ if (published === null) return confirmDistinctWinner(records, backup, sequence, checksum);
+ if (!published || published.sequence !== sequence) throw checkpointError();
+ if (!await readHead(records, backup, {sequence, checksum, value})) throw checkpointError();
+ return true;
 }
 
 export function createD1LedgerStore(records: D1Database, backup: D1Database): DeletionLedgerStore {

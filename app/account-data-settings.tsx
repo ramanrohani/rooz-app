@@ -33,7 +33,13 @@ export default function AccountDataSettings({deletionEnabled=true}:{deletionEnab
     body:JSON.stringify({password,...(action==='delete'&&{confirmation,receipt:operation})}),
    });
    if(!response.ok){
-    const result=await response.json() as {error?:string};
+    const result=await response.json() as {error?:string;code?:string;receipt?:string};
+    if(action==='delete'&&result.code==='DELETION_INTENT_UNCONFIRMED'&&operation&&result.receipt===operation){
+     // Check the issued receipt instead of blindly resubmitting deletion.
+     setReceipt(operation);
+     setMessage(result.error||'ثبت حذف قطعی نیست. قبل از تلاش دوباره، وضعیت همین رسید را بررسی کن.');
+     return;
+    }
     setMessage(result.error||'درخواست انجام نشد. دوباره تلاش کن.');
     return;
    }
