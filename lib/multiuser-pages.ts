@@ -77,7 +77,7 @@ export function accountPage(mode='login'){
  const formMarkup=wizard
   ?`<div class="steps" aria-label="مراحل ثبت‌نام"><i class="on"></i><i></i><i></i></div>
     <p id="wizard-hint" class="auth-sub">ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.</p>
-    <form id="wizard" class="auth-form" novalidate>
+    <form id="wizard" class="auth-form" method="post" novalidate>
      <label id="email-step" class="field-group">
       <span class="field-label">ایمیل</span>
       <div class="field-shell">${mailIcon}<input id="signup-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
@@ -91,10 +91,31 @@ export function accountPage(mode='login'){
        <span class="field-label">نام نمایشی</span>
        <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
       </label>
-      <label class="field-group" for="signup-birth">
-       <span class="field-label">تاریخ تولد میلادی <small class="field-hint">(حداقل ۱۸ سال)</small></span>
-       <div class="field-shell"><input id="signup-birth" name="birthDate" type="text" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" maxlength="10" placeholder="YYYY-MM-DD" autocomplete="bday" aria-describedby="birth-help" required dir="ltr"></div>
-       <small id="birth-help" class="field-hint">سال-ماه-روز میلادی، مثل 2000-06-15. فقط برای بررسی سن استفاده می‌شود و در حساب ذخیره نمی‌شود.</small>
+      <fieldset id="birth-picker" class="field-group birth-picker" aria-describedby="birth-help">
+       <legend class="field-label">تاریخ تولد <small class="field-hint">(حداقل ۱۸ سال)</small></legend>
+       <div class="birth-calendars" role="group" aria-label="نوع تقویم تاریخ تولد">
+        <button type="button" data-birth-calendar="persian" aria-pressed="true">شمسی</button>
+        <button type="button" data-birth-calendar="gregory" aria-pressed="false">میلادی</button>
+       </div>
+       <div class="birth-wheels">
+        <div class="birth-column"><span id="birth-day-label">روز</span><div class="birth-wheel-frame"><div id="birth-day" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-day-label" aria-required="true"></div></div></div>
+        <div class="birth-column"><span id="birth-month-label">ماه</span><div class="birth-wheel-frame"><div id="birth-month" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-month-label" aria-required="true"></div></div></div>
+        <div class="birth-column"><span id="birth-year-label">سال</span><div class="birth-wheel-frame"><div id="birth-year" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-year-label" aria-required="true"></div></div></div>
+       </div>
+       <input id="signup-birth" name="birthDate" type="hidden" value="">
+       <small id="birth-help" class="field-hint">روز، ماه و سال را با کشیدن چرخ‌ها، لمس گزینه یا کلیدهای جهت‌دار انتخاب کن. فقط برای بررسی سن استفاده می‌شود و در حساب ذخیره نمی‌شود.</small>
+       <output id="birth-selection" class="birth-selection" aria-live="polite"></output>
+      </fieldset>
+      <label class="field-group" for="signup-gender">
+       <span class="field-label">جنسیت در پروفایل <small class="field-hint">(انتخاب یک گزینه الزامی است)</small></span>
+       <div class="field-shell"><select id="signup-gender" name="gender" required aria-describedby="signup-gender-help">
+        <option value="" selected disabled>انتخاب کن</option>
+        <option value="female">زن</option>
+        <option value="male">مرد</option>
+        <option value="other">سایر</option>
+        <option value="undisclosed">ترجیح می‌دهم نگویم</option>
+       </select></div>
+       <small id="signup-gender-help" class="field-hint">لازم نیست جنسیتت را اعلام کنی. فعال‌کردن ردیاب چرخه و رضایت پردازش اطلاعات آن جداگانه و اختیاری است.</small>
       </label>
       <label class="field-group" for="signup-password">
        <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
@@ -112,7 +133,7 @@ export function accountPage(mode='login'){
      <button id="resend-code" class="btn-ghost" type="button" hidden>ارسال مجدد کد تأیید</button>
     </form>`
   :`<p id="subhead" class="auth-sub"></p>
-    <form id="form" class="auth-form" novalidate>
+    <form id="form" class="auth-form" method="post" novalidate>
      <div id="email-label" class="field-group">
       <label class="field-label" for="email">ایمیل</label>
       <div class="field-shell">${mailIcon}<input id="email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
@@ -303,6 +324,26 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 .field-label{display:block;font-size:12.5px;font-weight:600;color:var(--ink);margin-bottom:6px}
 .label-row .field-label{margin-bottom:0}
 .field-hint{font-weight:400;font-size:11px;color:var(--muted)}
+/* Birth-date wheels use native scrolling and snap to the central 44px row. */
+.birth-picker{border:0;padding:0;min-width:0;--birth-row:44px}
+.birth-picker legend{padding:0}
+.birth-calendars{display:flex;gap:6px;margin:0 0 9px}
+.birth-calendars button{flex:1;min-height:38px;border:1px solid var(--line);border-radius:10px;background:var(--glass-well);font:inherit;font-size:12px;color:var(--muted);cursor:pointer}
+.birth-calendars button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--glass-well))}
+.birth-wheels{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.45fr) minmax(0,1fr);gap:6px;margin-bottom:7px}
+.birth-column{min-width:0;text-align:center;color:var(--muted);font-size:11px}
+.birth-column>span{display:block;margin-bottom:4px}
+.birth-wheel-frame{position:relative;min-width:0;background:var(--glass-well);border-radius:12px;border:1px solid var(--line);overflow:hidden}
+.birth-wheel-frame:focus-within{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:1px}
+.birth-wheel-frame::before{content:"";position:absolute;inset-inline:2px;top:var(--birth-row);height:var(--birth-row);border-radius:8px;border-block:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);pointer-events:none}
+.birth-wheel{height:calc(3 * var(--birth-row));overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;scrollbar-width:none;outline:none;position:relative}
+.birth-wheel::-webkit-scrollbar{display:none}
+.birth-wheel [role=option],.birth-wheel .birth-spacer{height:var(--birth-row);box-sizing:border-box}
+.birth-wheel [role=option]{scroll-snap-align:center;display:flex;align-items:center;justify-content:center;padding:0 3px;white-space:nowrap;overflow:hidden;line-height:1.2;cursor:pointer;font-size:13px;color:var(--muted)}
+.birth-wheel [role=option][aria-selected=true]{color:var(--ink);font-weight:700}
+.birth-wheel [role=option][data-value=""]{font-size:11px}
+.birth-wheel[aria-invalid=true]{outline:1px solid var(--error);outline-offset:-2px}
+.birth-selection{display:block;color:var(--accent);font-size:12px;line-height:1.8;min-height:1.8em;margin-top:4px}
 .inline-link{font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap}
 .inline-link:hover{text-decoration:underline;text-underline-offset:4px}
 .field-shell{
@@ -320,7 +361,7 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 }
 .field-icon{color:var(--muted);flex-shrink:0;transition:color .2s ease}
 .field-shell:focus-within .field-icon{color:var(--accent)}
-.field-shell input{
+.field-shell input,.field-shell select{
  width:100%;min-width:0;flex:1;
  border:0;outline:0;background:transparent;color:var(--ink);
  font:inherit;font-size:16px;padding:11px 0;margin:0;
@@ -418,7 +459,7 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 }
 .auth-security svg{color:var(--accent);flex-shrink:0}
 button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.field-shell input:focus-visible{outline:none}
+.field-shell input:focus-visible,.field-shell select:focus-visible{outline:none}
 .step-anim{animation:auth-step-in .26s cubic-bezier(.2,.9,.3,1) both}
 
 /* Left Desktop Product Showcase */
@@ -608,8 +649,177 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 }
 `;
 
- return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }
+
+const signupBirthPickerScript=String.raw`
+ const birthPicker=(()=>{
+  const lang=document.documentElement.lang.startsWith('en')?'en':'fa';
+  const locale=lang==='en'?'en-US':'fa-IR';
+  const labels=lang==='en'?{day:'Day',month:'Month',year:'Year',choose:'Choose',invalid:'Choose a valid birth date.',age:'You must be at least 18 years old to register.'}:{day:'روز',month:'ماه',year:'سال',choose:'انتخاب',invalid:'تاریخ تولد معتبر انتخاب کن.',age:'برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.'};
+  const fields=['day','month','year'],rowHeight=44,oneDay=86400000;
+  const order=['year','month','day'];
+  const state={day:'',month:'',year:''},wheels={};
+  let calendar=lang==='en'?'gregory':'persian';
+  const hidden=get('signup-birth'),preview=get('birth-selection');
+  if(lang==='en'){
+   get('birth-picker').querySelector('legend').textContent='Birth date (minimum age 18)';
+   get('birth-picker').querySelector('.birth-calendars').setAttribute('aria-label','Birth date calendar');
+   document.querySelector('[data-birth-calendar=persian]').textContent='Persian';
+   document.querySelector('[data-birth-calendar=gregory]').textContent='Gregorian';
+   get('birth-help').textContent='Scroll, tap a row, or use the arrow keys to choose day, month and year. Used only to check age; not stored in your account.';
+  }
+  const formatters={},displayFormatters={};
+  const number=new Intl.NumberFormat(locale,{useGrouping:false});
+  const parts=(date,cal,zone='UTC')=>{
+   const key=cal+'|'+zone;
+   formatters[key]??=new Intl.DateTimeFormat('en-US',{calendar:cal,numberingSystem:'latn',timeZone:zone,year:'numeric',month:'numeric',day:'numeric'});
+   const values=formatters[key].formatToParts(date);
+   return Object.fromEntries(values.filter(p=>fields.includes(p.type)).map(p=>[p.type,Number(p.value)]));
+  };
+  const ordinal=({year,month,day})=>year*10000+month*100+day;
+  const iso=date=>date.toISOString().slice(0,10);
+  const dateAt=(cal,year,month,day)=>{
+   if(!Number.isInteger(year)||month<1||month>12||day<1||day>31)return null;
+   if(cal==='gregory'){
+    const date=new Date(Date.UTC(year,month-1,day));
+    return ordinal(parts(date,cal))===ordinal({year,month,day})?date:null;
+   }
+   // The Persian year starts in the Gregorian year year+621. Search calendar
+   // days in UTC using the same Intl calendar as Roozama; reject non-existent days.
+   const target=ordinal({year,month,day});
+   let low=Math.floor(Date.UTC(year+620,0,1)/oneDay),high=Math.floor(Date.UTC(year+623,0,1)/oneDay);
+   while(low<=high){
+    const middle=Math.floor((low+high)/2),date=new Date(middle*oneDay);
+    const value=ordinal(parts(date,cal));
+    if(value===target)return date;
+    if(value<target)low=middle+1;else high=middle-1;
+   }
+   return null;
+  };
+  const today=()=>parts(new Date(),'gregory','Asia/Tehran');
+  const utcToday=()=>{const now=today();return new Date(Date.UTC(now.year,now.month-1,now.day))};
+  const minDate=new Date('1900-01-01T00:00:00Z');
+  const range=(start,end)=>Array.from({length:end-start+1},(_,i)=>String(start+i));
+  const monthName=month=>calendar==='persian'?
+   (lang==='en'?['Farvardin','Ordibehesht','Khordad','Tir','Mordad','Shahrivar','Mehr','Aban','Azar','Dey','Bahman','Esfand']:['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'])[month-1]:
+   new Intl.DateTimeFormat(locale,{calendar:'gregory',timeZone:'UTC',month:'long'}).format(new Date(Date.UTC(2000,month-1,1)));
+  for(const field of fields)get('birth-'+field+'-label').textContent=labels[field];
+  const days=()=>{
+   const month=Number(state.month),year=Number(state.year);
+   if(!month)return 31;
+   if(calendar==='persian'){
+    if(month<=6)return 31;
+    if(month<=11)return 30;
+    return !year||dateAt(calendar,year,12,30)?30:29;
+   }
+   return month===2&&!year?29:new Date(Date.UTC(year||2000,month,0)).getUTCDate();
+  };
+  const years=()=>range(parts(minDate,calendar).year,parts(utcToday(),calendar).year).reverse();
+  const selectedDate=()=>fields.every(field=>state[field])?dateAt(calendar,Number(state.year),Number(state.month),Number(state.day)):null;
+  const update=()=>{
+   const date=selectedDate();
+   const valid=date&&date>=minDate&&date<=utcToday();
+   hidden.value=valid?iso(date):'';
+   displayFormatters[calendar]??=new Intl.DateTimeFormat(locale,{calendar,timeZone:'UTC',dateStyle:'long'});
+   const shown=valid?displayFormatters[calendar].format(date):'';
+   if(preview.textContent!==shown)preview.textContent=shown;
+   for(const wheel of Object.values(wheels))wheel.node.removeAttribute('aria-invalid');
+  };
+  const limitDays=()=>{
+   const values=range(1,days());
+   if(state.day&&!values.includes(state.day))state.day='';
+   wheels.day.options(values,state.day);
+  };
+  const changed=(field,value)=>{
+   if(state[field]===value)return;
+   state[field]=value;
+   if(field!=='day')limitDays();
+   update();
+  };
+  function makeWheel(field){
+   const node=get('birth-'+field);
+   let values=[],index=0,items=[];
+   const paint=()=>{
+    items.forEach((item,i)=>item.setAttribute('aria-selected',String(i===index)));
+    node.setAttribute('aria-activedescendant',items[index].id);
+   };
+   const align=()=>{if(node.offsetHeight)node.scrollTop=index*rowHeight};
+   const choose=(next,scroll=true,notify=true)=>{
+    const bounded=Math.max(0,Math.min(values.length-1,next));
+    if(index!==bounded){index=bounded;paint();if(notify)changed(field,values[index]);}
+    if(scroll)align();
+   };
+   node.addEventListener('scroll',()=>{
+    if(node.offsetHeight)choose(Math.round(node.scrollTop/rowHeight),false);
+   },{passive:true});
+   node.addEventListener('keydown',event=>{
+    const keys={ArrowDown:index+1,ArrowUp:index-1,PageDown:index+10,PageUp:index-10,Home:0,End:values.length-1};
+    if(!(event.key in keys))return;
+    event.preventDefault();choose(keys[event.key]);
+   });
+   node.addEventListener('click',event=>{
+    const option=event.target.closest('[role=option]');
+    if(!option||!node.contains(option))return;
+    node.focus({preventScroll:true});choose(Number(option.dataset.index));
+   });
+   const options=(next,selected)=>{
+    const all=['',...next];
+    if(values.length===all.length&&values.every((value,i)=>value===all[i])){
+     choose(Math.max(0,values.indexOf(selected)),true,false);return;
+    }
+    values=all;index=Math.max(0,values.indexOf(selected));
+    const spacer=()=>{const el=document.createElement('div');el.className='birth-spacer';el.setAttribute('aria-hidden','true');return el};
+    items=values.map((value,i)=>{
+     const item=document.createElement('div');
+     item.id=node.id+'-option-'+i;
+     item.setAttribute('role','option');
+     item.dataset.index=String(i);item.dataset.value=value;
+     item.textContent=value?(field==='month'?monthName(Number(value)):number.format(Number(value))):labels.choose;
+     return item;
+    });
+    node.replaceChildren(spacer(),...items,spacer());paint();align();
+   };
+   return {node,options,align,sync:()=>{if(node.offsetHeight)choose(Math.round(node.scrollTop/rowHeight),true)}};
+  }
+  for(const field of fields)wheels[field]=makeWheel(field);
+  function populate(){
+   wheels.year.options(years(),state.year);
+   wheels.month.options(range(1,12),state.month);
+   limitDays();
+   update();
+   for(const button of document.querySelectorAll('[data-birth-calendar]'))button.setAttribute('aria-pressed',String(button.dataset.birthCalendar===calendar));
+  }
+  populate();
+  for(const button of document.querySelectorAll('[data-birth-calendar]'))button.addEventListener('click',()=>{
+   const target=button.dataset.birthCalendar;
+   if(target===calendar)return;
+   const date=selectedDate();
+   calendar=target;
+   const translated=date&&date>=minDate&&date<=utcToday()?parts(date,calendar):null;
+   for(const field of fields)state[field]=translated?String(translated[field]):'';
+   // Month names change even when their numeric values have not changed.
+   wheels.month.options([], '');
+   populate();
+  });
+  return {
+   show:()=>{for(const field of order)wheels[field].align()},
+   reset:()=>{for(const field of fields)state[field]='';populate()},
+   check:()=>{
+    for(const field of order)wheels[field].sync();
+    update();
+    const missing=fields.find(field=>!state[field]);
+    if(missing||!hidden.value){
+     const wheel=wheels[missing||'day'].node;wheel.setAttribute('aria-invalid','true');
+     return {error:labels.invalid,target:wheel};
+    }
+    const now=today(),cutoff=String(now.year-18)+'-'+String(now.month).padStart(2,'0')+'-'+String(now.day).padStart(2,'0');
+    if(hidden.value>cutoff){wheels.year.node.setAttribute('aria-invalid','true');return {error:labels.age,target:wheels.year.node};}
+    return null;
+   }
+  };
+ })();
+`;
 
 export const accountScript=`
 const get=id=>document.getElementById(id);
@@ -686,6 +896,7 @@ const navigateSmooth=(url,replace=false)=>{
 };
 
 if(mode==='register'){
+ ${signupBirthPickerScript}
  let step=0,ticket='',busy=false;
  const fields=['email-step','code-step','profile-step'];
  const submitLabels=['ارسال کد تأیید','تأیید کد','ساخت حساب'];
@@ -696,6 +907,7 @@ if(mode==='register'){
  ];
  const update=()=>{
   fields.forEach((id,i)=>{get(id).hidden=i!==step});
+  if(step===2)birthPicker.show();
   document.querySelectorAll('.steps i').forEach((el,i)=>el.classList.toggle('on',i<=step));
   get('back').hidden=step===0;
   get('resend-code').hidden=step!==1;
@@ -710,6 +922,7 @@ if(mode==='register'){
   if(action==='signup-complete'){
    payload.name=fields.get('name');
    payload.birthDate=fields.get('birthDate');
+   payload.gender=fields.get('gender');
    payload.password=fields.get('password');
    payload.confirmPassword=fields.get('confirmPassword');
    payload.ticket=ticket;
@@ -721,7 +934,7 @@ if(mode==='register'){
   if(!response.ok)throw Error(result.error||'درخواست انجام نشد.');
   return result;
  };
- get('back').onclick=()=>{if(step>0&&!busy){step=step===2?0:step-1;if(step===0)ticket='';update()}};
+ get('back').onclick=()=>{if(step>0&&!busy){step=step===2?0:step-1;if(step===0){ticket='';birthPicker.reset();get('signup-gender').value=''}update()}};
  get('resend-code').onclick=async()=>{
   if(busy)return;
   busy=true;get('resend-code').disabled=true;
@@ -735,9 +948,9 @@ if(mode==='register'){
   if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}
   if(step===2){
    if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}
-   const birthday=get('signup-birth');
-   birthday.value=birthday.value.trim().replace(/[۰-۹٠-٩]/g,digit=>String((digit.charCodeAt(0)&15)));
-   if(!birthday.checkValidity()){setStatus('تاریخ تولد میلادی را وارد کن.',true);get('signup-birth').focus();return}
+   const birthError=birthPicker.check();
+   if(birthError){setStatus(birthError.error,true);birthError.target.focus();return}
+   if(!['female','male','other','undisclosed'].includes(get('signup-gender').value)){setStatus('یک گزینه برای جنسیت انتخاب کن؛ در صورت تمایل می‌توانی اعلام نکنی.',true);get('signup-gender').focus();return}
    if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}
    if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}
   }

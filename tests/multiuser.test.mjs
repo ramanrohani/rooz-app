@@ -19,6 +19,9 @@ try{
  const {accountPage,accountScript}=await importTestModule('multiuser-pages');
  const registerHtml=await accountPage('register').text();
  const loginHtml=await accountPage('login').text();
+ assert.match(registerHtml,/<form id="wizard"[^>]*method="post"/);
+ assert.match(loginHtml,/<form id="form"[^>]*method="post"/);
+ assert.match(accountPage('register').headers.get('content-security-policy'),/form-action 'none'/);
  assert.match(registerHtml,/name="email"[\s\S]*name="code"[\s\S]*name="name"[\s\S]*name="password"[\s\S]*name="confirmPassword"/);
  assert.match(loginHtml,/name="email"[\s\S]*name="password"/);
  assert.match(accountScript,/new FormData\(get\('wizard'\)\)/);
@@ -116,7 +119,7 @@ try{
  sql.prepare('DELETE FROM mu_limits WHERE key=?').run(await digest('auth:local')); 
  const accounts=[];
  for(const [name,email] of [['الف','a@example.test'],['ب','b@example.test'],['تنها','c@example.test']]){
-  assert.equal((await auth('register',{name,email,birthDate:'1995-08-01',password:'A strong passphrase 123'})).status,200);
+  assert.equal((await auth('register',{name,email,birthDate:'1995-08-01',gender:'undisclosed',password:'A strong passphrase 123'})).status,200);
   assert.equal((await auth('login',{email,password:'A strong passphrase 123'})).status,401);
   if(email==='a@example.test'){
    const expired=new URL(mail.get(email)).hash.slice(1);

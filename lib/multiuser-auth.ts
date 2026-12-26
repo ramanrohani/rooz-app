@@ -155,6 +155,10 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
  // Gate both creation paths before consuming the verification ticket or sending mail.
  if((action==='signup-complete'||action==='register')&&!isAdultAtSignup(body.birthDate))return reply({error:'تاریخ تولد میلادی معتبر وارد کن. برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.'},400);
+ // Both creation paths require an explicit choice, including non-disclosure.
+ // This does not opt the owner into cycle processing or affect existing login.
+ const gender=body.gender;
+ if((action==='signup-complete'||action==='register')&&(typeof gender!=='string'||!['female','male','other','undisclosed'].includes(gender)))return reply({error:'یک گزینه برای جنسیت انتخاب کن؛ در صورت تمایل می‌توانی اعلام نکنی.'},400);
  if(action==='signup-start'||action==='signup-resend'){
   if(!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
   const mailKey=accountMailKey(env);
@@ -183,8 +187,6 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
  if(action==='signup-complete'){
   if(!validEmail||!validPassword||typeof body.ticket!=='string'||!/^[a-f0-9]{64}$/.test(body.ticket)||typeof body.name!=='string'||!body.name.trim()||body.name.length>40)return reply({error:'اطلاعات حساب را بررسی کن.'},400);
   if(body.password!==body.confirmPassword)return reply({error:'تکرار رمز عبور یکسان نیست.'},400);
-  const gender=body.gender===undefined||body.gender===''?null:body.gender;
-  if(gender!==null&&!['female','male','other','undisclosed'].includes(gender))return reply({error:'گزینه جنسیت نامعتبر است.'},400);
   if(body.periodTracker!==undefined&&typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
   const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password),session=randomToken();
   try{
@@ -213,7 +215,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
      env.DB.prepare('INSERT INTO mu_users(id,email,name,password) VALUES(?,?,?,?)').bind(id,email,body.name.trim(),password),
      env.DB.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").bind(space),
      env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").bind(id,space),
-     env.DB.prepare('INSERT INTO mu_private_preferences(user_id,period_tracker) VALUES(?,0)').bind(id),
+     env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,period_tracker) VALUES(?,?,0)').bind(id,gender),
      env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'onboarding',?,?)").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),Date.now())
     ])}catch{ /* Concurrent registration is reported generically. */ }
     user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();

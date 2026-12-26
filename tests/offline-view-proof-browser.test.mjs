@@ -103,8 +103,8 @@ try{
  }else{
   await page.locator('.slot-add').click();
   await page.locator('#event-title').fill('Private unsaved one');
-  await editor.getByText('دسته‌بندی، رنگ و یادداشت',{exact:true}).click();
-  await editor.locator('textarea').fill('Private unsaved note');
+  await editor.locator('.event-options textarea').waitFor({state:'visible'});
+  await editor.locator('.event-options textarea').fill('Private unsaved note');
  }
  await page.waitForFunction(()=>document.querySelector('.event-sheet')?.open&&document.body.style.position==='fixed');
  let navigations=0;

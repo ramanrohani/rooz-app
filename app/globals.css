@@ -397,7 +397,7 @@ select,:root[data-theme] select,label select,.feature-card select,dialog label s
  .bottom-nav{padding:8px 4px calc(8px + env(safe-area-inset-bottom))}
  .bottom-nav>button{padding:4px 2px;gap:4px;font-size:9px;min-height:44px}
  .bottom-nav>button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
- .fab{bottom:calc(86px + env(safe-area-inset-bottom));left:16px}
+ .fab{bottom:calc(86px + env(safe-area-inset-bottom,0px));left:calc(16px + env(safe-area-inset-left,0px));right:auto}
  .toast,.goal-toast{bottom:calc(96px + env(safe-area-inset-bottom))}
 }
 @media(max-width:360px){
@@ -1527,9 +1527,8 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .event-sheet .event-when label,.event-sheet .event-when .rooz-picker-trigger{width:100%;min-width:0}
 .event-sheet .event-when .date-hint{display:block;line-height:1.7}
 .event-sheet .event-when .modal-inline-check{margin-block:4px;gap:8px}
-.event-sheet .event-options{border-block:1px solid var(--line);margin-block:14px}
-.event-sheet .event-options[open]{padding-bottom:12px}
-.event-sheet .event-options summary{cursor:pointer;color:var(--accent);font-size:14px;font-weight:600;line-height:1.7;padding-block:12px;min-height:44px}
+.event-sheet .event-options{border-block:1px solid var(--line);margin-block:14px;padding-bottom:12px;min-width:0}
+.event-sheet .event-options>h3{color:var(--accent);font-size:14px;font-weight:600;line-height:1.7;padding-block:12px}
 .event-options .event-palette button{min-height:44px}
 .event-schedule fieldset{margin:14px 0;min-width:0;border:1px solid var(--line);border-radius:14px;padding:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
 .event-schedule fieldset label.cycle-check{min-height:44px;margin:0;padding:4px;line-height:1.55}
@@ -1670,11 +1669,6 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .event-sheet .event-visibility-picker select{margin:0;width:100%;max-width:100%}
 .event-sheet .event-field-error{margin-block:3px 5px}
 
-/* Keep rapid add in the mobile navigation, not on top of scrollable actions. */
-@media(max-width:767px){
- .bottom-nav>.fab{position:relative;inset:auto;z-index:auto;display:grid;place-items:center;align-self:center;flex:0 0 44px;width:44px;height:44px;min-width:44px;min-height:44px;margin-inline-start:4px;padding:0;border-radius:14px;box-shadow:none}
- .bottom-nav>.fab>svg{width:22px}
-}
 /* Keep the bars proportional, and rely on the labeled control/list at short durations. */
 .day-timeline .timeline-busy{container:timeline-mark / inline-size;min-width:0}
 @container timeline-mark (max-width:72px){

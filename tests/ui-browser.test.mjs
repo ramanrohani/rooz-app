@@ -138,7 +138,10 @@ try{
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('.event-sheet')).opacity==='1');
     assert.ok((await sheet.boundingBox()).height<680);
     assert.equal(await sheet.locator('.event-when .rooz-picker-trigger').count(),3);
-    assert.equal(await sheet.locator('details.event-options[open]').count(),0);
+    assert.equal(await sheet.locator('details.event-options').count(),0,'event details are not collapsible');
+    assert.equal(await sheet.locator('.event-options select').isVisible(),true);
+    assert.equal(await sheet.locator('.event-options textarea').isVisible(),true);
+    assert.equal(await sheet.locator('.event-palette button').count(),15);
     const head=sheet.locator('.modal-head');
     const original=await page.locator('html').evaluate(el=>({...el.dataset}));
     for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light']){
@@ -171,11 +174,11 @@ try{
     assert.ok(await body.evaluate(el=>el.scrollTop>0));
     assert.ok(Math.abs((await head.boundingBox()).y-top)<1,'scroll keeps header in place');
     await page.setViewportSize({width,height:950});
-    const extras=sheet.locator('details.event-options');
-    assert.match(await extras.locator('summary').innerText(),/دسته‌بندی، رنگ و یادداشت/);
-    await extras.locator('summary').click();
+    const extras=sheet.locator('section.event-options');
+    assert.match(await extras.getByRole('heading').innerText(),/دسته‌بندی، رنگ و یادداشت/);
+    assert.equal(await extras.locator('summary').count(),0,'no expansion control is required');
+    assert.equal(await extras.locator('select').isVisible(),true);
     assert.equal(await extras.locator('textarea').isVisible(),true);
-    await extras.locator('summary').click();
     await sheet.locator('.event-repeat select').selectOption('weekly');
     assert.match(await sheet.locator('.event-repeat option:checked').innerText(),/هفتگی/);
     assert.ok(await sheet.locator('.event-schedule select').last().isVisible());

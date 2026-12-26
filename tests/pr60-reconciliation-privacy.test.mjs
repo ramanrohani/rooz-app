@@ -72,16 +72,55 @@ test('legacy registration rejects a leap birthday until March 1 and never sends 
  const at=clock(t,'2026-02-28T20:29:59Z');
  const mail=noNetwork(t),{sql,auth}=basic(t);
  for(const [email,birthDate] of [['missing@example.test',undefined],['leap@example.test','2008-02-29'],['invalid@example.test','2008-02-30']]){
-  const res=await auth('register',{email,name:'Fixture',password,birthDate});
+  const res=await auth('register',{email,name:'Fixture',password,birthDate,gender:'undisclosed'});
   assert.equal(res.status,400,email);
  }
  assert.equal(sql.prepare('SELECT count(*) n FROM mu_users').get().n,0);
  assert.equal(mail.length,0);
  at('2026-02-28T20:30:00Z');
- const good=await auth('register',{email:'leap@example.test',name:'Fixture',password,birthDate:'2008-02-29'});
+ const good=await auth('register',{email:'leap@example.test',name:'Fixture',password,birthDate:'2008-02-29',gender:'undisclosed'});
  assert.equal(good.status,200);
  assert.equal(mail.length,1);
  assert.equal(sql.prepare('SELECT birth_date FROM mu_private_preferences').get().birth_date,null);
+});
+test('new account creation requires explicit gender choice including non-disclosure; old account login and cycle consent remain independent',async t=>{
+ clock(t,'2026-12-26T12:00:00Z');
+ const mail=noNetwork(t),{sql,env,req,auth}=basic(t),email='choice@example.test';
+ const maleEmail='legacy-choice@example.test';
+ assert.equal((await auth('signup-start',{email})).status,200);
+ const code=mail[0].text.match(/\b\d{6}\b/)[0];
+ const ticket=(await (await auth('signup-verify',{email,code})).json()).ticket;
+ const base={email,ticket,name:'Fixture',birthDate:'2000-02-29',password,confirmPassword:password,periodTracker:true};
+ const row=()=>sql.prepare('SELECT * FROM mu_signup_codes WHERE email=?').get(email);
+ const before=row();
+ for(const gender of [undefined,null,'','unknown','Female',false,[],{}]){
+  assert.equal((await auth('signup-complete',{...base,gender})).status,400);
+  assert.deepEqual(row(),before,'Invalid gender choice never burns the verified ticket');
+  assert.equal((await auth('register',{email:maleEmail,name:'Fixture',birthDate:base.birthDate,password,gender})).status,400);
+  assert.equal(sql.prepare('SELECT count(*) n FROM mu_users').get().n,0);
+  assert.equal(mail.length,1,'No extra mail sent for an invalid choice');
+ }
+ const completed=await auth('signup-complete',{...base,gender:'undisclosed'});
+ assert.equal(completed.status,200);
+ const cookie=completed.headers.get('set-cookie').split(';')[0];
+ const chosen=sql.prepare('SELECT gender,birth_date,period_tracker FROM mu_private_preferences WHERE user_id=(SELECT id FROM mu_users WHERE email=?)').get(email);
+ assert.deepEqual({...chosen},{gender:'undisclosed',birth_date:null,period_tracker:0});
+ const onboarding=await (await api.onboardingRequest(req('/api/onboarding',undefined,cookie),env)).json();
+ assert.equal(onboarding.cycleOptIn,false);assert.equal(onboarding.cycleEligible,false);
+ assert.equal((await auth('register',{email:maleEmail,name:'Fixture',birthDate:base.birthDate,password,gender:'male'})).status,200);
+ assert.equal(sql.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=(SELECT id FROM mu_users WHERE email=?)').get(maleEmail).gender,'male');
+ const other='other-choice@example.test';
+ assert.equal((await auth('register',{email:other,name:'Fixture',birthDate:base.birthDate,password,gender:'other'})).status,200);
+ assert.equal(sql.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=(SELECT id FROM mu_users WHERE email=?)').get(other).gender,'other');
+ // Existing verified user predates the required registration declaration.
+ const old='old-verified@example.test',id='existing-user';
+ sql.prepare('INSERT INTO mu_users(id,email,name,password,verified) VALUES(?,?,?,?,1)').run(id,old,'Existing',await api.passwordHash(password));
+ sql.prepare('INSERT INTO mu_private_preferences(user_id,gender,period_tracker) VALUES(?,NULL,0)').run(id);
+ assert.equal((await auth('login',{email:old,password})).status,200);
+ assert.equal(sql.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').get(id).gender,null);
+ // A repeated legacy registration does not change an existing user's profile.
+ assert.equal((await auth('register',{email:old,name:'Fixture',birthDate:base.birthDate,password,gender:'female'})).status,200);
+ assert.equal(sql.prepare('SELECT gender FROM mu_private_preferences WHERE user_id=?').get(id).gender,null);
 });
 async function pairFixture(t){
  const f=basic(t);
