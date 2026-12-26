@@ -77,28 +77,54 @@ export default function CalendarApp(){
  const marksEn=typeof document!=='undefined'&&document.documentElement.lang.startsWith('en');
  const [local]=useState(()=>new LocalCalendar(setData,setStatus));
  const revalidate=useRef(false);
- const [viewHold,setViewHold]=useState(false);
+ const [viewHold,setViewHold]=useState(false),[heldEpoch,setHeldEpoch]=useState(0);
  const heldConnection=useRef<Connection|null>(null);
+ const restoreHeldPersonal=useCallback(async(held:Connection,epoch:number,keep:()=>boolean=()=>true)=>{
+  const generation=local.viewGeneration;
+  const current=()=>keep()&&heldConnection.current===held&&local.connection===held&&
+   membershipVersion.current===epoch&&local.viewGeneration===generation&&!local.live&&!local.status.sessionExpired;
+  if(!current()||!await local.restoreVerifiedPersonal(held,current)||!current())return;
+  heldConnection.current=null;setViewHold(false);loadedAccount.current=held.account;setError('');return held.account;
+ },[local]);
+ useEffect(()=>{
+  if(!viewHold)return;
+  // Read-only local recovery must not depend on the serialized server refresh.
+  // After brief native I/O errors, an upstream GET may still be blackholed
+  // even though the same device's encrypted personal vault is readable again.
+  let stopped=false,attempt=0,timer:number|undefined;
+  const held=heldConnection.current,epoch=heldEpoch;
+  const current=()=>!stopped&&!!held&&heldConnection.current===held&&local.connection===held&&
+   membershipVersion.current===epoch&&!local.live&&!local.status.sessionExpired;
+  const retry=async()=>{
+   if(!held||!current())return;
+   if(await restoreHeldPersonal(held,epoch,current))return;
+   if(current()&&++attempt<4)timer=window.setTimeout(retry,250*2**attempt);
+  };
+  timer=window.setTimeout(retry,250);
+  return ()=>{stopped=true;window.clearTimeout(timer)};
+ },[local,viewHold,heldEpoch,restoreHeldPersonal]);
  const validateView=useCallback(async(connection:Connection,epoch:number)=>{
   let observed=epoch;
   const valid=await connection.validateView(()=>{
    if(local.connection!==connection||membershipVersion.current!==observed)return;
-   // Quarantine the old view *before* the only fresh read. Do not retain
+   // Quarantine the old view *before* any fresh read succeeds. Do not retain
    // an authorization merely because the last known cookie/envelope matched.
-   observed=++membershipVersion.current;heldConnection.current=connection;setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
+   observed=++membershipVersion.current;heldConnection.current=connection;setHeldEpoch(observed);setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
   });
   if(local.connection!==connection||membershipVersion.current!==observed)return;
-  if(!valid){heldConnection.current=connection;setViewHold(true);discardEditor();setData(null);location.reload();return}
+  if(!valid){
+   // A confirmed invalid view is not recoverable by an earlier held retry.
+   ++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);location.reload();return;
+  }
   if(heldConnection.current===connection){
    // WebKit can report online while the uplink is unavailable. Once the
    // device is proven, bring back only its own verified encrypted data before
    // any server GET; a stalled transport is not a reason to blank that board.
-   const restored=await local.restoreVerifiedPersonal(connection);
+   await restoreHeldPersonal(connection,observed);
    if(local.connection!==connection||membershipVersion.current!==observed)return;
-   if(restored&&heldConnection.current===connection){heldConnection.current=null;setViewHold(false)}
   }
   return {epoch:observed,recovered:observed!==epoch};
- },[local,discardEditor]);
+ },[local,discardEditor,restoreHeldPersonal]);
  const refresh=useCallback(async(quiet=false)=>{
   if(busy.current){
    if(quiet){revalidate.current=true;return}
@@ -110,10 +136,7 @@ export default function CalendarApp(){
   const restorePersonal=async()=>{
    const held=heldConnection.current;
    if(!held)return local.restore();
-   const current=()=>heldConnection.current===held&&local.connection===held&&
-    membershipVersion.current===version&&!local.live&&!local.status.sessionExpired;
-   if(!current()||!await local.restoreVerifiedPersonal(held)||!current()||!await held.valid()||!current())return;
-   heldConnection.current=null;setViewHold(false);return held.account;
+   return restoreHeldPersonal(held,version);
   };
   const staleDevice=(retry=true)=>{
    if(version!==membershipVersion.current)return;
@@ -144,7 +167,9 @@ export default function CalendarApp(){
    const j=await readCalendar(()=>{local.hidePartner();setReminder(null);setPartnerCycle(null)});
    if(!await lease.current()){staleDevice();return}
    if(version!==membershipVersion.current||!navigator.onLine)return;
-   if(loadedAccount.current&&loadedAccount.current!==j.me){setData(null);location.reload();return}
+   if(loadedAccount.current&&loadedAccount.current!==j.me){
+    ++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);location.reload();return;
+   }
    loadedAccount.current=j.me;
    await local.accept(j,started,lease);
    if(!await lease.current()){staleDevice();return}
@@ -153,7 +178,7 @@ export default function CalendarApp(){
    setLastSync(new Date().toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}));
   }catch(e){
    if(e instanceof SessionEnded&&lease){
-    discardEditor();
+    ++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor();
     // A real denial belongs to the captured request, even if the cookie
     // reader cannot answer now. Redact immediately and revoke that wrapper;
     // the lease will expire a cookie only if it still identifies this device.
@@ -181,7 +206,7 @@ export default function CalendarApp(){
     if(!local.status.sessionExpired)queueMicrotask(()=>{if(!local.status.sessionExpired)local.refresh?.()});
    }
   }
- },[local,validateView,discardEditor]);
+ },[local,validateView,discardEditor,restoreHeldPersonal]);
  useEffect(()=>{
   local.refresh=()=>void refresh(true);
   const guard=async()=>{

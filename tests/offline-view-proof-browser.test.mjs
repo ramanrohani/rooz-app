@@ -67,7 +67,9 @@ try{
  const fixtureGoal=sql.prepare("INSERT INTO mu_goals(id,owner_id,space_id,title,target,start_date,deadline,period,session_minutes,mode,created_at,updated_at) VALUES(?,?,?,?,90,?,?,'daily',30,'manual',?,?)");
  fixtureGoal.run('secret-shared-goal','a','pair','Couple goal online only',today,today,Date.now(),Date.now());
  fixtureGoal.run('own-offline-goal','a','a','Own goal offline',today,today,Date.now(),Date.now());
- for(const opened of ['partner-record','own-new']){
+ for(const opened of ['partner-record','own-new','own-new-two-faults','held-denial']){
+ const heldDenial=opened==='held-denial';
+ const calendarFaults=opened==='own-new-two-faults'?2:opened==='own-new'?1:0;
  disconnected=false;account='a';
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  context.setDefaultTimeout(9000);
@@ -107,19 +109,42 @@ try{
  await page.waitForFunction(()=>document.querySelector('.event-sheet')?.open&&document.body.style.position==='fixed');
  let navigations=0;
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++});
- await page.evaluate(failFirstVaultRead=>{
+ await page.evaluate(({calendarFaults,heldDenial})=>{
   const native=window.cookieStore;
   if(!native?.get)throw Error('A native Cookie Store is required for this regression');
   let armed=false,awaitingProof=false,release;
   const proof=new Promise(done=>{release=done});
   window.releaseFixtureDeviceProof=()=>{
-   if(failFirstVaultRead){
-    const nativeGet=IDBObjectStore.prototype.get;
+   if(calendarFaults||heldDenial){
+    const nativeGet=IDBObjectStore.prototype.get;let remaining=calendarFaults;
+    if(heldDenial){
+     // Reject vault reads until the real upstream GET is started. Then suspend
+     // the next native storage-lock request until the real server 401 is handled.
+     const nativeFetch=window.fetch,nativeRequest=navigator.locks.request.bind(navigator.locks);
+     const gate=new Promise(done=>window.releaseFixtureRetry=done);
+     window.fetch=function(input,init){
+      if(new URL(typeof input==='string'?input:input.url,location.href).pathname==='/api/calendar'&&(init?.method||'GET')==='GET')window.fixtureHeldGetStarted=true;
+      return nativeFetch.call(this,input,init);
+     };
+     let blocked=false;
+     Object.defineProperty(navigator.locks,'request',{configurable:true,value:async function(name,...args){
+      if(name==='rooz-storage'&&window.fixtureHeldGetStarted&&!blocked){
+       blocked=true;window.fixtureRetryBlocked=true;await gate;
+       try{return await nativeRequest(name,...args)}finally{window.fixtureRetryCompleted=true}
+      }
+      return nativeRequest(name,...args);
+     }});
+    }
     IDBObjectStore.prototype.get=function(key){
      if(this.name==='vault'&&key==='calendar:a'){
-      IDBObjectStore.prototype.get=nativeGet;
-      sessionStorage.setItem('rooz-failed-vault-read','once');
-      throw new DOMException('One synthetic local vault read failure','UnknownError');
+      if(heldDenial){
+       if(window.fixtureHeldGetStarted)return nativeGet.call(this,key);
+       sessionStorage.setItem('rooz-failed-vault-read','blocked');
+      }else{
+       --remaining;if(!remaining)IDBObjectStore.prototype.get=nativeGet;
+       sessionStorage.setItem('rooz-failed-vault-read',String(calendarFaults-remaining));
+      }
+      throw new DOMException('Synthetic local vault read failure','UnknownError');
      }
      return nativeGet.call(this,key);
     };
@@ -135,11 +160,11 @@ try{
    if(awaitingProof&&name==='__Host-rooz_local'){window.fixtureDeviceProofPending=true;await proof}
    return native.get(name);
   }}});
- },opened==='own-new');
+ },{calendarFaults,heldDenial});
  // Hold the post-fault native read pending. The page must quarantine even own
  // data before a second read completes, not merely redact after recovery.
- disconnected=true;holdViewUplink=isWebkit;
- if(!isWebkit)await context.setOffline(true);
+ disconnected=true;holdViewUplink=isWebkit||heldDenial;
+ if(!holdViewUplink)await context.setOffline(true);
  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
  try{
   await page.waitForFunction(()=>window.fixtureDeviceProofPending===true);
@@ -153,13 +178,34 @@ try{
   await page.waitForFunction(()=>document.body.style.position!=='fixed');
   assert.equal(navigations,0,'Quarantine in place before fresh proof completes');
  }finally{await page.evaluate(()=>window.releaseFixtureDeviceProof?.())}
+ if(heldDenial){
+  await page.waitForFunction(()=>window.fixtureRetryBlocked===true);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),'blocked');
+  const heldDeadline=Date.now()+9000;
+  while(!heldViewReads.size&&Date.now()<heldDeadline)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(heldViewReads.size>0,'The retry runs independently of the serialized, unfulfilled calendar GET');
+  assert.equal(await page.locator('.app-shell').count(),0,'An in-flight retry may not revive the held document');
+  account='expired';disconnected=false;holdViewUplink=false;
+  for(const response of heldViewReads)response.destroy();
+  try{
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   await page.getByText(/CALENDAR_401/).waitFor();
+  }finally{await page.evaluate(()=>window.releaseFixtureRetry?.())}
+  await page.waitForFunction(()=>window.fixtureRetryCompleted===true);
+  assert.equal(await page.locator('.app-shell').count(),0);
+  await visibleEvent('Own offline calendar').waitFor({state:'hidden'});
+  await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
+  assert.equal(navigations,0);
+  assert.equal(await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].some(el=>['Private unsaved one','Private unsaved note','Partner authorized calendar','Partner private note sentinel'].includes(el.value))),false);
+  await context.close();console.log('PASS: real server denial fences the already blocked independent retry; no stale view or draft');continue;
+ }
  await page.getByRole('button',{name:/آفلاین/}).waitFor();
  await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
  await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
  await page.getByText('برای دیدن برنامه‌های مشترک و اطلاعات پارتنر به اینترنت وصل شو.',{exact:true}).waitFor();
  await bottom().getByRole('button',{name:'روز من',exact:true}).click();
  await visibleEvent('Own offline calendar').waitFor();
- if(opened==='own-new')assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),'once','A failed first vault read was recovered on the same proven device');
+ if(calendarFaults)assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),String(calendarFaults),'All transient native vault read faults were consumed before recovering the same proven device');
  assert.equal(navigations,0,'Single temporary failure must not reload away from the selected workspace');
  if(isWebkit){
   assert.ok(heldViewReads.size>0,'The personal view was restored while the upstream GET was unfulfilled');
@@ -177,7 +223,7 @@ try{
  await page.locator('.event-card').filter({hasText:'Own offline calendar'}).click();
  assert.equal(await page.locator('#event-title').inputValue(),'Own offline calendar');
  await page.locator('#event-title').fill('Unsaved own edit');
- if(opened==='own-new'){
+ if(calendarFaults){
   account='expired';disconnected=false;
   if(!isWebkit)await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));

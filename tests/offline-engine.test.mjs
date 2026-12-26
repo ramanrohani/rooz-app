@@ -452,6 +452,22 @@ test('fresh verified personal rehydration is local-only and cannot replay an ope
  assert.equal(renders.at(-1).couple,null);
 });
 
+test('a superseded external held-view proof cannot publish even if the same encrypted device remains attached',async t=>{
+ fixture(t);
+ const paired=calendar('a','old'),connection=vault(paired);
+ const {local,renders}=controller(connection);
+ await local.accept(paired,now());local.hidePartner();
+ const entered=deferred(),release=deferred();
+ connection.before=async()=>{entered.resolve();await release.promise};
+ let held=true;
+ const before=renders.length,pending=local.restoreVerifiedPersonal(connection,()=>held);
+ await entered.promise;held=false;release.resolve();
+ assert.equal(await pending,false);
+ assert.equal(renders.length,before,'A background read may not publish after its document proof is superseded');
+ assert.equal(local.connection,connection);
+ assert.equal(await local.restoreVerifiedPersonal(connection,()=>held),false);
+});
+
 test('an in-flight personal rehydration loses to fresh online scope, expiry, or detached device',async t=>{
  fixture(t);
  const old=calendar('a','old'),fresh=calendar('a','new'),connection=vault(old);
