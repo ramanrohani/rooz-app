@@ -106,7 +106,12 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'No horizontal document overflow at '+width);
   const dimensions=await page.locator('.birth-wheel').evaluateAll(rows=>rows.map(el=>({w:el.getBoundingClientRect().width,h:el.clientHeight,row:el.querySelector('[role=option]').getBoundingClientRect().height})));
   assert.equal(dimensions.length,3);
-  for(const wheel of dimensions){assert.ok(wheel.w>=54);assert.equal(wheel.h,132);assert.equal(wheel.row,44);}
+  for(const wheel of dimensions){
+   assert.ok(wheel.w>=54);assert.equal(wheel.h,132);
+   // getBoundingClientRect uses fractional device coordinates: a 44px row
+   // may report 44.0000305 after the browser's float arithmetic.
+   assert.ok(Math.abs(wheel.row-44)<0.001,'wheel row measures 44 CSS pixels within subpixel precision: '+wheel.row);
+  }
   await submit();await page.getByRole('alert').waitFor();
   assert.equal(completed.length,before,'Neutral birth date does not submit');
   await wheel('day').focus();await wheel('day').press('ArrowDown');
