@@ -120,6 +120,22 @@ const worker = {
       const maintenance=multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance');
       if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
       if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
+      // Worker-first is mandatory for this scoped canonical release. Vinext
+      // assumes hashed client chunks are normally routed by the asset service;
+      // explicitly delegate ONLY the public generated build assets after the
+      // exact host/config/maintenance guards. Never forward dynamic/data/API
+      // paths or non-read methods, and never allow an alternate host bypass.
+      if(mode==='google-deferred'&&(path.startsWith('/_next/static/')||path==='/vinext-client-entry-manifest.json')){
+       if(request.method!=='GET'&&request.method!=='HEAD')return modeJson({code:'METHOD_NOT_ALLOWED'},405);
+       // Generated build names have ASCII segments and file extensions. Do not
+       // pass encoded separators or traversal-like names to the asset router.
+       if(path!=='/vinext-client-entry-manifest.json'&&!/^\/_next\/static\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/.test(path))return modeJson({code:'ASSET_NOT_FOUND'},404);
+       const assets=(env as unknown as {ASSETS?:Fetcher}).ASSETS;
+       if(!assets)return modeJson({code:'STAGING_ASSET_BINDING_MISSING'});
+       const headers=new Headers(request.headers);
+       for(const name of ['Cookie','Authorization','Proxy-Authorization','Cf-Access-Jwt-Assertion'])headers.delete(name);
+       return await assets.fetch(new Request(request.url,{method:request.method,headers}));
+      }
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
