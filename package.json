@@ -31,7 +31,7 @@
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^1.31.0",
-    "next": "16.5.0",
+    "next": "16.5.3",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.6.7",
     "react": "19.3.1",
@@ -81,6 +81,7 @@
         "glob": "15.0.2",
         "minimatch": "11.0.10"
       }
-    }
+    },
+    "es-toolkit": "1.53.1"
   }
 }
