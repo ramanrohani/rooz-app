@@ -79,6 +79,14 @@ export default function CalendarApp(){
  const revalidate=useRef(false);
  const [viewHold,setViewHold]=useState(false),[heldEpoch,setHeldEpoch]=useState(0);
  const heldConnection=useRef<Connection|null>(null);
+ const quarantineView=useCallback((connection:Connection,epoch:number)=>{
+  if(local.connection!==connection||membershipVersion.current!==epoch||local.status.sessionExpired)return;
+  // A still-attached device whose native proof becomes unavailable must
+  // immediately lose all document authorization, including unsaved drafts.
+  // A new hold ticket fences any earlier recovery/authorization attempt.
+  const next=++membershipVersion.current;heldConnection.current=connection;setHeldEpoch(next);setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
+  return next;
+ },[local,discardEditor]);
  const restoreHeldPersonal=useCallback(async(held:Connection,epoch:number,keep:()=>boolean=()=>true)=>{
   const generation=local.viewGeneration;
   const current=()=>keep()&&heldConnection.current===held&&local.connection===held&&
@@ -105,14 +113,18 @@ export default function CalendarApp(){
  },[local,viewHold,heldEpoch,restoreHeldPersonal]);
  const validateView=useCallback(async(connection:Connection,epoch:number)=>{
   let observed=epoch;
-  const valid=await connection.validateView(()=>{
-   if(local.connection!==connection||membershipVersion.current!==observed)return;
-   // Quarantine the old view *before* any fresh read succeeds. Do not retain
-   // an authorization merely because the last known cookie/envelope matched.
-   observed=++membershipVersion.current;heldConnection.current=connection;setHeldEpoch(observed);setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
+  const proof=await connection.validateView(()=>{
+   // Quarantine before any retry can establish a fresh positive device proof.
+   observed=quarantineView(connection,observed)??observed;
   });
   if(local.connection!==connection||membershipVersion.current!==observed)return;
-  if(!valid){
+  if(proof==='unknown'){
+   // A second unavailable native proof still denies access, but does not prove
+   // a different account/device. Keep the neutral held view and let the bounded
+   // read-only retry obtain independent positive cookie + encrypted vault proof.
+   return;
+  }
+  if(proof==='changed'){
    // A confirmed invalid view is not recoverable by an earlier held retry.
    ++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);location.reload();return;
   }
@@ -124,7 +136,7 @@ export default function CalendarApp(){
    if(local.connection!==connection||membershipVersion.current!==observed)return;
   }
   return {epoch:observed,recovered:observed!==epoch};
- },[local,discardEditor,restoreHeldPersonal]);
+ },[local,discardEditor,quarantineView,restoreHeldPersonal]);
  const refresh=useCallback(async(quiet=false)=>{
   if(busy.current){
    if(quiet){revalidate.current=true;return}
@@ -142,6 +154,27 @@ export default function CalendarApp(){
    if(version!==membershipVersion.current)return;
    local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);
    if(retry)revalidate.current=true;
+  };
+  const proveLease=async(captured:DeviceLease)=>{
+   const proof=await captured.status();
+   if(proof==='current')return true;
+   const attached=local.connection;
+   if(proof==='unknown'&&attached?.lease===captured){
+    // A native read can fail after validateView already matched the cookie
+    // and wrapper. Quarantine this exact attachment rather than abandoning
+    // the personal view to a coalesced, potentially stalled network refresh.
+    // No GET, accept or replay proceeds on the unknown lease; the existing
+    // bounded local retry must establish a fresh independent positive proof.
+    if(quarantineView(attached,version)!==undefined)return false;
+   }
+   // Confirmed change, missing attachment or stale epoch: retain the existing
+   // fail-closed path and independently revalidate. A positively changed
+   // captured lease must also cancel any matching older held retry, even if
+   // a future native read were to observe the original device again.
+   const cancelHeld=proof==='changed'&&version===membershipVersion.current&&heldConnection.current?.lease===captured;
+   staleDevice();
+   if(cancelHeld){++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor()}
+   return false;
   };
   if(!quiet)setSyncing(true);
   try{
@@ -161,18 +194,18 @@ export default function CalendarApp(){
    if(!lease.readable){
     staleDevice(false);setError(document.documentElement.lang==='en'?'Could not check the device. Try again.':'اعتبار دستگاه بررسی نشد. دوباره تلاش کن.');return;
    }
-   if(!await lease.current()){staleDevice();return}
+   if(!await proveLease(lease))return
    if(version!==membershipVersion.current)return;
    const started=Date.now();
    const j=await readCalendar(()=>{local.hidePartner();setReminder(null);setPartnerCycle(null)});
-   if(!await lease.current()){staleDevice();return}
+   if(!await proveLease(lease))return
    if(version!==membershipVersion.current||!navigator.onLine)return;
    if(loadedAccount.current&&loadedAccount.current!==j.me){
     ++membershipVersion.current;heldConnection.current=null;setViewHold(true);discardEditor();local.hidePartner();setData(null);setReminder(null);setPartnerCycle(null);location.reload();return;
    }
    loadedAccount.current=j.me;
    await local.accept(j,started,lease);
-   if(!await lease.current()){staleDevice();return}
+   if(!await proveLease(lease))return
    if(version!==membershipVersion.current)return;
    heldConnection.current=null;setViewHold(false);setError('');setUnauthorized(false);
    setLastSync(new Date().toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'}));
@@ -190,7 +223,7 @@ export default function CalendarApp(){
     revalidate.current=false;
     setUnauthorized(true);setError(e.message);return;
    }
-   if(lease&&!await lease.current()){staleDevice();return}
+   if(lease&&!await proveLease(lease))return
    if(version!==membershipVersion.current)return;
    local.hidePartner();setReminder(null);setPartnerCycle(null);
    if(e instanceof TypeError||e instanceof DOMException||e instanceof Unavailable){
@@ -206,7 +239,7 @@ export default function CalendarApp(){
     if(!local.status.sessionExpired)queueMicrotask(()=>{if(!local.status.sessionExpired)local.refresh?.()});
    }
   }
- },[local,validateView,discardEditor,restoreHeldPersonal]);
+ },[local,validateView,discardEditor,quarantineView,restoreHeldPersonal]);
  useEffect(()=>{
   local.refresh=()=>void refresh(true);
   const guard=async()=>{

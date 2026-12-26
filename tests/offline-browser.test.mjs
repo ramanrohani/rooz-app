@@ -77,7 +77,16 @@ try{
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  context.setDefaultTimeout(9000);
  const errors=[];
- context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
+ const navigationByPage=new WeakMap();
+ const navigationState=tab=>{let state=navigationByPage.get(tab);if(!state){state={requested:0,committed:0,pending:new Set()};navigationByPage.set(tab,state)}return state};
+ context.on('page',tab=>{
+  const nav=navigationState(tab);
+  tab.on('pageerror',e=>errors.push(e.message));
+  tab.on('request',req=>{if(req.isNavigationRequest()){try{if(req.frame()===tab.mainFrame()){nav.requested++;nav.pending.add(req)}}catch{}}});
+  tab.on('requestfinished',req=>nav.pending.delete(req));
+  tab.on('requestfailed',req=>nav.pending.delete(req));
+  tab.on('framenavigated',frame=>{if(frame===tab.mainFrame())nav.committed++});
+ });
  // Capture timing only if a required transition fails; do not log cookies or payloads.
  const calendarTrace=[];
  context.on('request',req=>{
@@ -96,8 +105,26 @@ try{
  // Record only synthetic UI event categories, without logging text, cookies,
  // event payloads or HTML. The assertion and its timeout are unchanged.
  await context.addInitScript(()=>{
-  const recent=[];
+  const recent=[],proof={documentId:Math.random().toString(36).slice(2),unloads:0,clicks:0,submits:0,prevented:0,invalid:0,writes:0};
   Object.defineProperty(window,'__roozOfflineSaveTrace',{value:recent});
+  Object.defineProperty(window,'__roozOfflineSaveProof',{value:proof});
+  // A real navigation/use of another document must not masquerade as a
+  // completed save. Count trusted native input and the final bubble-phase
+  // cancellation after React's root submit listener has handled the event.
+  for(const name of ['beforeunload','pagehide'])window.addEventListener(name,()=>proof.unloads++,{passive:true});
+  window.addEventListener('submit',event=>{
+   if(event.target?.id==='event-editor'&&event.isTrusted&&event.submitter?.matches('button.event-save')){
+    proof.submits++;if(event.defaultPrevented)proof.prevented++;
+   }
+  },{passive:true});
+  const nativePut=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(value,key){
+   const request=nativePut.call(this,value,key);
+   if(this.name==='vault'&&key==='calendar:a'&&value?.iv?.length===12&&value?.cipher?.byteLength>16){
+    this.transaction.addEventListener('complete',()=>proof.writes++,{once:true});
+   }
+   return request;
+  };
   const targetKind=target=>{
    if(!(target instanceof Element))return 'other';
    if(target.id==='event-editor')return 'form';
@@ -108,6 +135,8 @@ try{
    const target=targetKind(event.target);
    if(target==='other'||(target==='outside'&&(['submit','invalid'].includes(kind)||!document.querySelector('.event-sheet[open]'))))return;
    recent.push({kind,target,at:Math.round(performance.now())});
+   if(event.isTrusted&&target==='save'&&kind==='click')proof.clicks++;
+   if(event.isTrusted&&kind==='invalid'&&event.target?.form?.id==='event-editor')proof.invalid++;
    if(recent.length>24)recent.shift();
   },{capture:true,passive:true});
  });
@@ -118,12 +147,85 @@ try{
  }
  const board=()=>page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
  let saveAttempt=0;
- const save=async title=>{
+ const saveSnapshot=()=>page.evaluate(()=>({...window.__roozOfflineSaveProof}));
+ const navigationSnapshot=()=>{const nav=navigationState(page);return {requested:nav.requested,committed:nav.committed,pending:nav.pending.size}};
+ const saveOpeningBaseline=async()=>{
+  // Establish the baseline after the last intentional page transition but
+  // BEFORE opening the editor (or triggering offline mode). In particular,
+  // a real navigation already pending before the save click is not harmless.
+  const navigation=navigationSnapshot();
+  assert.equal(navigation.pending,0,'The editor flow starts without a pending document navigation');
+  const proof=await saveSnapshot();
+  assert.deepEqual(navigationSnapshot(),navigation,'No document navigation during editor-flow baseline');
+  assert.ok(proof.documentId,'Real document identity is available');
+  return {navigation,documentId:proof.documentId,unloads:proof.unloads};
+ };
+ const readDurableSave=async(title,expectedKey)=>page.evaluate(async ({title,expectedKey})=>{
+  // Read the actual synthetic account's encrypted IDB envelope with its
+  // independently known fixture key; never expose key, notes or payloads.
+  const db=await new Promise((resolve,reject)=>{const read=indexedDB.open('rooz-local');read.onsuccess=()=>resolve(read.result);read.onerror=()=>reject(read.error)});
+  try{
+   const saved=await new Promise((resolve,reject)=>{
+    const tx=db.transaction('vault','readonly'),request=tx.objectStore('vault').get('calendar:a');
+    tx.oncomplete=()=>resolve(request.result);tx.onabort=()=>reject(tx.error||Error('Vault proof failed'));tx.onerror=tx.onabort;
+   });
+   const encrypted=saved?.iv?.length===12&&saved?.cipher instanceof ArrayBuffer&&saved.cipher.byteLength>16&&Object.keys(saved).length===2;
+   if(!encrypted)return {encrypted:false,owner:false,matching:0,private:false};
+   const key=await crypto.subtle.importKey('raw',Uint8Array.from(expectedKey.match(/../g),h=>parseInt(h,16)),{name:'AES-GCM'},false,['decrypt']);
+   const state=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:saved.iv},key,saved.cipher)));
+   const matched=state.queue.filter(op=>op.body.action==='save'&&op.body.event?.title===title);
+   return {encrypted:true,owner:state.calendar.me==='a',matching:matched.length,private:matched.length===1&&matched[0].account==='a'&&matched[0].space===null&&matched[0].personal===true&&!matched[0].body.event.shared&&!matched[0].body.event.google_sync};
+  }finally{db.close()}
+ },{title,expectedKey});
+ const save=async(title,opening)=>{
   const attempt=++saveAttempt;
-  await page.getByLabel('عنوان رویداد').fill(title);
-  await page.getByRole('button',{name:'ذخیره رویداد'}).click();
-  try{await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});}
-  catch(error){
+  const beforeNav=opening.navigation,before=await saveSnapshot();
+  const beforePosts=posts.length,beforePostRequests=calendarTrace.filter(row=>row.method==='POST'&&row.state==='requested').length;
+  const assertNoNavigation=async()=>{
+   assert.deepEqual(navigationSnapshot(),beforeNav,'Opening and saving must not initiate, commit or leave pending any main-frame navigation');
+   const after=await saveSnapshot();
+   assert.equal(after.documentId,opening.documentId,'Opening and saving must stay in the same real document');
+   assert.equal(after.unloads,opening.unloads,'Opening and saving must not unload the original document');
+   return after;
+  };
+  try{
+   await assertNoNavigation();
+   await page.getByLabel('عنوان رویداد').fill(title);
+   await assertNoNavigation();
+   const button=page.getByRole('button',{name:'ذخیره رویداد'});
+   if(isWebkit){
+    // Playwright can wait on a pending navigation before locator actions.
+    // Test real mobile input, never a DOM-triggered click or forced submit.
+    // The explicit navigation assertions below still reject any real reload.
+    await button.evaluate(el=>{el.scrollIntoView({block:'center',behavior:'instant'});window.__roozSaveGeometry=null});
+    const handle=await page.waitForFunction(()=>{
+     const el=document.querySelector('button.event-save[aria-label="ذخیره رویداد"]');
+     if(!el||el.disabled||!el.form){window.__roozSaveGeometry=null;return false}
+     const rect=el.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+     if(rect.width<=0||rect.height<=0||x<0||y<0||x>=innerWidth||y>=innerHeight||!el.contains(document.elementFromPoint(x,y))){window.__roozSaveGeometry=null;return false}
+     const prior=window.__roozSaveGeometry,count=prior&&Math.abs(prior.x-x)<1&&Math.abs(prior.y-y)<1?prior.count+1:0;
+     window.__roozSaveGeometry={x,y,count};
+     return count>=2?{x,y}:false;
+    },null,{polling:'raf',timeout:9000});
+    const point=await handle.jsonValue();await handle.dispose();
+    assert.ok(point&&Number.isFinite(point.x)&&Number.isFinite(point.y),'Actual mobile save reaches an enabled stable hit target');
+    await assertNoNavigation();
+    await page.touchscreen.tap(point.x,point.y);
+   }else await button.click();
+   await page.getByLabel('عنوان رویداد').waitFor({state:'hidden'});
+   const after=await assertNoNavigation();
+   assert.equal(after.clicks-before.clicks,1,'Actual native save button received exactly one trusted click');
+   assert.equal(after.submits-before.submits,1,'Actual form received exactly one trusted native submit');
+   assert.equal(after.prevented-before.prevented,1,'The app prevented native form submission (checked after its submit listener)');
+   assert.equal(after.invalid-before.invalid,0);
+   assert.ok(after.writes>before.writes,'Encrypted calendar write completed before closing the editor');
+   const expectedKey=JSON.parse(sql.prepare("SELECT body FROM mu_records WHERE kind='offline_key' AND owner_id='a'").get().body).key;
+   assert.deepEqual(await readDurableSave(title,expectedKey),{encrypted:true,owner:true,matching:1,private:true},'Exactly one own private pending edit persists in the actual encrypted vault');
+   assert.equal(posts.length,beforePosts,'Offline save must not be transmitted');
+   assert.equal(calendarTrace.filter(row=>row.method==='POST'&&row.state==='requested').length,beforePostRequests,'Offline save must not even request a network mutation');
+   await assertNoNavigation();
+   console.log('PASS: trusted native offline save, durably encrypted own draft, no POST or navigation',attempt);
+  }catch(error){
    const state=await page.evaluate(()=>{
     const dialog=document.querySelector('.event-sheet');
     const button=dialog?.querySelector('button.event-save');
@@ -138,7 +240,7 @@ try{
      failure,networkOnline:navigator.onLine,focusedOnTitle:document.activeElement?.id==='event-title',
      visible:document.visibilityState==='visible',recent:window.__roozOfflineSaveTrace};
    }).catch(()=>null);
-   console.error('OFFLINE_SAVE_UI_DIAGNOSTIC',JSON.stringify({attempt,state}));
+   console.error('OFFLINE_SAVE_UI_DIAGNOSTIC',JSON.stringify({attempt,state,navigation:{before:beforeNav,after:navigationSnapshot()},proof:await saveSnapshot().catch(()=>null)}));
    throw error;
   }
  };
@@ -151,12 +253,14 @@ try{
  await page.goto(origin);
  await waitFor(()=>sql.prepare("SELECT 1 FROM mu_records WHERE kind='offline_key'").get());
  await waitFor(()=>page.evaluate(async()=>!!navigator.serviceWorker.controller&&(await caches.keys()).some(k=>k.startsWith('rooz-static-v4-'))));
+ const firstSaveOpening=await saveOpeningBaseline();
  await offline(true);
  await page.locator('.fab').click();
- await save('Unsent event');
+ await save('Unsent event',firstSaveOpening);
  await page.getByText('Unsent event',{exact:true}).filter({visible:true}).first().waitFor();
+ const secondSaveOpening=await saveOpeningBaseline();
  await page.locator('.event-card').filter({hasText:'Unsent event'}).first().click();
- await save('Offline edited');
+ await save('Offline edited',secondSaveOpening);
  await board();
  await page.getByLabel('کار شخصی جدید').fill('Local task');
  await page.getByRole('button',{name:'ذخیره کار شخصی'}).click();
@@ -356,9 +460,10 @@ try{
  const expectedOfflineKey=JSON.parse(records('offline_key').find(r=>r.id==='offline:a').body).key;
  const row=records('events')[0];
  const beforeConflictPosts=posts.length;
+ const conflictSaveOpening=await saveOpeningBaseline();
  await offline(true);
  await page.locator('.event-card').filter({hasText:'Offline edited'}).first().click();
- await save(pendingTitle);
+ await save(pendingTitle,conflictSaveOpening);
  const beforeConflict=await conflictState(row.id,pendingTitle,expectedOfflineKey);
  console.log('SYNTHETIC_CONFLICT_BEFORE_SERVER',JSON.stringify(beforeConflict));
  assert.equal(beforeConflict.owner,true,'Offline draft is owned by the current synthetic account');
@@ -392,9 +497,10 @@ try{
  await page.getByRole('button',{name:'استفاده از نسخهٔ سرور'}).click();
  await page.getByText('My conflicting edit',{exact:true}).waitFor({state:'hidden'});
  assert.equal(JSON.parse(records('events')[0].body).title,'Other device');
+ const deletionSaveOpening=await saveOpeningBaseline();
  await offline(true);
  await page.locator('.event-card').filter({hasText:'Other device'}).first().click();
- await save('Pending deletion conflict');
+ await save('Pending deletion conflict',deletionSaveOpening);
  sql.prepare('DELETE FROM mu_records WHERE id=?').run(row.id);
  await offline(false);
  await page.getByRole('button',{name:/نیاز به بررسی/}).waitFor();

@@ -78,23 +78,126 @@ try{
  context.setDefaultTimeout(12000);
  await context.route(new RegExp('^https?://(?!127\\.0\\.0\\.1:'+server.address().port+'/)'),r=>r.abort());
  let page=await context.newPage();
- const login=async()=>{assert.equal(await page.evaluate(password=>fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'owner@example.test',password})}).then(r=>r.status),password),200)};
+ const wrappingName='__Host-rooz_local',sessionName='__Host-rooz_staging';
+ const actualWithin=async(label,probe)=>{
+  // Playwright's waitForFunction predicate must be synchronous. Explicitly
+  // await the actual browser I/O and retain the existing 12s deadline.
+  const deadline=Date.now()+12000;
+  while(Date.now()<deadline){
+   let timer;
+   try{
+    if(await Promise.race([probe(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),Math.max(1,deadline-Date.now()))})]))return;
+   }finally{clearTimeout(timer)}
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.fail(label);
+ };
+ const nativeDeviceRelation=expected=>page.evaluate(async({name,expected})=>{
+  if(!globalThis.cookieStore?.get)throw Error('Native CookieStore required for the cutover fixture');
+  try{
+   const actual=await cookieStore.get(name);
+   return actual===null?'absent':actual.value===expected?'same':'changed';
+  }catch{return 'unknown'}
+ },{name:wrappingName,expected});
+ const login=async()=>{
+  const previous=(await context.cookies(origin)).find(cookie=>cookie.name===sessionName);
+  const result=await page.evaluate(async password=>{
+   const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'owner@example.test',password})});
+   // Match the real account form: finish reading the successful response
+   // body before navigation, rather than resolving on headers alone.
+   const body=await response.json();
+   return {status:response.status,ok:body.ok===true};
+  },password);
+  assert.deepEqual(result,{status:200,ok:true});
+  await actualWithin('Real login rotates the session and expires the prior wrapping cookie before root navigation',async()=>{
+   const cookies=await context.cookies(origin),session=cookies.find(cookie=>cookie.name===sessionName);
+   return !!session&&session.secure&&session.httpOnly&&session.path==='/'&&session.value!==previous?.value&&
+    !cookies.some(cookie=>cookie.name===wrappingName)&&await nativeDeviceRelation(null)==='absent';
+  });
+ };
+ const requireSameDevice=async(expected)=>{
+  const jar=(await context.cookies(origin)).find(cookie=>cookie.name===wrappingName);
+  // Absence or replacement is a hard failure here, never substituted with a
+  // cached grant or a test-installed cookie.
+  assert.ok(jar&&jar.secure&&!jar.httpOnly&&jar.path==='/'&&/^[a-f0-9]{64}$/.test(jar.value)&&jar.value===expected,
+   'The same genuinely provisioned wrapping cookie must remain in the browser jar');
+  const native=await nativeDeviceRelation(expected);
+  assert.notEqual(native,'absent','Missing native wrapping cookie is not a positive device proof');
+  assert.notEqual(native,'changed','A replaced native wrapping cookie is not the earlier device');
+  return native==='same';
+ };
+ const currentDevice=async()=>{
+  const jar=(await context.cookies(origin)).find(cookie=>cookie.name===wrappingName);
+  assert.ok(jar&&/^[a-f0-9]{64}$/.test(jar.value),'Authenticated root provisioned a real wrapping cookie');
+  await actualWithin('Native and jar device identity agree',()=>requireSameDevice(jar.value));
+  return jar.value;
+ };
+ const shellReady=revision=>actualWithin('Real version '+revision[0]+' service worker controls a complete matching shell cache',()=>page.evaluate(async revision=>{
+  const controller=navigator.serviceWorker.controller,cacheName='rooz-static-v4-'+revision;
+  if(!controller||controller.state!=='activated'||new URL(controller.scriptURL).searchParams.get('v')!==revision||
+    !(await caches.keys()).includes(cacheName))return false;
+  const entries=await Promise.all(['/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html'].map(path=>caches.match(path,{cacheName})));
+  return entries.every(response=>!!response);
+ },revision));
+ const existingOwnVault=expectedDevice=>actualWithin('The existing original native device has a verified own-only encrypted vault',async()=>{
+  if(!await requireSameDevice(expectedDevice))return false;
+  const proof=await page.evaluate(async()=>{
+   // No account argument: production connect cannot provision a new device
+   // here. Read a genuine already-existing encrypted vault using its lease.
+   try{
+    const c=await window.cutoverFixture.connect();
+    if(!c)return null;
+    const saved=await c.transaction(),calendar=saved.calendar;
+    return {account:c.account==='old-a'&&calendar.me==='old-a',personal:calendar.events.some(event=>event.id==='old-event'&&event.title==='Old personal sentinel'),
+     noPartner:calendar.couple===null&&calendar.members.length===1&&calendar.members[0].id==='old-a'&&calendar.events.every(event=>event.owner_id==='old-a'&&!event.shared)&&!calendar.tasks.length,
+     emptyQueue:saved.queue.length===0};
+   }catch{return null}
+  });
+  if(!proof)return false;
+  assert.deepEqual(proof,{account:true,personal:true,noPartner:true,emptyQueue:true},'The original encrypted vault contains only its authorized private account data');
+  return requireSameDevice(expectedDevice);
+ });
  const visible=(title)=>page.getByText(title,{exact:true}).filter({visible:true}).first();
  const queueName='Old unsent task sentinel';
  await page.goto(origin+'/account?mode=login');
  await login();await page.goto(origin);
  await visible('Old personal sentinel').waitFor();
- await page.waitForFunction(async()=>!!navigator.serviceWorker.controller&&(await caches.keys()).some(k=>k.startsWith('rooz-static-v4-')));
+ const oldDevice=await currentDevice();
+ await shellReady('a'.repeat(40));
  await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();
  await visible('Old partner event sentinel').waitFor();
  await page.evaluate(async()=>{window.cutoverFixture=await import('/fixture.mjs')});
+ await existingOwnVault(oldDevice);
+ const originalKey=old.sql.prepare("SELECT body FROM mu_records WHERE kind='offline_key' AND owner_id='old-a'").get();
+ assert.ok(originalKey,'The old physical D1 already holds its account data key');
+ let offlineNavRequests=0,offlineNavCommits=0;
+ const navStart=req=>{if(req.isNavigationRequest())offlineNavRequests++};
+ const navCommit=frame=>{if(frame===page.mainFrame())offlineNavCommits++};
+ page.on('request',navStart);page.on('framenavigated',navCommit);
+ const noOfflineNavigation=()=>{
+  assert.equal(offlineNavRequests,0,'No unexpected navigation request while proving the connected old offline view');
+  assert.equal(offlineNavCommits,0,'No unexpected navigation commit while proving the connected old offline view');
+ };
  unavailable=true;
  if(!isWebkit)await context.setOffline(true);
  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
  await page.getByRole('button',{name:/آفلاین/}).waitFor();
  await visible('Old partner event sentinel').waitFor({state:'hidden'});
- await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();
+ // The immediate offline badge is not itself an unlock proof. Obtain a
+ // fresh positive native proof for the same pre-existing private vault.
+ await existingOwnVault(oldDevice);
+ await page.waitForFunction(()=>!!document.querySelector('.app-shell .bottom-nav')&&!document.querySelector('main[aria-busy=true]'));
+ noOfflineNavigation();
+ const myDay=page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true});
+ await myDay.click();
  await visible('Old personal sentinel').waitFor();
+ assert.equal(await myDay.getAttribute('aria-current'),'page');
+ assert.equal(await requireSameDevice(oldDevice),true);
+ await visible('Old partner event sentinel').waitFor({state:'hidden'});
+ noOfflineNavigation();
+ page.off('request',navStart);page.off('framenavigated',navCommit);
+ assert.equal(old.sql.prepare("SELECT body FROM mu_records WHERE kind='offline_key' AND owner_id='old-a'").get().body===originalKey.body,true,'The local proof did not reprovision or replace the old data key');
+ console.log('PASS: real login rotation, actual old-version shell controller/cache and same encrypted own-only vault; personal offline navigation stayed in place');
  // Real encrypted IDB operation using production connect/operation/enqueue (no fixture storage substitute).
  const queued=await page.evaluate(async title=>{
   const m=window.cutoverFixture,c=await m.connect();
@@ -144,7 +247,9 @@ try{
  seed(fresh,'fresh-a','owner@example.test','Fresh owner sentinel');
  await page.goto(origin+'/account?mode=login');await login();await page.goto(origin);
  await page.waitForFunction(()=>document.querySelector('.sidebar-profile')?.textContent.includes('Fresh owner sentinel'));
- await page.waitForFunction(async()=>(await caches.keys()).some(k=>k.endsWith('b'.repeat(40))));
+ const freshDevice=await currentDevice();
+ assert.equal(freshDevice!==oldDevice,true,'Fresh account uses a differently wrapped device after actual login rotation');
+ await shellReady(freshSha);
  assert.equal(await page.evaluate(async()=>{const m=await import('/fixture.mjs'),c=await m.connect();return c?.account}), 'fresh-a');
  await visible('Old personal sentinel').waitFor({state:'hidden'});
  await visible('Old partner event sentinel').waitFor({state:'hidden'});
@@ -163,9 +268,11 @@ try{
  await page.goto(origin+'/account?mode=login');await login();await page.goto(origin);
  await visible('Old personal sentinel').waitFor();
  await page.waitForFunction(()=>document.querySelector('.sidebar-profile')?.textContent.includes('Old owner sentinel'));
+ const rollbackDevice=await currentDevice();
+ assert.equal(rollbackDevice!==freshDevice&&rollbackDevice!==oldDevice,true,'Rollback re-login rotates to another real device cookie, not the stale wrapping secret');
  for(let i=0;i<100&&!old.sql.prepare("SELECT 1 FROM mu_records WHERE kind='personal_tasks' AND json_extract(body,'$.title')=?").get(queueName);i++)await new Promise(resolve=>setTimeout(resolve,150));
  assert.equal(old.sql.prepare("SELECT count(*) AS n FROM mu_records WHERE kind='personal_tasks' AND json_extract(body,'$.title')=?").get(queueName).n,1,'Old queued draft survives rotation and replays exactly once into old D1');
- assert.equal(old.sql.prepare("SELECT body FROM mu_records WHERE kind='offline_key' AND owner_id='old-a'").get().body,oldKey,'Old account encryption key unchanged through validated re-login');
+ assert.equal(old.sql.prepare("SELECT body FROM mu_records WHERE kind='offline_key' AND owner_id='old-a'").get().body===oldKey,true,'Old account encryption key unchanged through validated re-login');
  assert.equal(fresh.sql.prepare("SELECT count(*) AS n FROM mu_records WHERE kind IN ('events','personal_tasks')").get().n,0);
  console.log('PASS: synthetic rollback/re-login restores old encrypted queue using unchanged old D1 key; task replays exactly once into old D1 only');
 }finally{

@@ -27,11 +27,58 @@ try{
  const windowsSSL='C:/Program Files/Git/usr/bin/openssl.exe';
  execFileSync(existsSync(windowsSSL)?windowsSSL:'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe'});
  let disconnected=false,account='a',holdViewUplink=false;
- let heldViewReads=new Set(),heldProofReads=new Set(),heldStats={accepted:0,closed:0,completed:0},fixtureReadTag='',deniedCalendarResponses=0;
+ let heldViewReads=new Set(),heldProofReads=new Set(),heldStats={accepted:0,closed:0,completed:0},fixtureReadTag='',deniedCalendarResponses=0,offlineCalendarPosts=0;
+ // Passive, bounded diagnostic evidence only. Retain actual identity and
+ // authorization assertions, never use this observation to restore a cookie.
+ let observedCase,caseNumber=0,requestNumber=0;
+ const wrappingName='__Host-rooz_local';
+ const pushBounded=(list,entry,limit)=>{if(list.length>=limit)list.shift();list.push(entry)};
+ const observe=(record,kind,details={},important=false)=>{
+  if(!record)return;
+  const entry={t:Math.round(performance.now()),wallMs:Date.now(),kind,...details};
+  pushBounded(record.timeline,entry,128);
+  if(important)pushBounded(record.milestones,entry,24);
+ };
+ const cookieValues=(header,name)=>(header||'').split(';').map(part=>part.trim()).filter(part=>part.startsWith(name+'=')).map(part=>part.slice(name.length+1));
+ const diagnosticPaths=new Set(['/api/calendar','/api/offline-key','/api/goals','/api/auth/status','/api/google-calendar/status','/api/cycle','/api/notifications','/api/analytics/preferences','/api/analytics/activity','/api/onboarding']);
+ const pathClass=path=>path==='/'?'root':diagnosticPaths.has(path)?path:path.startsWith('/api/')?'api-other':'asset-or-other';
+ const cookieHeaders=headers=>(Array.isArray(headers)?headers:headers?[headers]:[]).slice(0,8).map(header=>{
+  const name=String(header).split('=',1)[0],age=/;\s*Max-Age=(-?\d+)/i.exec(String(header));
+  return {name:name===wrappingName?'wrapping':name===api.sessionCookie?'session':'other',expiry:age?Number(age[1])<=0?'clear':'positive':'unspecified'};
+ });
+ const jarMetadata=(cookies,baseline)=>{
+  const wrapping=cookies.filter(cookie=>cookie.name===wrappingName);
+  return {
+   identity:wrapping.length===0?'absent':baseline===undefined?'present-unbound':wrapping.some(cookie=>cookie.value===baseline)?'same':'different',
+   wrapping:wrapping.slice(0,4).map(cookie=>({
+    same:baseline===undefined?null:cookie.value===baseline,
+    secure:cookie.secure,httpOnly:cookie.httpOnly,sameSite:cookie.sameSite,
+    path:cookie.path==='/'?'root':'other',
+    domain:cookie.domain==='127.0.0.1'?'loopback':'other',
+    expiry:cookie.expires<0?'session':cookie.expires*1000<=Date.now()?'expired':cookie.expires*1000-Date.now()<30000?'near-expiry':'future'
+   })),
+   wrappingCount:wrapping.length,
+   browserSessionCount:cookies.filter(cookie=>cookie.name===api.sessionCookie).length
+  };
+ };
+ // Diagnostic reads happen only after an already failed assertion, and
+ // cannot grant access or delay successful fixture execution.
+ const diagnose=async(read)=>{
+  let timer;
+  try{return await Promise.race([Promise.resolve().then(read).catch(()=>({unavailable:true})),new Promise(resolve=>{timer=setTimeout(()=>resolve({timedOut:true}),1500)})])}
+  finally{clearTimeout(timer)}
+ };
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
-  const url=new URL(req.url,origin);
+  const url=new URL(req.url,origin),record=observedCase,id=++requestNumber;
+  const relevant=url.pathname==='/'||url.pathname.startsWith('/api/');
+  if(relevant){
+   const wrapping=cookieValues(req.headers.cookie,wrappingName),supplied=cookieValues(req.headers.cookie,api.sessionCookie);
+   observe(record,'request',{id,path:pathClass(url.pathname),method:req.method,disconnected,wrappingCount:wrapping.length,wrappingMatches:record?.baseline===undefined?null:wrapping[0]===record.baseline,browserSessionCount:supplied.length},url.pathname==='/');
+   res.once('close',()=>observe(record,'response-close',{id,path:pathClass(url.pathname),finished:res.writableFinished},false));
+  }
   if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
+   if(url.pathname==='/api/calendar'&&req.method==='POST')offlineCalendarPosts++;
    if(holdViewUplink&&url.pathname==='/api/calendar'&&req.method==='GET'){
     // Capture this case's sets/counters so a late socket close cannot modify
     // another context's evidence. Only its post-proof native GET is evidence.
@@ -48,16 +95,24 @@ try{
   const path=url.pathname==='/'?'/offline-app.html':url.pathname;
   if(files.includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.png')?'image/png':'text/html; charset=utf-8');
-   if(url.pathname==='/'&&api.needsDevice(req.headers.cookie||''))res.setHeader('Set-Cookie',api.localCookie(new Response(),true).headers.get('Set-Cookie'));
+   if(url.pathname==='/'&&api.needsDevice(req.headers.cookie||'')){
+    const issued=api.localCookie(new Response(),true).headers.get('Set-Cookie');
+    res.setHeader('Set-Cookie',issued);
+    observe(record,'root-cookie',{id,cookies:cookieHeaders(issued)},true);
+   }
    res.end(readFileSync('public'+path));return;
   }
   if(!['/api/calendar','/api/offline-key','/api/goals'].includes(path)){res.writeHead(404);res.end('{}');return}
   let body='';
   for await(const chunk of req)body+=chunk;
   const cookie=(req.headers.cookie||'')+'; '+api.sessionCookie+'='+account.repeat(64);
+  const supplied=cookieValues(req.headers.cookie,api.sessionCookie);
+  observe(record,'auth-input',{id,path:pathClass(path),browserSessionCount:supplied.length,firstMatchesInjected:cookieValues(cookie,api.sessionCookie)[0]===account.repeat(64)},supplied.length>0);
   const request=new Request(url,{method:req.method,headers:{...req.headers,cookie},body:body||undefined});
   const response=await (path==='/api/calendar'?api.dataRequest:path==='/api/goals'?api.goalsRequest:api.offlineKey)(request,env);
   if(path==='/api/calendar'&&req.method==='GET'&&response.status===401)deniedCalendarResponses++;
+  const responseCookies=cookieHeaders(response.headers.getSetCookie?.()??response.headers.get('Set-Cookie'));
+  observe(record,'api-response',{id,path:pathClass(path),status:response.status,cookies:responseCookies},response.status===401||response.status===403||responseCookies.length>0);
   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -65,7 +120,7 @@ try{
  const isWebkit=process.env.BROWSER==='webkit';
  const cert=new X509Certificate(readFileSync(dir+'/cert.pem'));
  const fingerprint=createHash('sha256').update(cert.publicKey.export({type:'spki',format:'der'})).digest('base64');
- browser=await (isWebkit?webkit:chromium).launch({args:isWebkit?[]:['--ignore-certificate-errors-spki-list='+fingerprint],executablePath:isWebkit?process.env.WEBKIT_EXECUTABLE_PATH:process.env.CHROMIUM_PATH});
+ const engine=isWebkit?webkit:chromium,launchOptions={args:isWebkit?[]:['--ignore-certificate-errors-spki-list='+fingerprint],executablePath:isWebkit?process.env.WEBKIT_EXECUTABLE_PATH:process.env.CHROMIUM_PATH};
  sql.exec("INSERT INTO mu_spaces(id,kind) VALUES('pair','couple'); INSERT INTO mu_members VALUES('a','pair','couple'),('b','pair','couple')");
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date());
  const fixtureEvent=sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'events',?,?)");
@@ -75,17 +130,41 @@ try{
  const fixtureGoal=sql.prepare("INSERT INTO mu_goals(id,owner_id,space_id,title,target,start_date,deadline,period,session_minutes,mode,created_at,updated_at) VALUES(?,?,?,?,90,?,?,'daily',30,'manual',?,?)");
  fixtureGoal.run('secret-shared-goal','a','pair','Couple goal online only',today,today,Date.now(),Date.now());
  fixtureGoal.run('own-offline-goal','a','a','Own goal offline',today,today,Date.now(),Date.now());
- for(const opened of ['partner-record','own-new','own-new-two-faults','held-denial']){
- const heldDenial=opened==='held-denial';
+ for(const opened of ['partner-record','own-new','own-new-two-faults','repeated-view-unknown','held-denial']){
+ const heldDenial=opened==='held-denial',repeatUnknown=opened==='repeated-view-unknown';
  const calendarFaults=opened==='own-new-two-faults'?2:opened==='own-new'?1:0;
  disconnected=false;account='a';holdViewUplink=false;
- heldViewReads=new Set();heldProofReads=new Set();heldStats={accepted:0,closed:0,completed:0};fixtureReadTag=opened;deniedCalendarResponses=0;
- const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ heldViewReads=new Set();heldProofReads=new Set();heldStats={accepted:0,closed:0,completed:0};fixtureReadTag=opened;deniedCalendarResponses=0;offlineCalendarPosts=0;
+ const evidence=observedCase={id:++caseNumber,label:opened,timeline:[],milestones:[],baseline:undefined,identityPoint:'initial'};
+ let diagnosticContext,diagnosticPage;
+ try{
+ // These scenarios each seed a separate synthetic device, independently of
+ // the preceding case's genuine revocation and browser/network-process teardown.
+ // Keep every same-context privacy, held-GET and denial assertion intact.
+ browser=await engine.launch(launchOptions);
+ const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});diagnosticContext=context;
+ // Observe native CookieStore events only; do not wrap its reads or any
+ // document.cookie setter, call new native reads, or change timer behavior.
+ await context.addInitScript(()=>{
+  const history=[];
+  window.__fixtureWrappingCookieChanges=history;
+  globalThis.cookieStore?.addEventListener?.('change',event=>{
+   const changed=event.changed?.some(cookie=>cookie.name==='__Host-rooz_local')??false;
+   const deleted=event.deleted?.some(cookie=>cookie.name==='__Host-rooz_local')??false;
+   if(!changed&&!deleted)return;
+   if(history.length>=16)history.shift();
+   history.push({t:Math.round(performance.now()),wallMs:Date.now(),changed,deleted,trusted:event.isTrusted});
+  });
+ });
+ const closeCase=async()=>{await context.close();await browser.close();browser=undefined};
  context.setDefaultTimeout(9000);
  // Only the loopback fixture may receive HTTP requests in this scenario.
  const outsideFixture=new RegExp('^https?://(?!127\\.0\\.0\\.1:'+server.address().port+'/)');
  await context.route(outsideFixture,route=>route.abort());
- const page=await context.newPage();
+ const page=await context.newPage();diagnosticPage=page;
+ page.on('request',req=>{if(req.isNavigationRequest())observe(evidence,'navigation-request',{path:pathClass(new URL(req.url()).pathname)},true)});
+ page.on('framenavigated',frame=>{if(frame===page.mainFrame())observe(evidence,'navigation-commit',{path:pathClass(new URL(frame.url()).pathname)},true)});
+ page.on('requestfailed',req=>{if(req.isNavigationRequest()||new URL(req.url()).pathname==='/api/calendar')observe(evidence,'transport-failure',{path:pathClass(new URL(req.url()).pathname),navigation:req.isNavigationRequest()},true)});
  await page.goto(origin);
  const cacheDeadline=Date.now()+9000;let cacheReady=false;
  // Explicitly await the browser's async cache check. Playwright's polling
@@ -112,6 +191,23 @@ try{
  // and the partner entry are present in the selected live workspace.
  await visibleEvent('Partner authorized calendar').waitFor();
  await page.waitForFunction(()=>document.querySelector('.sidebar-profile')?.textContent.includes('Test a'));
+ const initialCookies=await context.cookies(origin),device=initialCookies.find(cookie=>cookie.name==='__Host-rooz_local');
+ evidence.identityPoint='initial-jar';evidence.baseline=device?.value;
+ if(!device||!/^[a-f0-9]{64}$/.test(device.value))evidence.failedJar=jarMetadata(initialCookies,evidence.baseline);
+ assert.ok(device&&/^[a-f0-9]{64}$/.test(device.value),'A genuinely provisioned fixture device exists in this independent browser');
+ // Assert equality, never log or compare raw cookie values in an assertion.
+ evidence.identityPoint='initial-native';
+ assert.equal(await page.evaluate(async(expected)=>(await cookieStore.get('__Host-rooz_local'))?.value===expected,device.value),true,'Native CookieStore identifies the same initial device as the browser cookie jar');
+ evidence.identityPoint='initial-proven';
+ const assertSameDevice=async(stage)=>{
+  evidence.identityPoint=stage+'-jar';
+  const actualCookies=await context.cookies(origin),same=actualCookies.some(cookie=>cookie.name==='__Host-rooz_local'&&cookie.value===device.value);
+  if(!same)evidence.failedJar=jarMetadata(actualCookies,device.value);
+  assert.equal(same,true,'The same synthetic device remains in the real cookie jar prior to any requested denial');
+  evidence.identityPoint=stage+'-native';
+  assert.equal(await page.evaluate(async expected=>(await cookieStore.get('__Host-rooz_local'))?.value===expected,device.value),true,'Native CookieStore still identifies this case’s original wrapping device');
+  evidence.identityPoint=stage+'-proven';
+ };
  const editor=page.locator('dialog.event-sheet');
  if(opened==='partner-record'){
   await page.locator('.event-card').filter({hasText:'Partner authorized calendar'}).click();
@@ -125,12 +221,14 @@ try{
  await page.waitForFunction(()=>document.querySelector('.event-sheet')?.open&&document.body.style.position==='fixed');
  let navigations=0;
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++});
- await page.evaluate(({calendarFaults,heldDenial,deferViewDispatch,readTag})=>{
+ await page.evaluate(({calendarFaults,heldDenial,repeatUnknown,deferViewDispatch,readTag})=>{
   const native=window.cookieStore;
   if(!native?.get)throw Error('A native Cookie Store is required for this regression');
   let armed=false,awaitingProof=false,release;
   const proof=new Promise(done=>{release=done});
-  if(heldDenial){
+  if(heldDenial||repeatUnknown){
+   // Both controlled cases require the actual first bounded retry to run
+   // after their specific gate (server-held GET or the second unknown).
    // The 401 test requires a live independent retry at a specific point:
    // after the serialized GET is genuinely held, before the actual denial.
    // Preserve the real first 250ms held-view timer, but gate its callback
@@ -218,10 +316,28 @@ try{
     armed=false;awaitingProof=true;sessionStorage.setItem('rooz-one-active-fault','consumed');
     throw new DOMException('One synthetic indeterminate read','UnknownError');
    }
-   if(awaitingProof&&name==='__Host-rooz_local'){window.fixtureDeviceProofPending=true;await proof}
+   if(awaitingProof&&name==='__Host-rooz_local'){
+    window.fixtureDeviceProofPending=true;await proof;
+    if(repeatUnknown&&!window.fixtureRepeatedUnknown){
+     // Model an independent second native read failure on an unchanged device.
+     // Underlying cookie and encrypted wrapper are genuinely present; expose
+     // only presence booleans, never the wrapping key or vault contents.
+     const real=await native.get(name);
+     const wrapperPresent=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('rooz-local');
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{const db=req.result;try{
+       const read=db.transaction('vault').objectStore('vault').get('active');
+       read.onsuccess=()=>resolve(!!read.result);read.onerror=()=>reject(read.error);
+      }finally{db.close()}};
+     });
+     window.fixtureRepeatedUnknown={cookiePresent:!!real?.value,wrapperPresent};
+     throw new DOMException('Second synthetic indeterminate read','UnknownError');
+    }
+   }
    return native.get(name);
   }}});
- },{calendarFaults,heldDenial,deferViewDispatch:isWebkit&&opened==='own-new',readTag:opened});
+ },{calendarFaults,heldDenial,repeatUnknown,deferViewDispatch:isWebkit&&opened==='own-new',readTag:opened});
  // Hold the post-fault native read pending. The page must quarantine even own
  // data before a second read completes, not merely redact after recovery.
  disconnected=true;holdViewUplink=isWebkit||heldDenial;
@@ -247,6 +363,21 @@ try{
   assert.equal(heldStats.completed,0,'The calendar fixture never delivered an upstream response');
   assert.equal(heldStats.closed,0,'A timed-out/closed GET cannot stand in for an unfulfilled live request: '+JSON.stringify(evidence));
  };
+ if(repeatUnknown){
+  // Before allowing genuine fresh proof, confirm repeated uncertainty on
+  // the still-present device stays quarantined, not reloaded or authorized.
+  await page.waitForFunction(()=>!!window.fixtureRepeatedUnknown&&window.fixtureHeldRetryTimerCaptured===1&&window.fixtureHeldRetryTimerFired===true);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureRepeatedUnknown),{cookiePresent:true,wrapperPresent:true});
+  await page.getByRole('status',{name:''}).filter({hasText:'در حال بررسی دسترسی…'}).waitFor();
+  assert.equal(await page.locator('.app-shell').count(),0);
+  assert.equal(await page.getByText('Test a',{exact:true}).count(),0);
+  await visibleEvent('Own offline calendar').waitFor({state:'hidden'});
+  await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
+  await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.fixtureViewGetStarted),0,'No calendar GET authorized while device proof remains unknown');
+  assert.equal(heldStats.accepted,0);assert.equal(offlineCalendarPosts,0);assert.equal(navigations,0);
+  await page.evaluate(()=>window.releaseFixtureHeldRetryTimer());
+ }
  if(heldDenial){
   const overlapDeadline=Date.now()+9000;
   const remaining=()=>{const ms=overlapDeadline-Date.now();assert.ok(ms>0,'The held-denial overlap exceeded the original 9s budget');return ms};
@@ -265,6 +396,7 @@ try{
    throw error;
   }
   console.log('PASS: real held retry overlap',JSON.stringify({fixture:await heldEvidence(),browser:await page.evaluate(()=>({captured:window.fixtureHeldRetryTimerCaptured,fired:!!window.fixtureHeldRetryTimerFired,resumed:!!window.fixtureHeldRetryTimerResumed,blocked:!!window.fixtureRetryBlocked,vaultFailures:window.fixtureDeniedVaultReads??0}))}));
+  await assertSameDevice('pre-real-denial');
   account='expired';disconnected=false;holdViewUplink=false;
   for(const response of heldViewReads)response.destroy();
   try{
@@ -278,16 +410,28 @@ try{
   await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
   assert.equal(navigations,0);
   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].some(el=>['Private unsaved one','Private unsaved note','Partner authorized calendar','Partner private note sentinel'].includes(el.value))),false);
-  await context.close();console.log('PASS: real server denial fences the already blocked independent retry; no stale view or draft');continue;
+  await closeCase();console.log('PASS: real server denial fences the already blocked independent retry; no stale view or draft');continue;
  }
  await page.getByRole('button',{name:/آفلاین/}).waitFor();
  await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
  await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
  await page.getByText('برای دیدن برنامه‌های مشترک و اطلاعات پارتنر به اینترنت وصل شو.',{exact:true}).waitFor();
+ await assertSameDevice('pre-MyDay');
  await bottom().getByRole('button',{name:'روز من',exact:true}).click();
  await visibleEvent('Own offline calendar').waitFor();
+ await assertSameDevice('post-own-visible');
  if(calendarFaults)assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),String(calendarFaults),'All transient native vault read faults were consumed before recovering the same proven device');
- assert.equal(navigations,0,'Single temporary failure must not reload away from the selected workspace');
+ assert.equal(navigations,0,'An uncertain proof must not reload away from the selected workspace');
+ if(repeatUnknown){
+  await page.waitForFunction(()=>window.fixtureHeldRetryTimerResumed===true&&window.fixtureHeldRetryTimerCompleted===true);
+  assert.equal(await page.evaluate(()=>window.fixtureViewGetStarted),0,'Independent local recovery does not initiate a server authorization');
+  assert.equal(heldStats.accepted,0);
+  assert.equal(offlineCalendarPosts,0,'Native-only recovery may not replay before independent server authorization');
+  console.log('PASS: repeated native unknown recovered by fresh personal proof, no reload/unauthorized GET or replay');
+  // A later connectivity/focus-triggered refresh must obtain independent
+  // authorization. It is not initiated by the held local-only retry.
+  if(isWebkit)await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ }
  if(isWebkit){
   if(opened==='own-new'){
    // The original instantaneous assertion incorrectly failed when the verified
@@ -328,6 +472,7 @@ try{
  assert.equal(await page.locator('#event-title').inputValue(),'Own offline calendar');
  await page.locator('#event-title').fill('Unsaved own edit');
  if(calendarFaults){
+  await assertSameDevice('pre-real-denial');
   account='expired';disconnected=false;
   if(!isWebkit)await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
@@ -335,8 +480,27 @@ try{
   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].some(el=>el.value==='Unsaved own edit')),false,'Genuine denied session must not reveal A draft');
  }else{await page.keyboard.press('Escape')}
  await page.waitForFunction(()=>!document.querySelector('.event-sheet')?.open&&document.body.style.position!=='fixed'&&!document.activeElement?.closest('dialog'));
- await context.close();
+ await closeCase();
  console.log('PASS: '+opened+' discarded safely; no stale DOM, scroll lock or reload; fresh own editor usable.');
+ }catch(error){
+  // The original failure is preserved. A subsequent best-effort read only
+  // classifies native/jar state; never reissue, mutate or accept credentials.
+  const jar=diagnosticContext?await diagnose(async()=>jarMetadata(await diagnosticContext.cookies(origin),evidence.baseline)):{unavailable:true};
+  const browser=diagnosticPage?await diagnose(()=>diagnosticPage.evaluate(async baseline=>{
+   let native='unknown';
+   try{
+    const cookie=await globalThis.cookieStore?.get('__Host-rooz_local');
+    native=typeof globalThis.cookieStore==='undefined'?'unavailable':cookie===null?'absent':typeof cookie?.value!=='string'?'unknown':baseline===undefined?'present-unbound':cookie.value===baseline?'same':'different';
+   }catch{}
+   return {native,changes:(window.__fixtureWrappingCookieChanges||[]).slice(-16),hasShell:!!document.querySelector('.app-shell'),held:!!document.querySelector('main[role=status]'),denial:!!document.body?.textContent.includes('CALENDAR_401')};
+  },evidence.baseline)):{unavailable:true};
+  console.log('VIEW_IDENTITY_FAILURE_METADATA',JSON.stringify({
+   case:evidence.label,caseId:evidence.id,reason:error?.name||'unknown',identityPoint:evidence.identityPoint,
+   failedJar:evidence.failedJar??null,subsequentJar:jar,browser,deniedCalendarResponses,
+   milestones:evidence.milestones,timeline:evidence.timeline
+  }));
+  throw error;
+ }
  }
 }finally{
  await browser?.close();

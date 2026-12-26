@@ -185,12 +185,14 @@ export async function connect(account?:string){
  const valid=async()=>await check()==='current';
  // Only document-level refresh/navigation can recover uncertainty. Reads,
  // writes, replay and revocation keep their single fail-closed check.
- const validateView=async(onUnknown:()=>void)=>{
+ // An unresolved native read is not a confirmed device/wrapper replacement.
+ // Expose the third state so the document can stay quarantined without reload.
+ const validateView=async(onUnknown:()=>void):Promise<'current'|'changed'|'unknown'>=>{
   const first=await check();
-  if(first!=='unknown')return first==='current';
+  if(first!=='unknown')return first;
   onUnknown();
   await new Promise(resolve=>setTimeout(resolve,75));
-  return await check()==='current';
+  return check();
  };
  async function transaction(update?:(state:Vault)=>void,initial?:Data){
   return navigator.locks.request('rooz-storage',async()=>{
