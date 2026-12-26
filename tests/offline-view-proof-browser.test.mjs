@@ -27,13 +27,20 @@ try{
  const windowsSSL='C:/Program Files/Git/usr/bin/openssl.exe';
  execFileSync(existsSync(windowsSSL)?windowsSSL:'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe'});
  let disconnected=false,account='a',holdViewUplink=false;
- const heldViewReads=new Set();
+ let heldViewReads=new Set(),heldProofReads=new Set(),heldStats={accepted:0,closed:0,completed:0},fixtureReadTag='',deniedCalendarResponses=0;
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
   if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
    if(holdViewUplink&&url.pathname==='/api/calendar'&&req.method==='GET'){
-    heldViewReads.add(res);res.once('close',()=>heldViewReads.delete(res));return;
+    // Capture this case's sets/counters so a late socket close cannot modify
+    // another context's evidence. Only its post-proof native GET is evidence.
+    const reads=heldViewReads,proofReads=heldProofReads,stats=heldStats;
+    const marked=req.headers['x-rooz-fixture-view-read']===fixtureReadTag;
+    reads.add(res);
+    if(marked){proofReads.add(res);stats.accepted++;res.once('finish',()=>stats.completed++);}
+    res.once('close',()=>{reads.delete(res);if(marked){proofReads.delete(res);stats.closed++;}});
+    return;
    }
    res.destroy();return;
   }
@@ -50,6 +57,7 @@ try{
   const cookie=(req.headers.cookie||'')+'; '+api.sessionCookie+'='+account.repeat(64);
   const request=new Request(url,{method:req.method,headers:{...req.headers,cookie},body:body||undefined});
   const response=await (path==='/api/calendar'?api.dataRequest:path==='/api/goals'?api.goalsRequest:api.offlineKey)(request,env);
+  if(path==='/api/calendar'&&req.method==='GET'&&response.status===401)deniedCalendarResponses++;
   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -70,7 +78,8 @@ try{
  for(const opened of ['partner-record','own-new','own-new-two-faults','held-denial']){
  const heldDenial=opened==='held-denial';
  const calendarFaults=opened==='own-new-two-faults'?2:opened==='own-new'?1:0;
- disconnected=false;account='a';
+ disconnected=false;account='a';holdViewUplink=false;
+ heldViewReads=new Set();heldProofReads=new Set();heldStats={accepted:0,closed:0,completed:0};fixtureReadTag=opened;deniedCalendarResponses=0;
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  context.setDefaultTimeout(9000);
  // Only the loopback fixture may receive HTTP requests in this scenario.
@@ -78,7 +87,14 @@ try{
  await context.route(outsideFixture,route=>route.abort());
  const page=await context.newPage();
  await page.goto(origin);
- await page.waitForFunction(async()=>!!navigator.serviceWorker.controller&&(await caches.keys()).some(k=>k.startsWith('rooz-static-v4-')));
+ const cacheDeadline=Date.now()+9000;let cacheReady=false;
+ // Explicitly await the browser's async cache check. Playwright's polling
+ // predicate is synchronous and may otherwise mistake the Promise for truth.
+ while(!cacheReady&&Date.now()<cacheDeadline){
+  cacheReady=await page.evaluate(async()=>!!navigator.serviceWorker.controller&&(await caches.keys()).some(k=>k.startsWith('rooz-static-v4-')));
+  if(!cacheReady)await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ assert.ok(cacheReady,'An active service worker controls an actual offline asset cache');
  const bottom=()=>page.locator('.bottom-nav');
  const visibleEvent=(title)=>page.getByText(title,{exact:true}).filter({visible:true}).first();
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
@@ -109,23 +125,67 @@ try{
  await page.waitForFunction(()=>document.querySelector('.event-sheet')?.open&&document.body.style.position==='fixed');
  let navigations=0;
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++});
- await page.evaluate(({calendarFaults,heldDenial})=>{
+ await page.evaluate(({calendarFaults,heldDenial,deferViewDispatch,readTag})=>{
   const native=window.cookieStore;
   if(!native?.get)throw Error('A native Cookie Store is required for this regression');
   let armed=false,awaitingProof=false,release;
   const proof=new Promise(done=>{release=done});
+  if(heldDenial){
+   // The 401 test requires a live independent retry at a specific point:
+   // after the serialized GET is genuinely held, before the actual denial.
+   // Preserve the real first 250ms held-view timer, but gate its callback
+   // invocation until the test proves the upstream request is pending.
+   // Otherwise all four bounded retries can legitimately finish while the
+   // fixture still rejects vault reads, before the GET gets dispatched.
+   const nativeTimer=window.setTimeout;
+   let releaseTimer;
+   const timerGate=new Promise(done=>{releaseTimer=done});
+   window.releaseFixtureHeldRetryTimer=()=>releaseTimer();
+   window.fixtureHeldRetryTimerCaptured=0;
+   window.setTimeout=function(callback,delay,...args){
+    const holding=document.querySelector('main[role=status]')?.textContent.includes('در حال بررسی دسترسی…');
+    if(typeof callback!=='function'||delay!==250||!holding||window.fixtureHeldRetryTimerCaptured)return nativeTimer.call(this,callback,delay,...args);
+    window.fixtureHeldRetryTimerCaptured++;
+    return nativeTimer.call(this,async function(...values){
+     window.fixtureHeldRetryTimerFired=true;
+     await timerGate;
+     window.fixtureHeldRetryTimerResumed=true;
+     try{return await callback.apply(this,values)}finally{window.fixtureHeldRetryTimerCompleted=true}
+    },delay,...args);
+   };
+  }
   window.releaseFixtureDeviceProof=()=>{
+   // Tag only the real native calendar GET initiated after this case's
+   // device proof. The optional own-new dispatch gate exposes the verified
+   // early-render race without fulfilling, faking, or changing its response.
+   const nativeFetch=window.fetch;
+   let releaseDispatch,dispatchReleased=!deferViewDispatch;
+   const dispatchGate=new Promise(done=>{releaseDispatch=done});
+   window.releaseFixtureViewDispatch=()=>{dispatchReleased=true;releaseDispatch()};
+   window.fixtureViewGetStarted=0;window.fixtureViewGetForwarded=0;
+   window.fetch=function(input,init){
+    const url=new URL(input instanceof Request?input.url:String(input),location.href);
+    const method=init?.method||(input instanceof Request?input.method:'GET');
+    if(url.pathname!=='/api/calendar'||method!=='GET')return nativeFetch.call(this,input,init);
+    window.fixtureHeldGetStarted=true;window.fixtureViewGetStarted++;
+    const forward=()=>{
+     const headers=new Headers(init?.headers??(input instanceof Request?input.headers:undefined));
+     headers.set('X-Rooz-Fixture-View-Read',readTag);
+     window.fixtureViewGetForwarded++;
+     // Retain the original request, options, and AbortSignal.
+     return nativeFetch.call(this,input,{...init,headers});
+    };
+    if(dispatchReleased)return forward();
+    window.fixtureViewGetPending=true;
+    return dispatchGate.then(forward);
+   };
    if(calendarFaults||heldDenial){
     const nativeGet=IDBObjectStore.prototype.get;let remaining=calendarFaults;
     if(heldDenial){
      // Reject vault reads until the real upstream GET is started. Then suspend
      // the next native storage-lock request until the real server 401 is handled.
-     const nativeFetch=window.fetch,nativeRequest=navigator.locks.request.bind(navigator.locks);
+     const nativeRequest=navigator.locks.request.bind(navigator.locks);
      const gate=new Promise(done=>window.releaseFixtureRetry=done);
-     window.fetch=function(input,init){
-      if(new URL(typeof input==='string'?input:input.url,location.href).pathname==='/api/calendar'&&(init?.method||'GET')==='GET')window.fixtureHeldGetStarted=true;
-      return nativeFetch.call(this,input,init);
-     };
      let blocked=false;
      Object.defineProperty(navigator.locks,'request',{configurable:true,value:async function(name,...args){
       if(name==='rooz-storage'&&window.fixtureHeldGetStarted&&!blocked){
@@ -140,6 +200,7 @@ try{
       if(heldDenial){
        if(window.fixtureHeldGetStarted)return nativeGet.call(this,key);
        sessionStorage.setItem('rooz-failed-vault-read','blocked');
+       window.fixtureDeniedVaultReads=(window.fixtureDeniedVaultReads??0)+1;
       }else{
        --remaining;if(!remaining)IDBObjectStore.prototype.get=nativeGet;
        sessionStorage.setItem('rooz-failed-vault-read',String(calendarFaults-remaining));
@@ -160,7 +221,7 @@ try{
    if(awaitingProof&&name==='__Host-rooz_local'){window.fixtureDeviceProofPending=true;await proof}
    return native.get(name);
   }}});
- },{calendarFaults,heldDenial});
+ },{calendarFaults,heldDenial,deferViewDispatch:isWebkit&&opened==='own-new',readTag:opened});
  // Hold the post-fault native read pending. The page must quarantine even own
  // data before a second read completes, not merely redact after recovery.
  disconnected=true;holdViewUplink=isWebkit||heldDenial;
@@ -178,20 +239,40 @@ try{
   await page.waitForFunction(()=>document.body.style.position!=='fixed');
   assert.equal(navigations,0,'Quarantine in place before fresh proof completes');
  }finally{await page.evaluate(()=>window.releaseFixtureDeviceProof?.())}
+ const heldEvidence=async()=>({case:opened,accepted:heldStats.accepted,closed:heldStats.closed,completed:heldStats.completed,active:heldProofReads.size,browser:await page.evaluate(()=>({online:navigator.onLine,started:window.fixtureViewGetStarted??0,forwarded:window.fixtureViewGetForwarded??0,dispatchPending:!!window.fixtureViewGetPending}))});
+ const waitForHeldProof=async(heldDeadline=Date.now()+9000)=>{
+  while(!heldProofReads.size&&Date.now()<heldDeadline)await new Promise(resolve=>setTimeout(resolve,20));
+  const evidence=await heldEvidence();
+  assert.ok(heldProofReads.size>0,'Actual post-proof upstream GET must reach the server and remain unfulfilled: '+JSON.stringify(evidence));
+  assert.equal(heldStats.completed,0,'The calendar fixture never delivered an upstream response');
+  assert.equal(heldStats.closed,0,'A timed-out/closed GET cannot stand in for an unfulfilled live request: '+JSON.stringify(evidence));
+ };
  if(heldDenial){
-  await page.waitForFunction(()=>window.fixtureRetryBlocked===true);
-  assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),'blocked');
-  const heldDeadline=Date.now()+9000;
-  while(!heldViewReads.size&&Date.now()<heldDeadline)await new Promise(resolve=>setTimeout(resolve,20));
-  assert.ok(heldViewReads.size>0,'The retry runs independently of the serialized, unfulfilled calendar GET');
-  assert.equal(await page.locator('.app-shell').count(),0,'An in-flight retry may not revive the held document');
+  const overlapDeadline=Date.now()+9000;
+  const remaining=()=>{const ms=overlapDeadline-Date.now();assert.ok(ms>0,'The held-denial overlap exceeded the original 9s budget');return ms};
+  try{
+   await waitForHeldProof(overlapDeadline);
+   assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),'blocked');
+   await page.waitForFunction(()=>window.fixtureHeldRetryTimerCaptured===1&&window.fixtureHeldRetryTimerFired===true,null,{timeout:remaining()});
+   assert.equal(await page.locator('.app-shell').count(),0,'The real retry is still gated while the actual upstream GET is pending');
+   assert.ok(heldProofReads.size>0);
+   await page.evaluate(()=>window.releaseFixtureHeldRetryTimer());
+   await page.waitForFunction(()=>window.fixtureHeldRetryTimerResumed===true&&window.fixtureRetryBlocked===true,null,{timeout:remaining()});
+   assert.equal(heldStats.completed,0);assert.equal(heldStats.closed,0);assert.ok(heldProofReads.size>0);
+   assert.equal(await page.locator('.app-shell').count(),0,'An in-flight retry may not revive the held document');
+  }catch(error){
+   console.log('HELD_DENIAL_OVERLAP_FAILURE',JSON.stringify({fixture:await heldEvidence(),browser:await page.evaluate(()=>({captured:window.fixtureHeldRetryTimerCaptured??0,fired:!!window.fixtureHeldRetryTimerFired,resumed:!!window.fixtureHeldRetryTimerResumed,blocked:!!window.fixtureRetryBlocked,completed:!!window.fixtureHeldRetryTimerCompleted,vaultFailures:window.fixtureDeniedVaultReads??0,app:!!document.querySelector('.app-shell'),hold:!!document.querySelector('main[role=status]')}))}));
+   throw error;
+  }
+  console.log('PASS: real held retry overlap',JSON.stringify({fixture:await heldEvidence(),browser:await page.evaluate(()=>({captured:window.fixtureHeldRetryTimerCaptured,fired:!!window.fixtureHeldRetryTimerFired,resumed:!!window.fixtureHeldRetryTimerResumed,blocked:!!window.fixtureRetryBlocked,vaultFailures:window.fixtureDeniedVaultReads??0}))}));
   account='expired';disconnected=false;holdViewUplink=false;
   for(const response of heldViewReads)response.destroy();
   try{
    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
    await page.getByText(/CALENDAR_401/).waitFor();
+   assert.ok(deniedCalendarResponses>0,'The genuine fixture API returned a 401 while the independent retry was blocked');
   }finally{await page.evaluate(()=>window.releaseFixtureRetry?.())}
-  await page.waitForFunction(()=>window.fixtureRetryCompleted===true);
+  await page.waitForFunction(()=>window.fixtureRetryCompleted===true&&window.fixtureHeldRetryTimerCompleted===true);
   assert.equal(await page.locator('.app-shell').count(),0);
   await visibleEvent('Own offline calendar').waitFor({state:'hidden'});
   await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
@@ -208,7 +289,30 @@ try{
  if(calendarFaults)assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-failed-vault-read')),String(calendarFaults),'All transient native vault read faults were consumed before recovering the same proven device');
  assert.equal(navigations,0,'Single temporary failure must not reload away from the selected workspace');
  if(isWebkit){
-  assert.ok(heldViewReads.size>0,'The personal view was restored while the upstream GET was unfulfilled');
+  if(opened==='own-new'){
+   // The original instantaneous assertion incorrectly failed when the verified
+   // view beat network dispatch. The controlled gate makes that order explicit;
+   // the own view above must succeed *without any calendar response*.
+   await page.waitForFunction(()=>window.fixtureViewGetPending===true);
+   assert.equal(heldStats.accepted,0,'The controlled GET was not dispatched yet');
+   assert.equal(heldProofReads.size,0);
+   assert.equal(await page.evaluate(()=>window.fixtureViewGetForwarded),0);
+   await page.evaluate(()=>window.releaseFixtureViewDispatch());
+  }
+  await waitForHeldProof();
+  // Recheck the actual app after its genuine pending GET reaches the fixture.
+  // Neither a past closed GET nor a response already delivered counts.
+  await page.getByRole('button',{name:/آفلاین/}).waitFor();
+  await visibleEvent('Own offline calendar').waitFor();
+  await visibleEvent('Partner authorized calendar').waitFor({state:'hidden'});
+  await visibleEvent('Shared calendar only').waitFor({state:'hidden'});
+  assert.equal(await page.getByText('Partner authorized calendar',{exact:true}).count(),0);
+  assert.equal(await page.getByText('Shared calendar only',{exact:true}).count(),0);
+  assert.equal(navigations,0);
+  const overlap=await heldEvidence();
+  assert.ok(heldProofReads.size>0,'The personal view is still available while the actual upstream GET remains unfulfilled: '+JSON.stringify(overlap));
+  assert.equal(heldStats.completed,0);assert.equal(heldStats.closed,0);
+  console.log('PASS: verified held GET overlap',JSON.stringify(overlap));
   holdViewUplink=false;for(const response of heldViewReads)response.destroy();
  }
  assert.equal(await editor.evaluate(el=>el.open),false,'Unverified drafts are closed, including own unsaved edits');
