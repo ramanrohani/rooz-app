@@ -78,7 +78,12 @@ try{
  sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'personal_tasks',?,?)").run('own-personal-task','a','a',JSON.stringify({title:'Private board fixture',done:0,remind_at:null,reminder_count:0,interval_minutes:15}),Date.now());
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  context.setDefaultTimeout(9000);
- const outsideFixture=new RegExp('^https?://(?!127\.0\.0\.1:'+server.address().port+'/)');
+ // A RegExp constructor receives a string: literal-dot classes keep the
+ // loopback hostname exact rather than losing backslashes in string escapes.
+ const outsideFixture=new RegExp('^https?://(?!127[.]0[.]0[.]1:'+server.address().port+'/)');
+ assert.equal(outsideFixture.test(origin+'/api/calendar'),false);
+ assert.equal(outsideFixture.test('https://127x0x0x1:'+server.address().port+'/api/calendar'),true);
+ assert.equal(outsideFixture.test('https://fixture-invalid.example.test:'+server.address().port+'/api/calendar'),true);
  await context.route(outsideFixture,route=>route.abort());
  // Count the completion of real startup native reads; no startup I/O is
  // suppressed or fabricated. This permits arming the later fault only after
