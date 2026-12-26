@@ -33,6 +33,23 @@ jobs:
         run: |
           set -euo pipefail
           version="1.7.9"
-          curl -sSfL "https://raw.githubusercontent.com/rhysd/actionlint/v${version}/scripts/download-actionlint.bash" -o /tmp/download-actionlint.bash
-          bash /tmp/download-actionlint.bash "${version}" /tmp
-          /tmp/actionlint -color
+          # Pin the official release's Linux x86_64 archive, not a remotely executed installer.
+          # SHA-256 from actionlint_1.7.9_checksums.txt and the release asset metadata.
+          expected_sha256="233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4"
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          workdir="$(mktemp -d)"
+          trap 'rm -rf -- "$workdir"' EXIT
+          archive="$workdir/actionlint.tar.gz"
+          curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 45 \
+            --retry 4 --retry-max-time 150 --retry-all-errors \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum --check --strict -
+          tar --extract --gzip --file "$archive" --directory "$workdir" \
+            --no-same-owner --no-same-permissions -- actionlint
+          test -f "$workdir/actionlint"
+          test ! -L "$workdir/actionlint"
+          "$workdir/actionlint" -color

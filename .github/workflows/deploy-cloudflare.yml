@@ -67,7 +67,8 @@ jobs:
   deploy:
     needs: [verify, provenance]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/feature/multiuser-staging' &&
+      !cancelled() && (!inputs.publish || vars.ROOZ_MANAGED_RELEASES != 'enabled') &&
+      github.ref == 'refs/heads/feature/multiuser-staging' &&
       needs.verify.result == 'success' && (!inputs.publish || needs.provenance.result == 'success')
     name: Check credentials or publish to rooz-staging
     runs-on: ubuntu-24.04
