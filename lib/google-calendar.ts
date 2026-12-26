@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import {disabledCleanupHasNoWork,disabledGoogleResponse,googleOmitted,LIMITED_GOOGLE_CODE,LIMITED_GOOGLE_MESSAGE} from './staging-integration-mode';
 import {recordStagingFailure} from './staging-monitoring';
 import {
  appOrigin,
@@ -104,6 +105,7 @@ export function checkGoogleBindings(env: GoogleCalendarEnv): {
  error?: string;
  redirectUri?: string;
 } {
+ if(googleOmitted(env))return {ok:false,code:LIMITED_GOOGLE_CODE,error:LIMITED_GOOGLE_MESSAGE};
  let origin: string;
  try {
   origin = appOrigin(env);
@@ -238,6 +240,7 @@ async function revokeGoogleTokenBestEffort(token: string): Promise<boolean> {
 export async function cleanupDeletedGoogleAccount(env:GoogleCalendarEnv,job:{
  user_id:string; access_token_enc:string; refresh_token_enc:string; channels:string; attempts:number;
 }, stopWatchesOnly=false){
+ if(googleOmitted(env))return disabledCleanupHasNoWork(job);
  const read=async(cipher:string,purpose:'access_token'|'refresh_token')=>
   cipher?decryptSecret(cipher,env.GOOGLE_TOKEN_ENCRYPTION_KEY,job.user_id,purpose).catch(()=>''):'';
  const refresh=await read(job.refresh_token_enc,'refresh_token');
@@ -552,6 +555,7 @@ export async function refreshConnectionCalendars(
  connectionId: string,
  userId: string
 ): Promise<{ calendars: any[]; permissionWarning?: string }> {
+ if(googleOmitted(env))throw new GoogleApiError(503,LIMITED_GOOGLE_CODE,LIMITED_GOOGLE_MESSAGE);
  const db = env.DB;
  const items: any[] = [];
  let pageToken = '';
@@ -1561,6 +1565,7 @@ export async function flushConnectionOutbox(
  connectionId: string,
  limit = 15
 ): Promise<{ processed: number; conflicts: number; failed: number }> {
+ if(googleOmitted(env))return {processed:0,conflicts:0,failed:0};
  const db = env.DB;
  const conn = await db.prepare('SELECT * FROM mu_gcal_connections WHERE id=?').bind(connectionId).first<any>();
  if (!conn || !['connected','error'].includes(conn.status) || !conn.sync_enabled || conn.sync_mode === 'import_only' || await googleSyncPaused(db,conn.user_id)) {
@@ -1643,6 +1648,7 @@ export async function runConnectionSync(
  conflicts: number;
  warning?: string;
 }> {
+ if(googleOmitted(env))throw new GoogleApiError(503,LIMITED_GOOGLE_CODE,LIMITED_GOOGLE_MESSAGE);
  const db = env.DB;
  const conn = await db.prepare('SELECT * FROM mu_gcal_connections WHERE id=?').bind(connectionId).first<any>();
  if (!conn || conn.status === 'disconnected') {
@@ -1842,6 +1848,7 @@ export async function enqueueLocalEventSync(
  eventBody?: any,
  revision = 1
 ): Promise<void> {
+ if(googleOmitted(env))return;
  try {
   const db = env.DB;
   const conn = await db
@@ -1926,6 +1933,7 @@ export async function enqueueGoalSessionSync(
  operation: 'upsert' | 'delete',
  revision = 1
 ): Promise<void> {
+ if(googleOmitted(env))return;
  try {
   const db = env.DB;
   const conn = await db
@@ -2213,6 +2221,7 @@ export async function googleCalendarWebhook(
  env: GoogleCalendarEnv,
  ctx?: { waitUntil?: (promise: Promise<unknown>) => void }
 ): Promise<Response> {
+ if(googleOmitted(env))return disabledGoogleResponse(req,env);
  if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
  const channelId = req.headers.get('X-Goog-Channel-ID') || '';
  const channelToken = req.headers.get('X-Goog-Channel-Token') || '';
@@ -2276,6 +2285,7 @@ export async function googleCalendarWebhook(
 }
 
 export async function runGoogleCalendarCron(env: GoogleCalendarEnv): Promise<void> {
+ if(googleOmitted(env))return;
  const check = checkGoogleBindings(env);
  if (!check.ok || !env.DB) return;
  const db = env.DB;
@@ -2479,6 +2489,7 @@ export async function googleCalendarRequest(
  env: GoogleCalendarEnv,
  ctx?: { waitUntil?: (promise: Promise<unknown>) => void }
 ): Promise<Response> {
+ if(googleOmitted(env))return disabledGoogleResponse(req,env);
  const url = new URL(req.url);
  const path = url.pathname;
 

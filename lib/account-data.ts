@@ -473,7 +473,7 @@ export async function runAccountDeletionCleanup(env:MultiEnv){
 }
 
 const cronHeartbeatKeys=['rooz-dedicated-deletion-confirmed-v1','rooz-dedicated-deletion-terminal-v1','rooz-dedicated-deletion-provider-v1'] as const;
-async function deletionCronRecentlyProved(db:D1Database){
+export async function deletionCronRecentlyProved(db:D1Database){
  const ready=await db.prepare('SELECT COUNT(*) AS healthy FROM mu_limits WHERE key IN (?,?,?) AND expires>?')
   .bind(...cronHeartbeatKeys,Date.now()).first<{healthy:number}>();
  return ready?.healthy===cronHeartbeatKeys.length;

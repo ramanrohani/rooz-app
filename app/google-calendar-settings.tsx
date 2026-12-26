@@ -361,7 +361,8 @@ export default function GoogleCalendarSettings({
  }
 
  const writableCalendars = (state?.calendars || []).filter(c => c.writable);
- const statusBadgeLabel = loading
+ const limitedDeferred=state?.statusReason==='STAGING_LIMITED_GOOGLE_DEFERRED';
+ const statusBadgeLabel = limitedDeferred?'موقتاً غیرفعال':loading
   ? 'در حال بررسی…'
   : statusError
    ? 'وضعیت نامشخص'
@@ -401,7 +402,8 @@ export default function GoogleCalendarSettings({
     </>
    )}
 
-   {!loading && !statusError && !state?.connected && (
+   {!loading && !statusError && limitedDeferred && <p className="gcal-notice" role="status">{state?.configError}</p>}
+   {!loading && !statusError && !state?.connected && !limitedDeferred && (
     <>
      {state?.configError && (
       <p className="gcal-notice" role="status">
@@ -420,7 +422,7 @@ export default function GoogleCalendarSettings({
     </>
    )}
 
-   {!loading && !statusError && state?.connected && (
+   {!loading && !statusError && state?.connected && !limitedDeferred && (
     <div className="gcal-connected-body">
      <div className="setting-row">
       <span>حساب گوگل متصل‌شده</span>

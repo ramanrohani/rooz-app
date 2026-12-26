@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {telegramUndoReadinessQuery,validTelegramUndoSchema} from './telegram-undo-schema.mjs';
 import {telegramDate} from './telegram';
 import {quickParse,normalize} from './features';
@@ -267,6 +268,7 @@ async function correctPreview(env:MultiEnv,user:string,chat:string|number,reques
 }
 
 export async function telegramQuickUpdate(env:MultiEnv,update:any,send:(method:string,body:any)=>Promise<any>){
+ if(telegramOmitted(env))return false;
  const db=env.DB,now=Date.now(),message=update.message,callback=update.callback_query;
  const chat=message?.chat||callback?.message?.chat,actor=message?.from||callback?.from;
  if(chat?.type!=='private'||String(chat.id)!==String(actor?.id))return;
@@ -361,6 +363,7 @@ async function sendQuickQuestion(id:string,chat:string|number,p:PendingQuick,sen
  await send('sendMessage',{chat_id:chat,text:`«${p.title}»${recap}\n${error&&error!==question?error+'\n':''}${question}`,reply_markup:{inline_keyboard:[[{text:'❌ لغو',callback_data:`q:${id}:cancel`}]]}});
 }
 export async function telegramQuickPreview(env:MultiEnv,id:string,chat:string|number,userId:string,send:(method:string,body:any)=>Promise<any>){
+ if(telegramOmitted(env))return false;
  const d=await env.DB.prepare('SELECT body,shared FROM mu_telegram_drafts WHERE id=? AND user_id=? AND chat_id=? AND editing=0 AND expires>?').bind(id,userId,String(chat),Date.now()).first<{body:string;shared:number}>();if(!d)return;
  const v:Draft=JSON.parse(d.body),couple=v.kind==='event'&&await coupleFor(env,userId);
  const buttons=[[{text:'✅ ثبت',callback_data:`q:${id}:save`},{text:'✏️ ویرایش',callback_data:`q:${id}:edit`},{text:'❌ لغو',callback_data:`q:${id}:cancel`}]];

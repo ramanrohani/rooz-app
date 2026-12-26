@@ -1,6 +1,7 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
-export type MultiEnv={CAMPAIGNS_ENABLED?:string;CAMPAIGN_TELEGRAM_ENABLED?:string;CAMPAIGN_TEST_USER_ID?:string;WEB_PUSH_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUSH_ENCRYPTION_KEY?:string;NOTIFICATIONS_ENABLED?:string;DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;ACCOUNT_DELETION_DEDICATED_CRON?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;ADMIN_TOTP_KEY?:string;OPS_TELEGRAM_ALLOWED?:(chatId:string)=>Promise<boolean>;OPS_MAIL_RESULT?:(success:boolean,startedAt:number)=>void;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
+import {stagingIntegrationMode,type StagingIntegrationModeEnv} from './staging-integration-mode';
+export type MultiEnv=StagingIntegrationModeEnv & {STAGING_AUTH_BOOTSTRAP_GUARD?:(action:string)=>Promise<boolean>;CAMPAIGNS_ENABLED?:string;CAMPAIGN_TELEGRAM_ENABLED?:string;CAMPAIGN_TEST_USER_ID?:string;WEB_PUSH_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUSH_ENCRYPTION_KEY?:string;NOTIFICATIONS_ENABLED?:string;DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;ACCOUNT_DELETION_DEDICATED_CRON?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;ADMIN_TOTP_KEY?:string;OPS_TELEGRAM_ALLOWED?:(chatId:string)=>Promise<boolean>;OPS_MAIL_RESULT?:(success:boolean,startedAt:number)=>void;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -130,6 +131,12 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   const token=req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1)||'';
   await env.DB.prepare('DELETE FROM mu_sessions WHERE hash=?').bind(await digest(token)).run();
   return reply({ok:true},200,{'Set-Cookie':sessionCookie+'=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'});
+ }
+ // The canonical deferred handoff must not collect signup emails/accounts or
+ // create sessions while its independent authenticated ledger is unavailable.
+ // This follows the ordinary source rate limit and leaves logout unaffected.
+ if(stagingIntegrationMode(env)!=='off'){
+  if(stagingIntegrationMode(env)!=='google-deferred'||!env.STAGING_AUTH_BOOTSTRAP_GUARD||!await env.STAGING_AUTH_BOOTSTRAP_GUARD(action||''))return reply({error:'احراز هویت موقتاً آماده نیست.',code:'STAGING_AUTH_RECOVERY_UNVERIFIED'},503);
  }
  const body:any=await readBody(req);
  if(!body||typeof body!=='object'||Array.isArray(body))return reply({error:'درخواست نامعتبر'},400);

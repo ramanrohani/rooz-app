@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {activeCycleSql} from './cycle-processing';
 import {appOrigin,currentUser,rateLimit,readBody,reply,type MultiEnv} from './multiuser-auth';
 
@@ -42,7 +43,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
    env.DB.prepare('SELECT COUNT(*) AS count FROM mu_notices n WHERE '+visible+' AND seen IS NULL').bind(user.id,now).first<{count:number}>(),
    noticePreferences(env.DB,user.id)
   ]);
-  return reply({history:history.results,unread:count?.count||0,preferences});
+  return reply({history:history.results,unread:count?.count||0,preferences:telegramOmitted(env)?{...preferences,telegram:false}:preferences,...(telegramOmitted(env)?{telegramAvailable:false}:{})});
  }
  if(req.method!=='POST')return reply({},405);
  if(req.headers.get('Origin')!==appOrigin(env))return reply({},403);
@@ -50,6 +51,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
  const body=await readBody(req,4096);
  if(body?.action==='preferences'){
   const preferences=parsePreferences(body.preferences);if(!preferences)return reply({},400);
+  if(telegramOmitted(env))preferences.telegram=false;
   await env.DB.prepare('INSERT INTO mu_notice_preferences(user_id,settings) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings,next_digest_check=0').bind(user.id,JSON.stringify(preferences)).run();
  }else if(body?.action==='test'){
   if(!await rateLimit(env,'notice-test:'+user.id,3,60000))return reply({},429);
@@ -66,6 +68,7 @@ export async function notificationsRequest(req:Request,env:MultiEnv){
 }
 
 export async function telegramNoticePolicy(env:MultiEnv,user:string,category:NoticeCategory,now:number){
+ if(telegramOmitted(env))return {allow:false,preview:false};
  if(await env.DELETION_ACCESS_GUARD?.(user))return {allow:false,preview:false};
  const row=await env.DB.prepare(`SELECT p.settings,a.suspended FROM mu_users u LEFT JOIN mu_notice_preferences p ON p.user_id=u.id
  LEFT JOIN ops_user_state a ON a.user_id=u.id WHERE u.id=? AND u.verified=1 AND NOT EXISTS(SELECT 1 FROM mu_account_deletions z WHERE z.user_id=u.id)`)

@@ -7,7 +7,8 @@ import {chromium,webkit} from 'playwright';
 const {outputFiles}=await build({
  stdin:{contents:`import {createRoot} from 'react-dom/client';
  import Settings from './app/google-calendar-settings';
- createRoot(document.getElementById('root')).render(<Settings toast={()=>{}}/>);`,
+ import TelegramSettings from './app/telegram-settings';
+ createRoot(document.getElementById('root')).render(location.search==='?telegram=1'?<TelegramSettings/>:<Settings toast={()=>{}}/>);`,
  resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',write:false,
 });
 const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
@@ -42,6 +43,18 @@ try{
  assert.equal(await retryPage.getByRole('button',{name:'اتصال به گوگل کلندر'}).isEnabled(),true);
  assert.equal(statusRequests,2);
  await retryPage.close();
+ const limitedPage=await browser.newPage();
+ const limitedRequests=[];
+ await limitedPage.route('**/api/google-calendar/**',route=>{limitedRequests.push(route.request().url());return route.fulfill({json:{configured:false,connected:false,syncEnabled:false,status:'disconnected',statusReason:'STAGING_LIMITED_GOOGLE_DEFERRED',configError:'تقویم گوگل در این نسخهٔ استیجینگ موقتاً غیرفعال است.'}})});
+ await limitedPage.goto(url);
+ await limitedPage.getByText('تقویم گوگل در این نسخهٔ استیجینگ موقتاً غیرفعال است.',{exact:true}).waitFor();
+ assert.equal(await limitedPage.getByRole('button',{name:'اتصال به گوگل کلندر'}).count(),0);
+ assert.equal(await limitedPage.getByRole('button',{name:'قطع اتصال'}).count(),0);
+ assert.equal(limitedRequests.length,1);
+ await limitedPage.close();
+ const telegramPage=await browser.newPage();let telegramChecks=0;
+ await telegramPage.route('**/api/telegram',route=>{assert.deepEqual(route.request().postDataJSON(),{action:'check'});telegramChecks++;return route.fulfill({status:503,json:{error:'تلگرام در این نسخهٔ استیجینگ موقتاً غیرفعال است.',configured:false,connected:false,code:'STAGING_LIMITED_TELEGRAM_DEFERRED'}})});
+ await telegramPage.goto(url+'?telegram=1');await telegramPage.getByText('تلگرام موقتاً غیرفعال است',{exact:true}).waitFor();assert.equal(await telegramPage.getByRole('button',{name:'اتصال تلگرام من'}).count(),0);assert.equal(await telegramPage.getByRole('button',{name:'ارسال پیام آزمایشی'}).count(),0);assert.equal(telegramChecks,1);await telegramPage.close();
  for(const width of [320,375,390,430,1366]){
   const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768,reducedMotion:'reduce'});
   const requests=[],errors=[];

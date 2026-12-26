@@ -1,3 +1,4 @@
+import {googleOmitted} from './staging-integration-mode';
 import {hasCycleProcessing} from './cycle-processing';
 import {campaignsEnabled} from './campaigns';
 import {noticePreferences} from './notifications';
@@ -241,7 +242,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   if(reminders?.custom&&Date.parse(reminders.custom)>Date.parse(e.date+'T'+startVal+':00+03:30'))return reply({error:'یادآوری باید پیش از شروع رویداد باشد.'},400);
   if(![0,5,10,15,30,60,1440].includes(e.reminder_minutes??15)||!['details','busy'].includes(e.visibility)||e.color&&!/^#[a-f0-9]{6}$/i.test(e.color)||typeof e.notes!=='string'||e.notes.length>3000||typeof e.shared!=='boolean'||e.google_sync!==undefined&&typeof e.google_sync!=='boolean')return reply({error:'رویداد نامعتبر'},400);
   kind='events';id=e.id;scope=e.shared?couple?.space_id||'':solo.space_id;
-  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,...(reminders?{reminders}:{}),invitation_status:e.shared?'pending':'none',...(e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
+  value={title:e.title.trim(),date:e.date,...(allDay?{all_day:true,end_date:e.end_date||e.date}:e.end_date&&e.end_date>e.date?{end_date:e.end_date}:{}),start:startVal,end:endVal,notes:e.notes,category:e.category,color:e.color||'#baa6da',visibility:e.visibility,shared:e.shared?1:0,repeat_rule:e.repeat_rule==='custom_rrule'?'none':e.repeat_rule||'none',repeat_until:e.repeat_until||'',reminder_minutes:e.reminder_minutes??15,...(reminders?{reminders}:{}),invitation_status:e.shared?'pending':'none',...(googleOmitted(env)?{google_sync:false}:e.google_sync!==undefined?{google_sync:e.google_sync}:{})};
   const goalConflicts:{session_id?:string;goal_id?:string;title:string;date:string;start:string;end:string;source?:string;revision?:number;can_reschedule:boolean}[]=[];
   try{
    const checkEnd=value.repeat_rule&&value.repeat_rule!=='none'?value.repeat_until:value.end_date||value.date;
@@ -327,7 +328,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
     }
     const result=await saveRecord(db.prepare('UPDATE mu_records SET body=?,space_id=?,revision=revision+1,updated=? WHERE id=? AND owner_id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=mu_records.owner_id AND space_id=mu_records.space_id) AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=?)').bind(JSON.stringify(value),scope,now,id,user.id,revision,user.id,scope));
     if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
-    if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,old.revision+1);
+    if(kind==='events'&&!googleOmitted(env))await queueGoogleEventSync(db,user.id,id,'upsert',value,old.revision+1);
     return reply({ok:true});
    }
    if(kind!=='moods'&&kind!=='preferences')return reply({error:'یافت نشد'},404);
@@ -366,7 +367,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
    if(keyed&&await db.prepare('SELECT 1 FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id AND m.user_id=r.owner_id WHERE r.id=? AND r.owner_id=? AND r.space_id=? AND r.kind=? AND r.body=?').bind(id,user.id,scope,kind,JSON.stringify(value)).first())return reply({ok:true,id,duplicate:true});
    return reply({error:'اطلاعات یا دسترسی تغییر کرده است. صفحه را تازه کن.'},409);
   }
-  if(kind==='events')await queueGoogleEventSync(db,user.id,id,'upsert',value,1);
+  if(kind==='events'&&!googleOmitted(env))await queueGoogleEventSync(db,user.id,id,'upsert',value,1);
   return reply({ok:true,id});
  }
  if(['delete','personal_delete','task_delete','milestone_delete','comment_delete','personal_toggle','task_toggle','respond','comment_add'].includes(b.action)){
@@ -392,7 +393,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
    const remove=db.prepare('DELETE FROM mu_records WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(record.id,revision,user.id);
    const result=record.kind==='events'?(await db.batch([remove,db.prepare("DELETE FROM mu_records WHERE changes()=1 AND kind='comments' AND json_extract(body,'$.event_id')=?").bind(record.id)]))[0]:await remove.run();
    if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
-   if(record.kind==='events')await queueGoogleEventSync(db,user.id,record.id,'delete',value,record.revision);
+   if(record.kind==='events'&&!googleOmitted(env))await queueGoogleEventSync(db,user.id,record.id,'delete',value,record.revision);
    return reply({ok:true});
   }
   if(canRespond){
@@ -411,7 +412,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
   }
   const result=await db.prepare('UPDATE mu_records SET body=?,updated=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM mu_members WHERE user_id=? AND space_id=mu_records.space_id)').bind(JSON.stringify(value),now,record.id,revision,user.id).run();
   if(!result.meta.changes)return reply({error:'اطلاعات تغییر کرده است.'},409);
-  if(record.kind==='events')await queueGoogleEventSync(db,record.owner_id,record.id,'upsert',value,record.revision+1);
+  if(record.kind==='events'&&!googleOmitted(env))await queueGoogleEventSync(db,record.owner_id,record.id,'upsert',value,record.revision+1);
   return reply({ok:true});
  }
  return reply({error:'عملیات پشتیبانی نشده'},400);

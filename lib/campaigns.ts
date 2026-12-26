@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {appOrigin,type MultiEnv} from './multiuser-auth';
 
 export const types=['general','individual','scheduled','feature','maintenance','welcome','suggestion','seasonal','date_marks'] as const;
@@ -74,5 +75,5 @@ export const sameCampaignOrigin=(request:Request,env:MultiEnv)=>request.headers.
 
 export function availableCampaignChannels(c:CampaignContent,env:MultiEnv){
  return {...c,channels:c.channels.filter(ch=>ch==='inApp'||(ch==='push'?env.WEB_PUSH_ENABLED==='true':
-  env.CAMPAIGN_TELEGRAM_ENABLED==='true'&&!!env.TELEGRAM_BOT_TOKEN))};
+  !telegramOmitted(env)&&env.CAMPAIGN_TELEGRAM_ENABLED==='true'&&!!env.TELEGRAM_BOT_TOKEN))};
 }

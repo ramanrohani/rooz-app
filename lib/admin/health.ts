@@ -1,3 +1,4 @@
+import {telegramOmitted} from '../staging-integration-mode';
 import { configured, json, type AdminEnv } from './auth';
 import { dayMs } from './time';
 import { stagingHealth } from '../staging-health';
@@ -52,8 +53,8 @@ export async function adminHealth(env:AdminEnv) {
    WHERE day BETWEEN ? AND ? GROUP BY service`).bind(day-6,day).all<{service:Service;samples:number;failures:number}>(),
  ]);
  const ready:Partial<Record<Service,boolean>>={
-  telegram_bot:Boolean(env.TELEGRAM_BOT_TOKEN),
-  telegram_webhook:Boolean(env.TELEGRAM_WEBHOOK_SECRET&&env.TELEGRAM_BOT_TOKEN),
+  telegram_bot:!telegramOmitted(env)&&Boolean(env.TELEGRAM_BOT_TOKEN),
+  telegram_webhook:!telegramOmitted(env)&&Boolean(env.TELEGRAM_WEBHOOK_SECRET&&env.TELEGRAM_BOT_TOKEN),
   google_calendar:checkGoogleBindings(env).ok,
   account_deletion:checkAccountDeletionReadiness(env).enabled,
   email:Boolean(env.MAIL_API_KEY&&env.MAIL_FROM),

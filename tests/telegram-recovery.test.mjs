@@ -11,7 +11,7 @@ const sql=new DatabaseSync(':memory:');
 try {
  // Use the same Worker-safe Undo readiness module as deployed code.
  writeFileSync(temp+'/telegram-undo-schema.mjs',readFileSync('lib/telegram-undo-schema.mjs'));
- for(const name of ['cycle-processing','telegram-event-privacy','calendar','features','internal-auth','telegram','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','event-reminders','campaigns','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
+ for(const name of ['cycle-processing','telegram-event-privacy','calendar','features','internal-auth','telegram','staging-integration-mode','multiuser-auth','multiuser-data','onboarding','appearance','telegram-quick','telegram-assistant','multiuser-telegram','notifications','event-reminders','campaigns','period-cycle','cycle-reminders','goal-reminders','staging-monitoring']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'").replace(/import\('(\.\/[\w-]+)'\)/g,"import('$1.mjs')");
   writeFileSync(temp+'/'+name+'.mjs',process.env.NODE_V8_COVERAGE?coverageSource(source,'lib/'+name+'.ts'):ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }

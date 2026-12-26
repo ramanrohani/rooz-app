@@ -1,3 +1,4 @@
+import {telegramOmitted,disabledTelegramResponse,LIMITED_TELEGRAM_CODE} from './staging-integration-mode';
 import {telegramEventAllowedSql} from './telegram-event-privacy';
 import {eventReminderTimes} from './event-reminders';
 import {telegramNoticePolicy} from './notifications';
@@ -43,6 +44,7 @@ export function sendTelegramCampaign(env:MultiEnv,chat_id:string,text:string){
  return call(env,'sendMessage',{chat_id,text,link_preview_options:{is_disabled:true}});
 }
 async function call<T=unknown>(env:MultiEnv,method:string,body:unknown){
+ if(telegramOmitted(env))throw Error(LIMITED_TELEGRAM_CODE);
  const startedAt=Date.now();let code=0;
  let stage='request_setup',httpStatus:number|null=null;
  try{
@@ -86,6 +88,7 @@ export type TelegramIncomingUpdate={
 // after authenticating the webhook, before D1 processing; failures never gate
 // the authorized action or acknowledge the webhook HTTP request.
 export function startTelegramCallbackAck(env:MultiEnv,update:TelegramIncomingUpdate):Promise<unknown>|null{
+ if(telegramOmitted(env))return null;
  const callback=update.callback_query;
  if(callback?.message?.chat?.type!=='private'||String(callback.from?.id)!==String(callback.message.chat.id))return null;
  return call(env,'answerCallbackQuery',{callback_query_id:callback.id});
@@ -93,6 +96,7 @@ export function startTelegramCallbackAck(env:MultiEnv,update:TelegramIncomingUpd
 // Shared by polling during rollout and by the webhook after cutover. The
 // webhook HTTP response waits for the complete handler and its durable writes.
 export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomingUpdate,ack:Promise<unknown>|null=null,transport:'webhook'|'poll'='poll'){
+ if(telegramOmitted(env))throw Error(LIMITED_TELEGRAM_CODE);
  const db=env.DB,m=update.message,startedAt=Date.now();let telegramApiMs=0;
  const callback=update.callback_query;
  const privateCallback=callback?.message?.chat?.type==='private'&&String(callback.from?.id)===String(callback.message.chat.id);
@@ -129,6 +133,7 @@ export async function processTelegramIncoming(env:MultiEnv,update:TelegramIncomi
  }
 }
 export async function telegramRequestMulti(req:Request,env:MultiEnv){
+ if(telegramOmitted(env))return disabledTelegramResponse();
  const cookie=req.headers.get('cookie')||'';
  const user=await currentUser(cookie,env);if(!user)return reply({error:'وارد حساب شو.'},401);
  if(req.method==='GET'&&new URL(req.url).searchParams.has('moods')){
@@ -206,6 +211,7 @@ export async function telegramRequestMulti(req:Request,env:MultiEnv){
  return reply({error:'عملیات نامعتبر'},400);
 }
 export async function runTelegramMulti(env:MultiEnv){
+ if(telegramOmitted(env))return;
  if(!env.TELEGRAM_BOT_TOKEN)return;
  const db=env.DB,now=Date.now();
  const webhookActive=await db.prepare("SELECT count FROM mu_limits WHERE key='telegram-webhook-active'").first<{count:number}>();
@@ -251,6 +257,7 @@ export async function runTelegramMulti(env:MultiEnv){
 // mu_deliveries records dispatch claims before transport, including uncertain outcomes.
 // Never expire these fences or recycle a snooze claim after an ambiguous send.
 export async function runTelegramReminders(env:MultiEnv){
+ if(telegramOmitted(env))return;
  const db=env.DB,now=Date.now();
  const owner=crypto.getRandomValues(new Uint32Array(1))[0],claim=await db.prepare("INSERT INTO mu_limits(key,count,expires) VALUES('telegram-reminder-lease',?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires WHERE expires<?").bind(owner,now+180000,now).run();
  if(!claim.meta.changes)return;

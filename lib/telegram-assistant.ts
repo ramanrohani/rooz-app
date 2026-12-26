@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {telegramEventAllowedSql} from './telegram-event-privacy';
 import {add,key,today,freeSlots,minutes} from './calendar';
 import {quickParse,normalize,expandEvents} from './features';
@@ -30,6 +31,7 @@ async function taskDetail(env:MultiEnv,user:string,chat:string,id:string,send:Se
  await say(send,chat,`${v.title}\n${v.due?'مهلت: '+v.due+'\n':''}${v.remind_at?'یادآوری: '+v.remind_at+'\n':''}${v.done?'انجام شده':'انجام نشده'}`,buttons);
 }
 async function menu(env:MultiEnv,user:string,chat:string,send:Send){
+ if(telegramOmitted(env))return;
  const paired=!!await coupleFor(env,user);
  const buttons=[[{text:'📅 برنامه امروز'},{text:'➕ رویداد جدید'}],[{text:'✅ کارهای من'},{text:'🔔 یادآوری‌ها'}]];
  if(paired)buttons.push([{text:'❤️ زمان مشترک'}]);
@@ -112,6 +114,7 @@ async function actionPreview(env:MultiEnv,user:string,chat:string,body:Pending,s
  await say(send,chat,body.action_type.endsWith('_delete')?`«${e.title}» حذف شود؟`:task?`تغییر «${e.title}» به «${body.replacement?.title}»؟`:`تغییر «${e.title}» به «${body.replacement?.title}» در ${body.replacement?.date} ساعت ${body.replacement?.start}؟${e.reminder_minutes!==body.replacement?.reminder_minutes?'\nیادآوری: '+(body.replacement?.reminder_minutes?body.replacement.reminder_minutes+' دقیقه قبل':'خاموش'):''}`,[[{text:'✅ تأیید',callback_data:`a:${id}:confirm`},{text:'❌ لغو',callback_data:`a:${id}:cancel`}]]);
 }
 export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send):Promise<boolean>{
+ if(telegramOmitted(env))return false;
  const msg=update.message,callback=update.callback_query,chat=msg?.chat||callback?.message?.chat,actor=msg?.from||callback?.from;
  if(!chat||chat.type!=='private'||String(chat.id)!==String(actor?.id))return false;
  const chatId=String(chat.id),account=await env.DB.prepare(userSql).bind(chatId).first<any>();if(!account)return false;

@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {activeCycleSql,hasCycleProcessing} from './cycle-processing';
 import {telegramNoticePolicy} from './notifications';
 import type {MultiEnv} from './multiuser-auth';
@@ -31,6 +32,7 @@ async function candidate(env:MultiEnv,user:string,instant:number){
 // date does not create a second occurrence. Only a newly observed cycle does.
 // At-most-once deliberately trades delivery certainty for duplicate prevention.
 export async function runCycleReminders(env:MultiEnv,send:(chat:string,text:string)=>Promise<unknown>,clock=Date.now){
+ if(telegramOmitted(env))return;
  if(env.APP_ENV!=='staging'||!env.TELEGRAM_BOT_TOKEN||Number(localHour.format(new Date(clock())))<8)return;
  let after='';
  for(;;){

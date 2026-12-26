@@ -6,7 +6,7 @@ import {TimePicker} from './pickers';
 import type {NoticePreferences,NoticeCategory} from '../lib/notifications';
 
 type Notice={id:string;category:NoticeCategory|'test';created:number;seen:number|null;source?:string|null};
-type Inbox={history:Notice[];unread:number;preferences:NoticePreferences};
+type Inbox={history:Notice[];unread:number;preferences:NoticePreferences;telegramAvailable?:boolean};
 const names:Record<Notice['category'],[string,string]>={
  events:['رویداد تقویم','Calendar event'],tasks:['یادآوری کار','Task reminder'],goals:['جلسهٔ هدف','Goal session'],
  couple:['فعالیت مشترک','Couple activity'],anniversaries:['مناسبت','Special date'],cycle:['یادآوری خصوصی','Private reminder'],
@@ -93,7 +93,7 @@ export default function NotificationCenter({account,navigate,children}:{account:
   if(!validTimeZone(timezone)){setTimezoneError(true);timezoneInput.current?.focus();return}
   setTimezoneError(false);
   if(await act('preferences',{preferences:{...editing,timezone,inApp:true,language:en?'en':'fa'}}))setSettings(false)}}>
- <label><input type="checkbox" checked={editing.telegram} onChange={e=>setEditing({...editing,telegram:e.target.checked})}/>{t('یادآوری‌های تلگرام','Telegram reminders')}</label>
+ <label><input type="checkbox" disabled={inbox?.telegramAvailable===false} checked={inbox?.telegramAvailable===false?false:editing.telegram} onChange={e=>setEditing({...editing,telegram:e.target.checked})}/>{t('یادآوری‌های تلگرام','Telegram reminders')}{inbox?.telegramAvailable===false&&t(' (موقتاً غیرفعال)',' (temporarily disabled)')}</label>
  <label><input type="checkbox" checked={editing.sensitivePreview} onChange={e=>setEditing({...editing,sensitivePreview:e.target.checked})}/>{t('نمایش جزئیات یادآوری خصوصی در تلگرام','Include private reminder details in Telegram')}</label>
  <fieldset><legend>{t('دسته‌ها','Categories')}</legend>{(Object.keys(names) as Notice['category'][]).filter((c):c is NoticeCategory=>c!=='test').map(c=><label key={c}><input type="checkbox" checked={editing.categories.includes(c)} onChange={e=>setEditing({...editing,categories:e.target.checked?[...editing.categories,c]:editing.categories.filter(v=>v!==c)})}/>{names[c][en?1:0]}</label>)}</fieldset>
  <div className="notice-zone">
