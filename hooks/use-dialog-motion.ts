@@ -4,7 +4,7 @@ import {useEffect,useRef,type RefObject} from 'react';
 export function useDialogMotion(ref:RefObject<HTMLDialogElement|null>,open:boolean){
  const unlock=useRef<(()=>void)|null>(null);
  useEffect(()=>{
-  const dialog=ref.current;if(!dialog)return;
+  const dialog=ref.current;if(!dialog){unlock.current?.();return}
   let frame=0,entryFrame=0,timer:ReturnType<typeof setTimeout>|undefined;
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if(open){
@@ -19,7 +19,7 @@ export function useDialogMotion(ref:RefObject<HTMLDialogElement|null>,open:boole
    if(reduced)close();else{dialog.addEventListener('transitionend',end);timer=setTimeout(close,340)}
    return()=>{if(timer)clearTimeout(timer);dialog.removeEventListener('transitionend',end)};
   }
-  return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(entryFrame)};
+  return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(entryFrame);if(!dialog.isConnected)unlock.current?.()};
  },[open,ref]);
  useEffect(()=>()=>unlock.current?.(),[]);
 }

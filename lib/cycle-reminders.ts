@@ -1,3 +1,4 @@
+import {activeCycleSql,hasCycleProcessing} from './cycle-processing';
 import {telegramNoticePolicy} from './notifications';
 import type {MultiEnv} from './multiuser-auth';
 import {tehranDateKey} from './calendar';
@@ -15,7 +16,7 @@ async function candidate(env:MultiEnv,user:string,instant:number){
  FROM mu_telegram t JOIN mu_limits p ON p.key='cycle-reminders:'||t.user_id AND p.count=1
  JOIN mu_cycle_settings s ON s.user_id=t.user_id AND s.enabled=1
  JOIN mu_private_preferences profile ON profile.user_id=t.user_id AND profile.gender='female'
- WHERE t.user_id=?`).bind(user).first<{chat_id:string}&CycleSettings>();
+ WHERE t.user_id=? AND ${activeCycleSql('t.user_id')}`).bind(user).first<{chat_id:string}&CycleSettings>();
  if(!account||!/^\d{1,20}$/.test(account.chat_id||''))return null;
  const logs=(await env.DB.prepare('SELECT id,start_date,end_date,start_only FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user).all<CycleLog>()).results;
  const latest=logs[0];if(!latest)return null;
@@ -55,7 +56,7 @@ export async function runCycleReminders(env:MultiEnv,send:(chat:string,text:stri
     const fresh=await candidate(env,user,clock());
     if(!fresh||fresh.id!==notice.id||fresh.date!==notice.date||fresh.chat!==notice.chat){await record(reminderState.failed_before_send);continue}
     const policy=await telegramNoticePolicy(env,user,'cycle',clock());
-    if(!policy.allow){await record(reminderState.failed_before_send);continue}
+    if(!policy.allow||!await hasCycleProcessing(env,user)){await record(reminderState.failed_before_send);continue}
     attempted=true; // Any exception from transport is non-retryable.
     await send(fresh.chat,policy.preview?texts[fresh.kind]:'روزاما | یک یادآوری خصوصی داری.');
     await record(reminderState.sent);

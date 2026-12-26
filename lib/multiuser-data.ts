@@ -1,3 +1,4 @@
+import {hasCycleProcessing} from './cycle-processing';
 import {campaignsEnabled} from './campaigns';
 import {noticePreferences} from './notifications';
 import {parseEventReminders} from './event-reminders';
@@ -5,6 +6,7 @@ import {parseEventReminders} from './event-reminders';
 import {currentUser,readBody,digest,randomToken,reply,rateLimit,appOrigin,type MultiEnv} from './multiuser-auth';
 import {expandEvents} from './features';
 import {establishedFeatures} from './onboarding';
+import {goalCalendarPageSize,validGoalCalendarCursor,compareGoalCalendarCursor,type GoalCalendarCursor} from './calendar';
 
 
 const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
@@ -48,29 +50,98 @@ export function createReceipt(db:D1Database,id:string,solo:string,owner:string,n
  return db.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,'create_receipt','{}',? WHERE changes()=1").bind('created:'+id,solo,owner,now);
 }
 
+type GoalCalendarRow=Record<string,unknown>&{id:string;goal_id:string;date:string;start:string;end:string;owner_id:string};
+const goalCursorOf=(s:GoalCalendarRow):GoalCalendarCursor=>[s.date,s.start,s.end,s.owner_id];
+async function readGoalCalendarPage(db:D1Database,user:string,solo:string,couple:string|null,cursor:GoalCalendarCursor|null,busyAlias:(kind:string,id:unknown)=>Promise<string>){
+ let rows:GoalCalendarRow[];
+ try{
+  rows=(await db.prepare(`SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.revision,g.title,g.icon,g.color,g.owner_id,g.space_id
+   FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id
+   WHERE s.status='scheduled' AND ((g.owner_id=? AND g.space_id=?) OR EXISTS(
+     SELECT 1 FROM mu_members viewer JOIN mu_spaces pair ON pair.id=viewer.space_id AND pair.active=1
+     WHERE viewer.user_id=? AND viewer.space_id=? AND viewer.kind='couple'
+     AND (g.space_id=pair.id OR EXISTS(SELECT 1 FROM mu_members partner JOIN mu_members own_space
+       ON own_space.user_id=partner.user_id AND own_space.kind='solo'
+       WHERE partner.space_id=pair.id AND partner.user_id=g.owner_id AND own_space.space_id=g.space_id))
+   )) ${cursor?'AND (s.date,s.start,s.end,g.owner_id)>(?,?,?,?)':''}
+   ORDER BY s.date,s.start,s.end,g.owner_id,s.id LIMIT ${goalCalendarPageSize+1}`).bind(user,solo,user,couple||'',...(cursor||[])).all<GoalCalendarRow>()).results;
+ }catch(error){
+  // A pre-goals schema has no history to return. Other query failures and
+  // any continuation error must never look like a complete, empty page.
+  if(!cursor&&/no such table:\s*mu_goal_sessions\b/i.test(String(error))){
+   const exists=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mu_goals','mu_goal_sessions') LIMIT 1").first();
+   if(!exists)return {goal_sessions:[],nextGoalCursor:null};
+  }
+  throw error;
+ }
+ let nextGoalCursor:GoalCalendarCursor|null=null;
+ if(rows.length>goalCalendarPageSize){
+  // Do not split equal public tuples: the private raw session ID is not a
+  // cursor. Ties fit comfortably under the cap for real schedules; a
+  // pathological oversized tie must fail, never disappear silently.
+  const boundary=goalCursorOf(rows[goalCalendarPageSize]);
+  let end=goalCalendarPageSize;
+  while(end>0&&compareGoalCalendarCursor(goalCursorOf(rows[end-1]),boundary)===0)end--;
+  if(end===0)throw new Error('Goal calendar page exceeds safe tie bound');
+  rows=rows.slice(0,end);
+  nextGoalCursor=goalCursorOf(rows[end-1]);
+  if(!validGoalCalendarCursor(nextGoalCursor))throw new Error('Invalid goal calendar cursor');
+ }
+ const goal_sessions=await Promise.all(rows.map(async(s)=>{
+  const shared=!!couple&&s.space_id===couple,own=s.owner_id===user;
+  if(!own&&!shared)return {id:await busyAlias('goal_session',s.id),title:'زمان مشغول',date:s.date,start:s.start,end:s.end,color:'#ACC8B0',owner_id:s.owner_id,shared:0,visibility:'busy',status:s.status};
+  return {id:s.id,goal_id:s.goal_id,title:`${String(s.icon)} ${String(s.title)}`,date:s.date,start:s.start,end:s.end,color:s.color||'#ACC8B0',owner_id:s.owner_id,shared:shared?1:0,visibility:'details',source:s.source,revision:s.revision,status:s.status};
+ }));
+ return {goal_sessions,nextGoalCursor};
+}
+
 export async function dataRequest(req:Request,env:MultiEnv){
  const user=await currentUser(req.headers.get('cookie')||'',env);if(!user)return reply({error:'وارد حساب شو.'},401);
- const db=env.DB,url=new URL(req.url),couple=await coupleFor(env,user.id);
+ const db=env.DB,url=new URL(req.url),previewRoute=url.pathname==='/api/partner/invite-preview',couple=await coupleFor(env,user.id);
+ if(previewRoute&&req.method!=='POST')return reply({error:'درخواست نامعتبر'},405);
  const solo=await db.prepare("SELECT space_id FROM mu_members WHERE user_id=? AND kind='solo'").bind(user.id).first<{space_id:string}>();
  if(!solo)return reply({error:'فضای شخصی پیدا نشد.'},503);
  const spaces=[solo.space_id,...(couple?[couple.space_id]:[])],placeholders=spaces.map(()=>'?').join(',');
  if(req.method==='GET'){
   const busyAlias=async(kind:string,id:unknown)=>'busy:'+await digest(JSON.stringify([kind,couple?.space_id,user.id,id]));
+  const goalQuery=url.searchParams.getAll('goalAfter'),recordContinuation=url.searchParams.has('before')||url.searchParams.has('beforeId');
+  let goalCursor:GoalCalendarCursor|null=null;
+  if(goalQuery.length){
+   if(goalQuery.length!==1||recordContinuation||goalQuery[0].length>256)return reply({error:'صفحه نامعتبر'},400);
+   try{const parsed:unknown=JSON.parse(goalQuery[0]);if(!validGoalCalendarCursor(parsed))return reply({error:'صفحه نامعتبر'},400);goalCursor=parsed}
+   catch{return reply({error:'صفحه نامعتبر'},400)}
+  }
+  if(goalCursor){
+   const expected=req.headers.get('X-Rooz-Account'),expectedSpace=req.headers.get('X-Rooz-Space');
+   if(expected===null||expectedSpace===null)return reply({error:'صفحه نامعتبر'},400);
+   if(expected!==user.id)return reply({error:'وارد حساب شو.'},401);
+   if(expectedSpace!==(couple?.space_id||''))return reply({me:user.id,couple:couple?.space_id||null,goal_sessions:[],nextGoalCursor:null});
+  }
+  let goalPage:Awaited<ReturnType<typeof readGoalCalendarPage>>={goal_sessions:[],nextGoalCursor:null};
+  if(!recordContinuation){
+   try{goalPage=await readGoalCalendarPage(db,user.id,solo.space_id,couple?.space_id||null,goalCursor,busyAlias)}
+   catch{return reply({error:'سینک جلسات هدف انجام نشد.'},503)}
+  }
+  if(goalCursor){
+   // Membership can change while the SQL page is being read. Return only
+   // the new scope so the caller discards all old pages and starts cleanly.
+   const latest=await coupleFor(env,user.id);
+   if((latest?.space_id||null)!==(couple?.space_id||null))return reply({me:user.id,couple:latest?.space_id||null,goal_sessions:[],nextGoalCursor:null});
+   return reply({me:user.id,couple:couple?.space_id||null,...goalPage});
+  }
   const members=couple?(await db.prepare('SELECT u.id,u.name,u.available_start,u.available_end,u.free_until FROM mu_users u JOIN mu_members m ON m.user_id=u.id WHERE m.space_id=?').bind(couple.space_id).all<any>()).results:[user];
   const safeMembers=members.map((m:any)=>({id:m.id,name:m.name,slot:m.id===user.id?1:2,available_start:m.available_start,available_end:m.available_end,free_until:m.free_until}));
   const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER),beforeId=url.searchParams.get('beforeId')||'';
   if(!Number.isSafeInteger(before)||before<0)return reply({error:'صفحه نامعتبر'},400);
-  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND e.space_id=r.space_id AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind NOT IN ('cycle_consent','create_receipt','offline_key') AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...spaces,user.id,couple?.space_id||'',user.id,user.id,before,before,beforeId).all<any>()).results;
+  // A solo calendar only reads its own space. Keep the membership check inside SQL.
+  const recordScope=couple?`((r.space_id IN (${placeholders}) AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)) OR (r.kind='events' AND r.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.space_id=mu_members.space_id AND viewer.user_id=?)) AND r.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo')))`:`r.space_id=? AND EXISTS(SELECT 1 FROM mu_members current WHERE current.user_id=? AND current.space_id=r.space_id)`;
+  const recordScopeParams=couple?[...spaces,user.id,couple.space_id,user.id]:[solo.space_id,user.id];
+  const records=(await db.prepare(`SELECT r.* FROM mu_records r WHERE ${recordScope} AND (r.kind<>'comments' OR EXISTS(SELECT 1 FROM mu_records e WHERE e.id=json_extract(r.body,'$.event_id') AND e.kind='events' AND e.space_id=r.space_id AND (e.owner_id=? OR json_extract(e.body,'$.visibility')='details'))) AND r.kind NOT IN ('cycle_consent','cycle_processing','create_receipt','offline_key','calendar_mark') AND (r.updated<? OR (r.updated=? AND r.id>?)) ORDER BY r.updated DESC,r.id LIMIT 501`).bind(...recordScopeParams,user.id,before,before,beforeId).all<any>()).results;
   const cycleProfile=await db.prepare('SELECT gender,period_tracker FROM mu_private_preferences WHERE user_id=?').bind(user.id).first<{gender:string;period_tracker:number}>();
-  const legacyCycle=cycleProfile?.gender==='female'&&!cycleProfile.period_tracker?await db.prepare('SELECT enabled FROM mu_cycle_settings WHERE user_id=?').bind(user.id).first<{enabled:number}>():null;
+  const cycleOptIn=await hasCycleProcessing(env,user.id);
   const guide=await db.prepare("SELECT body FROM mu_records WHERE id=? AND owner_id=? AND kind='onboarding'").bind('onboarding:'+user.id,user.id).first<{body:string}>();
   const guideState=guide?JSON.parse(guide.body):null;
-  let goal_sessions:Record<string,unknown>[]=[];
-  try{
-   const goalRows=(await db.prepare("SELECT s.id,s.goal_id,s.date,s.start,s.end,s.status,s.source,s.revision,g.title,g.icon,g.color,g.owner_id,g.space_id FROM mu_goal_sessions s JOIN mu_goals g ON g.id=s.goal_id WHERE s.status='scheduled' AND ((g.owner_id=? AND g.space_id=?) OR (g.space_id=? AND EXISTS(SELECT 1 FROM mu_members m WHERE m.user_id=? AND m.space_id=g.space_id AND m.kind='couple')) OR (g.owner_id IN (SELECT user_id FROM mu_members WHERE space_id=? AND EXISTS(SELECT 1 FROM mu_members v WHERE v.space_id=mu_members.space_id AND v.user_id=?)) AND g.space_id IN (SELECT space_id FROM mu_members WHERE kind='solo'))) ORDER BY s.date,s.start LIMIT 500").bind(user.id,solo.space_id,couple?.space_id||'',user.id,couple?.space_id||'',user.id).all<Record<string,unknown>>()).results;
-   goal_sessions=await Promise.all(goalRows.map(async(s)=>{const shared=!!couple&&s.space_id===couple.space_id,own=s.owner_id===user.id;if(!own&&!shared)return {id:await busyAlias('goal_session',s.id),title:'زمان مشغول',date:s.date,start:s.start,end:s.end,color:'#ACC8B0',owner_id:s.owner_id,shared:0,visibility:'busy',status:s.status};return {id:s.id,goal_id:s.goal_id,title:`${String(s.icon)} ${String(s.title)}`,date:s.date,start:s.start,end:s.end,color:s.color||'#ACC8B0',owner_id:s.owner_id,shared:shared?1:0,visibility:'details',source:s.source,revision:s.revision,status:s.status}}));
-  }catch{}
-  const page=records.slice(0,500),data:any={me:user.id,notificationsEnabled:env.NOTIFICATIONS_ENABLED==='true',campaignsEnabled:campaignsEnabled(env),...(env.NOTIFICATIONS_ENABLED==='true'?{defaultReminderMinutes:(await noticePreferences(db,user.id)).defaultMinutes}:{}),cycleEligible:cycleProfile?.gender==='female'&&!!(cycleProfile.period_tracker||legacyCycle?.enabled),cycleGender:cycleProfile?.gender||'',features:guideState?.features||establishedFeatures,usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],goal_sessions,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
+  const page=records.slice(0,500),data:any={me:user.id,notificationsEnabled:env.NOTIFICATIONS_ENABLED==='true',campaignsEnabled:campaignsEnabled(env),...(env.NOTIFICATIONS_ENABLED==='true'?{defaultReminderMinutes:(await noticePreferences(db,user.id)).defaultMinutes}:{}),cycleEligible:cycleOptIn,cycleGender:cycleProfile?.gender||'',features:(guideState?.features||establishedFeatures).filter((id:string)=>id!=='cycle'||cycleOptIn),usageMode:guideState?.mode||'solo',showGettingStarted:!!guideState?.completed,members:safeMembers,events:[],...goalPage,tasks:[],personal_tasks:[],milestones:[],comments:[],moods:[],preferences:[],couple:couple?.space_id||null,syncedAt:new Date().toISOString(),nextCursor:records.length>500?{updated:page.at(-1)?.updated,id:page.at(-1)?.id}:null};
   for(const record of page){
    let value={...JSON.parse(record.body),id:record.id,owner_id:record.owner_id,revision:record.revision};
    if(record.kind==='events'&&record.owner_id===user.id)value.offline_personal=record.space_id===solo.space_id;
@@ -94,11 +165,23 @@ export async function dataRequest(req:Request,env:MultiEnv){
  const b=await readBody(req),now=Date.now();
  if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'درخواست نامعتبر'},400);
  if((b.account!==undefined&&b.account!==user.id)||(b.space!==undefined&&b.space!==(couple?.space_id??null)))return reply({error:'حساب یا اتصال تغییر کرده است. صفحه را تازه کن.'},409);
+ if(previewRoute!==(b.action==='invite_preview'))return reply({error:'درخواست نامعتبر'},400);
  if(b.action==='invite'){
   if(couple)return reply({error:'ابتدا اتصال فعلی را قطع کن.'},409);
   const token=randomToken();
   await db.prepare('INSERT INTO mu_invites(hash,owner,expires,space_id) VALUES(?,?,?,?)').bind(await digest(token),user.id,now+86400000,crypto.randomUUID()).run();
   return reply({ok:true,url:appOrigin(env)+'/account?mode=invite#'+token});
+ }
+ if(b.action==='invite_preview'){
+  // Same caller, origin, rate limit and link validity as acceptance, without changing either account.
+  if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر است. لینک اصلی را دوباره باز کن.'},400);
+  if(couple)return reply({error:'این حساب از قبل به پارتنر متصل است.'},409);
+  const invite=await db.prepare(`SELECT u.name FROM mu_invites i JOIN mu_users u ON u.id=i.owner
+   WHERE i.hash=? AND i.expires>? AND i.accepted_by IS NULL AND i.owner<>?
+   AND NOT EXISTS(SELECT 1 FROM mu_members m JOIN mu_spaces s ON s.id=m.space_id
+    WHERE m.user_id=i.owner AND m.kind='couple' AND s.active=1)`).bind(await digest(b.token),now,user.id).first<{name:string}>();
+  if(!invite)return reply({error:'این دعوت دیگر معتبر نیست. از فرستنده لینک تازه بگیر.'},409);
+  return reply({inviterName:invite.name,account:user.id});
  }
  if(b.action==='accept'){
   if(typeof b.token!=='string'||!/^[a-f0-9]{64}$/.test(b.token))return reply({error:'دعوت نامعتبر'},400);
@@ -230,6 +313,7 @@ export async function dataRequest(req:Request,env:MultiEnv){
     if(kind==='events'){
      const prev=JSON.parse(old.body);
      if(prev.read_only_remote)return reply({error:'این رویداد متعلق به تقویم فقط‌خواندنی گوگل است و قابل‌ویرایش نیست.'},403);
+     if(prev.originated_in_google===true||(prev.external_source!=='google'&&prev.source_timezone))value.originated_in_google=true;
      if(prev.external_source==='google'){
       value.external_source='google';
       if(prev.calendar_name)value.calendar_name=prev.calendar_name;

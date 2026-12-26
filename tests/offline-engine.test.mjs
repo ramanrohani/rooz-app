@@ -434,3 +434,34 @@ test('forgetting an absent or already-revoked lease does not rebroadcast a new l
  await forgetDevice(lease);
  assert.deepEqual(globals.notices,['lock']);
 });
+
+test('fresh verified personal rehydration is local-only and cannot replay an operation or republish the partner',async t=>{
+ fixture(t);
+ const paired=calendar('a','old'),connection=vault(paired);
+ let connects=0,replays=0;
+ const {local,renders}=controller(connection,{connect:async()=>{connects++;return connection},drain:async()=>{replays++;return 'idle'}});
+ await local.accept(paired,now());local.hidePartner();
+ const before=connects;
+ const queued=await personal(paired,'existing-draft','Pending private task');
+ await connection.transaction(state=>state.queue.push(queued));
+ assert.equal(await local.restoreVerifiedPersonal(connection),true);
+ assert.equal(connects,before,'never attach/provision a different device');assert.equal(replays,0);
+ assert.equal(connection.state().queue.length,1,'rendering must not submit or acknowledge the pending operation');
+ assert.equal(renders.at(-1).personal_tasks[0].title,'Pending private task');
+ assert.deepEqual(renders.at(-1).events.map(item=>item.id),['a-own']);
+ assert.equal(renders.at(-1).couple,null);
+});
+
+test('an in-flight personal rehydration loses to fresh online scope, expiry, or detached device',async t=>{
+ fixture(t);
+ const old=calendar('a','old'),fresh=calendar('a','new'),connection=vault(old);
+ const {local,renders}=controller(connection);
+ await local.accept(old,now());local.hidePartner();
+ const hold=()=>{const entered=deferred(),release=deferred();connection.before=async()=>{entered.resolve();await release.promise};return {entered,release}};
+ let gate=hold(),pending=local.restoreVerifiedPersonal(connection);await gate.entered.promise;
+ await local.accept(fresh,now());
+ gate.release.resolve();assert.equal(await pending,false);assert.equal(renders.at(-1).couple,'new');
+ local.hidePartner();gate=hold();pending=local.restoreVerifiedPersonal(connection);await gate.entered.promise;
+ await local.lock(connection.lease);gate.release.resolve();assert.equal(await pending,false);assert.equal(renders.at(-1),null);
+ assert.equal(await local.restoreVerifiedPersonal(connection),false);
+});

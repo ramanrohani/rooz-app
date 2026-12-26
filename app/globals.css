@@ -240,6 +240,7 @@ input::-webkit-date-and-time-value{min-width:0;text-align:center}input::-webkit-
 @media(max-width:767px){
  .topbar:not(.has-mobile-settings){display:none}
  .topbar.has-mobile-settings{height:auto;min-height:calc(52px + env(safe-area-inset-top,0px));gap:8px}
+ .has-mobile-settings .mobile-brand{flex-wrap:wrap;row-gap:0}
  .has-mobile-settings .top-actions{gap:4px;flex-shrink:0}
  .has-mobile-settings .top-actions>.header-settings{width:auto;gap:5px;padding-inline:6px}
  .has-mobile-settings .header-settings-label{display:inline;font-size:12px;color:var(--ink)}
@@ -282,6 +283,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 
 .bottom-nav>button{min-width:0;min-height:44px}
 .bottom-nav>button>svg{flex-shrink:0}
+@media(max-width:374px){
+ .has-mobile-settings .mobile-brand{column-gap:4px}
+}
 .header-settings-label{display:none}
 .top-actions>.header-settings{min-width:44px;min-height:44px}
 .header-settings[aria-current=page]{color:var(--accent)}
@@ -1461,6 +1465,17 @@ dialog[data-motion=closed]{pointer-events:none}
 :root[data-glass-lite=true] .login-card,:root[data-glass-lite=true] .login-glass-tile{background-color:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none}
 :root[data-glass-lite=true] .login-card::before,:root[data-glass-lite=true] .login-card::after,:root[data-glass-lite=true] .login-glass-tile::after{display:none}
 @media(prefers-reduced-motion:reduce){.login-decoration,.login-glass-tile,.login-card::after,.login-glass-tile::after{animation:none!important}}
+.date-badge{display:inline-block;max-width:100%;margin-block:2px;padding:1px 5px;border-radius:6px;font-size:12px;line-height:1.55;background:#d9edfc;color:#193950;overflow-wrap:anywhere}
+.date-badge.holiday{background:#ffe2d9;color:#7d2a18}
+.month-day>.date-badge,.week-strip>button>.date-badge{font-size:clamp(9px,2.4vw,11px);padding-inline:2px}
+.mark-choice{padding:0;min-width:0;border:none;margin:1rem 0}
+.mark-choice label,.day-mark-details>div{display:flex;align-items:center;gap:.6rem;min-height:44px;border-bottom:1px solid var(--line)}
+.mark-choice input[type=checkbox]{width:19px;height:19px;margin:0;accent-color:var(--accent)}
+.mark-options{max-height:min(30vh,240px);overflow:auto}
+.mark-options .date-badge,.day-mark-details button{margin-inline-start:auto;flex-shrink:0}
+.mark-choice p{font-size:13px;line-height:1.8}
+.day-mark-details span{overflow-wrap:anywhere}
+.day-mark-details button{min-height:44px;color:var(--accent)}
 .notice-center header,.notice-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .notice-center button{min-height:44px}
 .notice-center .notice-row{padding-block:.5rem;border-bottom:1px solid var(--line)}
@@ -1633,7 +1648,6 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .goal-editor>.section-heading,.goal-editor>.primary{flex:none}
 .app-shell .goal-editor form{min-height:0;overflow:auto;overscroll-behavior:contain;padding:5px;margin-inline:-5px;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;scroll-padding:8px}
 .goal-editor>.primary{margin-top:8px}
-:root[data-appearance=glass][data-theme] .app-shell .event-sheet .sentence-row input{background:none;box-shadow:none;border:0}
 :root[data-appearance=glass] .app-shell .planner-board .task-list .empty{box-shadow:none;background:none;border:0}
 .app-shell .planner-board .task-list .empty strong{font-size:13px;font-weight:500}
 .app-shell .board-tabs button{font-size:12px;justify-content:center}
@@ -1669,3 +1683,20 @@ dialog.event-sheet[open]{display:flex;flex-direction:column}
 .day-timeline .timeline-busy:focus-visible{z-index:1;outline:2px solid var(--ink);outline-offset:2px}
 .event-sheet .form-error{color:#ffacb6}
 [data-theme=light] .event-sheet .form-error{color:#9d1b30}
+.partner-cycle-summary{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px;margin-block-start:10px}
+.partner-cycle-ring{width:76px;aspect-ratio:1;align-self:center;border-radius:50%;border:4px solid var(--accent);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.3;color:var(--ink);background:var(--elevated)}
+.partner-cycle-ring[data-phase=period],.partner-cycle-ring[data-phase=predicted-period]{border-color:#d85b65}
+.partner-cycle-ring[data-phase=pms]{border-color:#bd78c7}
+.partner-cycle-ring[data-phase=fertile],.partner-cycle-ring[data-phase=ovulation]{border-color:#d9b743}
+.partner-cycle-ring span{font-size:18px;font-weight:700}.partner-cycle-ring small{font-size:11px}
+.partner-cycle-summary strong{color:var(--ink);line-height:1.7}
+.notice-center form>label:has(input[type=checkbox]),.notice-center form fieldset label:has(input[type=checkbox]){display:flex;flex-flow:row nowrap;align-items:center;justify-content:flex-start;gap:8px;min-height:44px;text-align:start}
+.notice-center form label input[type=checkbox]{flex:none;margin:0}
+.notice-zone{display:grid;gap:6px;margin-block:12px}
+.notice-zone input{min-width:0;min-height:44px;scroll-margin-block:50px}
+.notice-zone :is(.helper,.notice-field-error){margin:0;line-height:1.7}
+.notice-field-error,.event-sheet .form-error{color:#ffacb6}
+.notice-zone input[aria-invalid=true]{border-color:currentColor;color:#ffacb6}
+[data-theme=light] :is(.notice-field-error,.event-sheet .form-error,.notice-zone input[aria-invalid=true],.period-current-day){color:#952542}
+.settings-privacy-copy{display:block!important;line-height:1.85}
+.onboard-locale-note{margin-block:0 10px;color:var(--muted);font-size:12px;line-height:1.75}

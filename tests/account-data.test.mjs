@@ -38,6 +38,7 @@ async function fixture(t, options){
   add('comment-'+id,id,'pair','comments',{event_id:'shared-'+other,body:'My shared comment '+id});
   add('personal-'+id,id,id,'personal_tasks',{title:'Private task '+id});
   add('mood-'+id,id,'pair','moods',{mood:'Synthetic mood '+id,user_id:id});
+  add('badge-'+id,id,id,'calendar_mark',{date:'2027-03-21',kind:'holiday',fa:'تعطیلی',en:'Badge '+id,other:'hidden-metadata'});
   add('consent-'+id,id,id,'cycle_consent','pair');
   sql.prepare("INSERT INTO mu_goals(id,owner_id,space_id,title,target,start_date,deadline,period,session_minutes,created_at,updated_at) VALUES(?,?,?,'Goal',60,'2026-12-10','2026-12-20','weekly',30,0,0)").run('goal-'+id,id,id);
   sql.prepare("INSERT INTO mu_goal_sessions(id,goal_id,date,start,end,created_by,created_at) VALUES(?,?,'2026-12-10','11:00','12:00',?,0)").run('session-'+id,'goal-'+id,other);
@@ -69,6 +70,7 @@ test('personal export is private, requires the current password and ignores acco
  assert.match(response.headers.get('content-disposition'),/^attachment/);
  const data=await response.json();
  assert.equal(data.profile.email,'a@example.test');
+ assert.deepEqual(data.records.calendar_mark,[{id:'badge-a',updated:0,date:'2027-03-21',kind:'holiday',fa:'تعطیلی',en:'Badge a'}]);
  assert.equal(data.smartGoals.progress.length,1);
  assert.equal(data.cycleTracker.cycles[0].note,'Synthetic cycle a');
  assert.equal(data.integrations.telegramConnected,true);
@@ -104,6 +106,8 @@ for(const owner of ['a','b'])test('atomic deletion preserves the remaining partn
  assert.equal(sql.prepare("SELECT active FROM mu_spaces WHERE id='pair'").get().active,0);
  assert.equal(sql.prepare('SELECT body FROM mu_records WHERE id=?').get('own-'+partner).body.includes('Sensitive note '+partner),true);
  assert.ok(sql.prepare('SELECT id FROM mu_records WHERE id=?').get('shared-'+partner));
+ assert.equal(sql.prepare("SELECT count(*) n FROM mu_records WHERE id=? AND kind='calendar_mark'").get('badge-'+owner).n,0);
+ assert.deepEqual(JSON.parse(sql.prepare("SELECT body FROM mu_records WHERE id=? AND kind='calendar_mark' AND owner_id=?").get('badge-'+partner,partner).body).en,'Badge '+partner);
  assert.equal(sql.prepare('SELECT created_by FROM mu_goal_sessions WHERE id=?').get('session-'+partner).created_by,partner);
  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(),[]);
  const login=await api.authRequest(new Request(origin+'/api/auth/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({email:owner+'@example.test',password})}),env);
