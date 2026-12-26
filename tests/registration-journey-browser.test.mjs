@@ -14,7 +14,7 @@ import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 const dir=mkdtempSync(tmpdir()+'/rooz-journey-');
 let browser,server;
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance']){
+ for(const name of ['cycle-processing','calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(dir+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -49,7 +49,7 @@ try{
    else if(path==='/onboard.js'||path==='/app.js')response=new Response(readFileSync(dir+path),{headers:{'Content-Type':'text/javascript'}});
    else if(path.startsWith('/api/auth/'))response=await authRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
    else if(path==='/api/onboarding')response=await onboardingRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
-   else if(path==='/api/calendar')response=await dataRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
+   else if(path==='/api/calendar'||path==='/api/partner/invite-preview')response=await dataRequest(new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?req:undefined,duplex:'half'}),env);
    else if(path==='/account'){response=accountPage(url.searchParams.get('mode')||'login')}
    else if(path==='/onboarding'){
     const user=await currentUser(cookie,env);response=!user?Response.redirect(origin+'/account?mode=login',302):!await needsOnboarding(env,user.id)?Response.redirect(origin+'/',302):new Response(html('onboard'),{headers:{'Content-Type':'text/html'}});
@@ -75,7 +75,7 @@ try{
  assert.equal(await page.locator('meta[name=viewport]').getAttribute('content'),'width=device-width,initial-scale=1,viewport-fit=cover');
  await page.locator('#signup-email').fill(email);await page.locator('#wizard-submit').click();await page.waitForFunction(()=>!document.querySelector('#code').closest('label').hidden||!!document.querySelector('#status').textContent);assert.equal(await page.locator('#code').isVisible(),true,await page.locator('#status').innerText());
  assert.match(mail.get(email),/^\d{6}$/);await page.locator('#code').fill(mail.get(email));await page.locator('#wizard-submit').click();await page.locator('#signup-name').waitFor({state:'visible'});
- await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');
+ await page.locator('#signup-name').fill('کاربر آزمایشی');await page.locator('#signup-birth').fill('2000-08-08');await page.locator('#signup-password').fill('A strong passphrase 123');await page.locator('#signup-confirm').fill('A strong passphrase 123');
  const signupResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/signup-complete');
  await page.locator('#wizard-submit').click();
  const cookieHeader=await (await signupResponse).headerValue('set-cookie');
@@ -95,5 +95,31 @@ try{
  await page.locator('#password').fill('A strong passphrase 123');await page.locator('#submit').click();await page.waitForURL(origin+'/');await page.locator('.getting-started').waitFor({state:'attached'});
  assert.equal(await page.locator('.getting-started').count(),1);
  console.log('PASS: browser registration code verification, secure session, root gate, onboarding resume/completion, dashboard, logout and login');
+ // Use a second synthetic account and generate a real invitation in the local fixture.
+ const inviter='inviter@example.test';
+ const request=(path,body,cookie='')=>new Request(origin+path,{method:'POST',headers:{'Content-Type':'application/json',origin,cookie},body:JSON.stringify(body)});
+ const signup=async(action,details={})=>{
+  const response=await authRequest(request('/api/auth/signup-'+action,{email:inviter,...details}),env);
+  assert.equal(response.status,200,'signup-'+action);
+  return response;
+ };
+ await signup('start');
+ const {ticket}=await (await signup('verify',{code:mail.get(inviter)})).json();
+ const inviterResponse=await signup('complete',{ticket,name:'همراه آزمایشی',password:'Another strong passphrase 123',confirmPassword:'Another strong passphrase 123',gender:'female',birthDate:'2000-08-08'});
+ const invite=await dataRequest(request('/api/calendar',{action:'invite'},inviterResponse.headers.get('set-cookie').split(';')[0]),env);
+ assert.equal(invite.status,200);
+ // Only use the fragment; all requests stay on the loopback server.
+ const invitePage=origin+'/account?mode=invite'+new URL((await invite.json()).url).hash;
+ const members=()=>sql.prepare("SELECT COUNT(*) n FROM mu_members WHERE kind='couple'").get().n;
+ for(const accept of [false,true]){
+  await page.goto(invitePage);
+  await page.locator('#subhead bdi').waitFor({timeout:8000});
+  assert.equal(await page.locator('#subhead bdi').innerText(),'همراه آزمایشی');
+  assert.equal(members(),0,'preview does not create a partnership');
+  await page.locator(accept?'#submit':'#invite-cancel').click();
+  await page.waitForURL(origin+'/',{timeout:8000});
+  assert.equal(members(),accept?2:0);
+ }
+ console.log('PASS: invitation identifies sender, cancellation leaves accounts single and explicit consent creates the pair');
  await context.close();
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}

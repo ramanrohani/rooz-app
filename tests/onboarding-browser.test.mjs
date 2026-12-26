@@ -22,8 +22,10 @@ try{
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/onboarding',route=>{
    const request=route.request();
-   if(request.method()==='GET')return route.fulfill({json:{state,revision,name:'آزمایشی',cycleEligible:false,cycleOptIn:false,appearance:null}});
+   if(request.method()==='GET')return route.fulfill({json:{ownerId:'fixture',state,revision,name:'آزمایشی',cycleEligible:width===390,cycleOptIn:false,appearance:null}});
+   assert.equal(request.headers()['x-rooz-account'],'fixture');
    const body=request.postDataJSON();
+   if(body.action==='complete'&&width===390)assert.deepEqual(body.processingConsent,{accepted:true,version:'cycle-v1'});
    if(body.action==='complete'&&failComplete){failComplete=false;return route.fulfill({status:503,json:{error:'ذخیره انجام نشد'}})}
    assert.equal(body.revision,revision);state=body.state;revision++;return route.fulfill({json:{ok:true,revision,next:body.action==='complete'?'/':undefined}});
   });
@@ -40,7 +42,15 @@ try{
   await page.getByRole('button',{name:/ادامه/}).click();await page.getByRole('heading',{name:/چه چیزهایی/}).waitFor();
   await page.reload();await page.getByRole('heading',{name:/چه چیزهایی/}).waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   await page.getByRole('button',{name:'EN'}).click();assert.equal(await page.locator('html').getAttribute('dir'),'ltr');await page.getByRole('heading',{name:/What matters most/}).waitFor();await shot('features');
-  assert.equal(await page.getByRole('button',{name:/Cycle Tracker/}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:/Cycle Tracker/}).isDisabled(),width!==390);
+  if(width===390){
+   await page.getByRole('button',{name:/Cycle Tracker/}).click();
+   const consent=page.getByRole('checkbox',{name:/I consent to Roozama processing/});
+   assert.equal(await consent.isChecked(),false);
+   await page.getByRole('button',{name:/Next/}).click();
+   await page.getByRole('alert').filter({hasText:'Give separate consent'}).waitFor();
+   await consent.check();await shot('cycle-consent');
+  }
   if(width===320)await page.getByRole('button',{name:/Skip this step/}).click();
   else{await page.getByRole('button',{name:/Reminders/}).click();await page.getByRole('button',{name:/Next/}).click()}
   await page.getByRole('heading',{name:/Your Roozama is ready/}).waitFor();await shot('complete');

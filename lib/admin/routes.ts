@@ -45,7 +45,7 @@ export async function adminRequest(request:Request,env:AdminEnv) {
   if (path==='/api/admin/feedback' || path.startsWith('/api/admin/feedback/')) {
    if (!can(actor.role,'feedback')) return await denied(request,env,actor,'feedback');
    const [, , , , id, action, attachment, extra]=path.split('/');
-   if (!id && request.method==='GET') return await listFeedback(env.DB,url);
+   if (!id && request.method==='GET') return await listFeedback(env.DB,actor,url);
    if (!reportIdPattern.test(id) || extra) return problem('not_found',404);
    if (request.method==='GET' && !action) return await feedbackDetail(env.DB,actor,id);
    if (request.method==='GET' && action==='attachments' && reportIdPattern.test(attachment)) {

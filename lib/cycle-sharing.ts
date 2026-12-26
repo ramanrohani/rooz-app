@@ -1,3 +1,4 @@
+import {activeCycleSql} from './cycle-processing';
 import {type MultiEnv} from './multiuser-auth';
 import {countdown,cycleMarks,cycleEstimate,cycleTimeline,type CycleLog,type CycleMilestone,type CyclePhase} from './period-cycle';
 import {today,key,add} from './calendar';
@@ -12,7 +13,7 @@ export async function share(env:MultiEnv,owner:string,enabled:boolean,space:stri
  if(!enabled){await env.DB.prepare("DELETE FROM mu_records WHERE id=? AND owner_id=? AND kind='cycle_consent'").bind(id,owner).run();return true}
  const result=await env.DB.prepare(`INSERT OR REPLACE INTO mu_records(id,space_id,owner_id,kind,body,updated)
  SELECT ?,solo.space_id,?,'cycle_consent',json_quote(pair.space_id),? FROM mu_members solo JOIN (${pairQuery}) pair
- WHERE solo.user_id=? AND solo.kind='solo' AND pair.space_id=?`).bind(id,owner,Date.now(),owner,owner,space).run();
+ WHERE solo.user_id=? AND solo.kind='solo' AND pair.space_id=? AND ${activeCycleSql('solo.user_id')}`).bind(id,owner,Date.now(),owner,owner,space).run();
  return !!result.meta.changes;
 }
 export async function partnerSummary(env:MultiEnv,viewer:string):Promise<PartnerCycleSummary|null>{
@@ -28,7 +29,7 @@ export async function partnerSummary(env:MultiEnv,viewer:string):Promise<Partner
  LEFT JOIN mu_period_cycles c ON c.user_id=m.user_id
  WHERE r.kind='cycle_consent' AND r.body=json_quote(m.space_id) AND m.space_id=(${pairQuery})
  AND EXISTS(SELECT 1 FROM mu_members viewer WHERE viewer.user_id=? AND viewer.space_id=m.space_id AND viewer.kind='couple')
- AND r.owner_id<>? AND COALESCE(settings.enabled,1)=1
+ AND r.owner_id<>? AND COALESCE(settings.enabled,1)=1 AND ${activeCycleSql('m.user_id')}
  ORDER BY c.start_date DESC LIMIT 8`).bind(viewer,viewer,viewer).all<CycleLog&{show_dots:number;cycle_length:number;period_length:number}>();
  const [first]=result.results;
  if(!first)return null;

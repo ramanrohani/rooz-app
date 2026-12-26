@@ -18,6 +18,8 @@ try{
   cookies[id]=sessionCookie+'='+token;
  }
  sql.exec("INSERT INTO mu_private_preferences(user_id,gender) VALUES('a','female'),('b','male'); INSERT INTO mu_cycle_settings VALUES('a',1,1,28,5); INSERT INTO mu_period_cycles(id,user_id,start_date,end_date,start_only,note,created_at) VALUES('observed','a','2026-11-20','',1,'private note',0)");
+ sql.exec("UPDATE mu_private_preferences SET period_tracker=1 WHERE user_id='a'");
+ sql.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES('cycle-processing:a','a','a','cycle_processing',?,0)").run(JSON.stringify({version:'cycle-v1',active:true,grantedAt:0}));
  const pair=id=>{sql.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'couple')").run(id);for(const user of ['a','b'])sql.prepare("INSERT INTO mu_members VALUES(?,?,'couple')").run(user,id)};
  const env={DB:db,APP_ENV:'staging',AUTH_MODE:'multiuser'};
  const request=(user,path,body)=>new Request('https://test.example'+path,{method:body?'POST':'GET',headers:{Cookie:cookies[user],Origin:'https://test.example','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});

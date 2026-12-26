@@ -1,4 +1,4 @@
-import { activeActor, activeActorArgs, audit, can, json, problem, requireConfirmation, type Actor } from './auth';
+import { activeActor, activeActorArgs, audit, auditListRead, can, json, problem, requireConfirmation, type Actor } from './auth';
 
 const PAGE_SIZE=25;
 const userSorts={
@@ -68,6 +68,7 @@ export async function listUsers(db:D1Database,actor:Actor,url:URL) {
   ORDER BY ${sort} ${order},u.id ${order} LIMIT ${PAGE_SIZE+1}`)
   .bind(...values).all<{id:string;sort_value:string|number}>();
  const visible=results.slice(0,PAGE_SIZE);
+ await auditListRead(db,actor,emailAllowed?'user_identity_list':'user_directory_list',visible.length);
  const last=visible.at(-1);
  return json({items:visible.map(({sort_value,...item})=>item),next:results.length>PAGE_SIZE&&last?
   Buffer.from(JSON.stringify([last.sort_value,last.id])).toString('base64url'):null});

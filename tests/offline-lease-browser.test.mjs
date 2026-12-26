@@ -94,6 +94,35 @@ try{
  })),{sync:false,async:true});
  assert.deepEqual(await open(right,'b','B unsent'),['B unsent']);
  assert.equal(await valid(left),false,'A must not remain attached after sign-in to B');
+ assert.deepEqual(await left.evaluate(async()=>{
+  let uncertain=0;const valid=await window.fixture.connection.validateView(()=>uncertain++);
+  return {valid,uncertain};
+ }),{valid:false,uncertain:0},'A confirmed replacement is not transient and never gets a retry');
+ // Test the real view-validation method on a real wrapper. Only its source
+ // for the first native cookie reading is faulted, never the envelope/key.
+ const modes=await right.evaluate(async()=>{
+  const native=window.cookieStore,conn=window.fixture.connection;
+  async function run(mode){
+   let reads=0,uncertain=0,checkedWhileQuarantined=false;
+   Object.defineProperty(window,'cookieStore',{configurable:true,value:{async get(name){
+    reads++;if(reads>1&&uncertain===1)checkedWhileQuarantined=true;
+    if(mode==='missing')return null;
+    if(mode==='other')return {value:'c'.repeat(64)};
+    if(mode==='invalid')return {value:'bad'};
+    if(mode==='always'||reads===1)throw new DOMException('synthetic native failure','UnknownError');
+    if(mode==='replace-during-retry')return {value:'c'.repeat(64)};
+    return native.get(name);
+   }}});
+   try{const valid=await conn.validateView(()=>{uncertain++});return {valid,reads,uncertain,checkedWhileQuarantined}}
+   finally{Object.defineProperty(window,'cookieStore',{configurable:true,value:native})}
+  }
+  const result={};
+  for(const mode of ['recover','always','missing','other','invalid','replace-during-retry'])result[mode]=await run(mode);
+  return result;
+ });
+ assert.deepEqual(modes.recover,{valid:true,reads:3,uncertain:1,checkedWhileQuarantined:true},'Recovery needs a fresh matching cookie, wrapper, then cookie again');
+ for(const mode of ['always','invalid','replace-during-retry'])assert.deepEqual(modes[mode],{valid:false,reads:2,uncertain:1,checkedWhileQuarantined:true},mode+' stays denied');
+ for(const mode of ['missing','other'])assert.deepEqual(modes[mode],{valid:false,reads:1,uncertain:0,checkedWhileQuarantined:false},mode+' denies immediately');
  // A late local expiration callback now observes B's replacement cookie and
  // wrapper. It may close A, but must not erase the active B attachment.
  await revoke(left);
@@ -113,6 +142,7 @@ try{
  await right.evaluate(()=>window.restoreFixtureCookieReader());
  assert.equal((await context.cookies(origin)).some(cookie=>cookie.name==='__Host-rooz_local'),true,'Uncertain cookie identity must not be blindly expired');
  assert.equal(await valid(right),false,'The exact wrapper must still be revoked when reading the cookie fails');
+ assert.equal(await right.evaluate(()=>window.fixture.connection.validateView(()=>{throw Error('Missing wrapper is not indeterminate')})),false,'No viewport retry can revive the revoked wrapper');
  assert.equal(await right.evaluate(async()=>!!await (await import('/fixture.mjs')).connect()),false,'The recovered reader must not reopen an expired vault');
  assert.equal(await login(right,'bAgain'),204);
  assert.deepEqual(await open(right,'b'),['B unsent']);

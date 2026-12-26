@@ -26,13 +26,19 @@ try{
  }
  const windowsSSL='C:/Program Files/Git/usr/bin/openssl.exe';
  execFileSync(existsSync(windowsSSL)?windowsSSL:'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe'});
- let account='a',drop=true,disconnected=false;
+ let account='a',drop=true,disconnected=false,holdBoardUplink=false;
+ const heldBoardReads=new Set();
  const posts=[];
  let holdDeniedRead,expiredCalendarReads=0;
  const files=['/sw.js','/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css','/offline.html','/icons/icon-192.png','/icons/icon-512.png'];
  server=createServer({key:readFileSync(dir+'/key.pem'),cert:readFileSync(dir+'/cert.pem')},async(req,res)=>{
   const url=new URL(req.url,origin);
-  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){res.destroy();return}
+  if(disconnected&&(url.pathname==='/'||url.pathname.startsWith('/api/'))){
+   if(holdBoardUplink&&url.pathname==='/api/calendar'&&req.method==='GET'){
+    heldBoardReads.add(res);res.once('close',()=>heldBoardReads.delete(res));return;
+   }
+   res.destroy();return;
+  }
   res.setHeader('Cache-Control','private, no-store');
   if(url.pathname==='/account'){
    const login=api.localCookie(new Response(null,{headers:{'Set-Cookie':'fixture=; Path=/; Secure; Max-Age=0'}}));
@@ -218,11 +224,31 @@ try{
   await tab.getByRole('button',{name:pending}).waitFor({state:'hidden'});
  }
  await second.close();
+ const boardFault=process.env.ROOZ_TEST_OFFLINE_BOARD_UPLINK==='1';
+ if(boardFault){
+  if(!isWebkit)throw Error('This test exercises the WebKit online-reported, unusable uplink');
+  holdBoardUplink=true;
+  await page.evaluate(()=>{
+   const native=window.cookieStore;let armed=false;
+   if(!native?.get)throw Error('Native Cookie Store required');
+   addEventListener('offline',()=>{armed=true},{capture:true,once:true});
+   Object.defineProperty(window,'cookieStore',{configurable:true,value:{get(name){
+    if(armed&&name==='__Host-rooz_local'){armed=false;sessionStorage.setItem('rooz-board-view-proof','consumed');return Promise.reject(new DOMException('One synthetic native read failure','UnknownError'))}
+    return native.get(name);
+   }}});
+  });
+ }
  await offline(true);
  await page.getByRole('button',{name:/آفلاین/}).waitFor();
  await page.getByRole('button',{name:'انجام نشده',exact:true}).click();
  await page.getByRole('button',{name:'انجام شد',exact:true}).waitFor();
  await page.getByRole('button',{name:pending}).waitFor();
+ if(boardFault){
+  await waitFor(()=>heldBoardReads.size>0);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('rooz-board-view-proof')),'consumed');
+  // The real offline toggle succeeded before any network response was released.
+  holdBoardUplink=false;for(const response of heldBoardReads)response.destroy();
+ }
  const sent=posts.length;
  const expiryFault=process.env.ROOZ_TEST_COOKIESTORE_DENY_FAULT==='1';
  let releaseDenial,denialEntered;

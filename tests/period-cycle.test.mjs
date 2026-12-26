@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 const temp=mkdtempSync(tmpdir()+'/rooz-cycle-');
 try{
- for(const name of ['calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
+ for(const name of ['cycle-processing','calendar','features','multiuser-auth','multiuser-data','notifications','campaigns','event-reminders','onboarding','appearance','period-cycle','cycle-sharing','multiuser-cycle','cycle-reminders']){
   const source=readFileSync('lib/'+name+'.ts','utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");
   writeFileSync(temp+'/'+name+'.mjs',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
  }
@@ -79,7 +79,7 @@ try{
  assert.equal((await post(cookies[0],{action:'settings',...settings},'https://evil.test')).status,403);
  assert.equal((await post(cookies[0],{action:'settings',...settings})).status,403);
  for(const cookie of cookies)assert.equal((await post(cookie,{action:'gender',gender:'female'})).status,200);
- for(const cookie of cookies)assert.equal((await onboardingRequest(request(cookie,{action:'cycle',revision:0,enabled:true}),env)).status,200);
+ for(const cookie of cookies)assert.equal((await onboardingRequest(request(cookie,{action:'cycle',revision:0,enabled:true,processingConsent:{accepted:true,version:'cycle-v1'}}),env)).status,200);
  assert.equal((await post(cookies[0],{action:'settings',...settings})).status,200);
  assert.equal((await post(cookies[0],{action:'save',...log,id:undefined,start_date:'2026-03-01',end_date:''})).status,200);
  const open=(await get(cookies[0])).logs[0];

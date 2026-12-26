@@ -103,6 +103,23 @@ export async function readAnalytics(db:D1Database,from:number,to:number) {
  };
 }
 
+// Retention is independent of console sign-in. Older schemas have no operations data.
+// Re-check the stored maintenance flag: regular panel flags default off without admin credentials.
+export async function runOperationsRetention(env:AdminEnv,scheduledTime:number) {
+ if (env.APP_ENV!=='staging'||env.AUTH_MODE!=='multiuser'||env.MAINTENANCE_MODE==='true'||
+     Math.floor(scheduledTime/60000)%5!==0) return;
+ const db=env.DB;
+ const schema=await db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN
+  ('ops_activity','ops_analytics_daily','ops_registrations','ops_health_daily','ops_audit',
+   'ops_sessions','ops_limits','ops_user_state','ops_flags')`).first<{n:number}>();
+ if (schema?.n===0) return;
+ if (schema?.n!==9) throw new Error('Incomplete operations schema');
+ const maintenance=await db.prepare(`SELECT enabled FROM ops_flags
+  WHERE name='maintenance' AND scope IN ('staging','global') ORDER BY scope='staging' DESC LIMIT 1`).first<{enabled:number}>();
+ if (maintenance?.enabled===1) return;
+ await purgeOperations(db);
+}
+
 export async function purgeOperations(db:D1Database,now=Date.now()) {
  const day=Math.floor(now/dayMs);
  const bounded=(table:string,field:string,value:number)=>db.prepare(
@@ -112,7 +129,8 @@ export async function purgeOperations(db:D1Database,now=Date.now()) {
   bounded('ops_analytics_daily','day',day-119),
   bounded('ops_registrations','day',day-364),
   bounded('ops_health_daily','day',day-89),
-  bounded('ops_audit','happened_at',now-365*dayMs),
+  // The D1 audit-retention trigger compares timestamps at whole-second precision.
+  bounded('ops_audit','happened_at',Math.floor(now/1000)*1000-365*dayMs),
   bounded('ops_sessions','expires_at',now),
   bounded('ops_limits','expires_at',now),
   db.prepare(`UPDATE ops_user_state SET last_active_at=NULL WHERE user_id IN

@@ -82,6 +82,17 @@ export async function readBody(req:Request,maxBytes=20000){
  const bytes=await readBodyBytes(req,maxBytes);
  try{return JSON.parse(new TextDecoder().decode(bytes))}catch{throw new RangeError('JSON نامعتبر است.')}
 }
+// Compare calendar days, not milliseconds. A Feb 29 birthday rolls to
+// March 1 in a non-leap year. This is an age declaration, not identity proof.
+export function isAdultAtSignup(birth:unknown,now=new Date()){
+ if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||birth<'1900-01-01')return false;
+ const parsed=new Date(birth+'T00:00:00Z');
+ if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==birth)return false;
+ const fields=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(({type,value})=>[type,value]));
+ const cutoff=String(Number(fields.year)-18)+'-'+fields.month+'-'+fields.day;
+ return birth<=cutoff;
+}
+
 export async function authRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
  const url=new URL(req.url),action=url.pathname.split('/').pop();
  if(action==='status'){
@@ -135,6 +146,8 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   else await work;
  };
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
+ // Gate both creation paths before consuming the verification ticket or sending mail.
+ if((action==='signup-complete'||action==='register')&&!isAdultAtSignup(body.birthDate))return reply({error:'تاریخ تولد میلادی معتبر وارد کن. برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.'},400);
  if(action==='signup-start'||action==='signup-resend'){
   if(!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
   const mailKey=accountMailKey(env);
@@ -165,8 +178,6 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   if(body.password!==body.confirmPassword)return reply({error:'تکرار رمز عبور یکسان نیست.'},400);
   const gender=body.gender===undefined||body.gender===''?null:body.gender;
   if(gender!==null&&!['female','male','other','undisclosed'].includes(gender))return reply({error:'گزینه جنسیت نامعتبر است.'},400);
-  const birth=body.birthDate===undefined||body.birthDate===''?null:body.birthDate;
-  if(birth!==null){const date=new Date(birth+'T00:00:00Z');if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==birth||date.getTime()>Date.now()||date.getUTCFullYear()<1900)return reply({error:'تاریخ تولد معتبر نیست.'},400)}
   if(body.periodTracker!==undefined&&typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
   const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password),session=randomToken();
   try{
@@ -175,7 +186,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
     env.DB.prepare('INSERT INTO mu_users(id,email,name,password,verified) SELECT ?,?,?,?,1 WHERE changes()=1').bind(id,email,body.name.trim(),password),
     env.DB.prepare("INSERT INTO mu_spaces(id,kind) SELECT ?,'solo' WHERE changes()=1").bind(space),
     env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT ?,?,'solo' WHERE changes()=1").bind(id,space),
-    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,birth_date,period_tracker) SELECT ?,?,?,0 WHERE changes()=1').bind(id,gender,birth),
+    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,period_tracker) SELECT ?,?,0 WHERE changes()=1').bind(id,gender),
     env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) SELECT ?,?,? WHERE changes()=1').bind(await digest(session),id,now+7*86400000),
     env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,'onboarding',?,? WHERE changes()=1").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),now)
    ]);

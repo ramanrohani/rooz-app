@@ -97,6 +97,16 @@ export class LocalCalendar{
   this.set({sessionExpired:true});
   if(lease)await this.io.forgetDevice(lease);
  }
+ // Rehydrate only an already attached personal vault after the document
+ // quarantined an indeterminate native read. Do not attach another device,
+ // authorize the partner, replay, or wait on the network.
+ async restoreVerifiedPersonal(connection:Connection){
+  const generation=this.generation;
+  const same=()=>this.attached(connection)&&!this.restoreFenced&&this.generation===generation&&!this.live;
+  if(!same())return false;
+  try{return await this.publish(connection,await connection.transaction(),same)}
+  catch{return false}
+ }
  async restore(){
   this.hidePartner();
   if(this.restoreFenced)return;

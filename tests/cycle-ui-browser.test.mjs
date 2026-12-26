@@ -90,6 +90,7 @@ try{
     const status=(text)=>page.getByRole('status').filter({hasText:text});
     await status('برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.').waitFor();
     assert.equal(await status('هنوز پارتنری متصل نیست.').count(),0,'failed refresh must not show an unverified relationship status');
+    assert.equal(await page.locator('.couple-settings').count(),0,'offline partner controls stay hidden');
     assert.equal(await page.getByRole('button',{name:'قطع ارتباط',exact:true}).count(),0,'relationship controls are unavailable offline');
     assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');
     assert.equal(await page.locator('.partner-cycle-card').count(),0,'partner cycle remains hidden after failed refresh');

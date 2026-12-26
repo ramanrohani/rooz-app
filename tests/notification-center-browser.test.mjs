@@ -50,8 +50,22 @@ test('notification history, settings, and permission require explicit user actio
    const screenshots=process.env.ROOZ_NOTIFICATION_SCREENSHOTS;
    if(screenshots&&!wk){mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+(en?'desktop-en':'mobile-fa')+'.png',animations:'disabled'})}
    await panel.getByRole('button',{name:en?'Notification settings':'تنظیمات اعلان‌ها'}).click();
+   assert.equal(await panel.getByRole('checkbox',{name:en?'In-app notifications':'اعلان در برنامه'}).count(),0);
+   assert.equal(await panel.getByRole('checkbox',{name:en?'Telegram reminders':'یادآوری‌های تلگرام'}).isChecked(),true);
    assert.equal(await page.evaluate(()=>window.permissionCalls),0);
-   await panel.getByRole('button',{name:en?'Enable on this device':'فعال‌سازی روی این دستگاه'}).click({timeout:4000}).catch(async error=>{throw Error(await panel.innerText(),{cause:error})});
+   const enable=panel.getByRole('button',{name:en?'Enable on this device':'فعال‌سازی روی این دستگاه'});
+   const button=await enable.elementHandle({timeout:4000});
+   try{
+    // In a tall settings sheet this control starts below the visible portion
+    // of the dialog. Scroll like a user, then insist that a real click lands.
+    const delta=await button.evaluate(el=>{const b=el.getBoundingClientRect(),d=el.closest('dialog').getBoundingClientRect();return b.top<d.top||b.bottom>d.bottom?(b.top+b.bottom-d.top-d.bottom)/2:0});
+    if(delta){await panel.hover();await page.mouse.wheel(0,Math.round(delta))}
+    const ready=await page.waitForFunction(el=>{
+     const b=el.getBoundingClientRect(),d=el.closest('dialog').getBoundingClientRect();
+     return b.top>=d.top&&b.bottom<=d.bottom&&el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+    },button,{timeout:4000});await ready.dispose();
+   }finally{await button.dispose()}
+   await enable.click({timeout:4000}).catch(async error=>{throw Error(await panel.innerText(),{cause:error})});
    await panel.getByText(en?'Notification permission was declined.':'مجوز اعلان داده نشد.').waitFor();
    assert.equal(await page.evaluate(()=>window.permissionCalls),1);
    await panel.getByRole('button',{name:en?'Back to notifications':'بازگشت به اعلان‌ها'}).click();
