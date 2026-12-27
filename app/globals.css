@@ -239,7 +239,7 @@ input::-webkit-date-and-time-value{min-width:0;text-align:center}input::-webkit-
 .list-heading>.muted-label{align-self:flex-start}
 @media(max-width:767px){
  .topbar:not(.has-mobile-settings){display:none}
- .topbar.has-mobile-settings{height:auto;min-height:calc(52px + env(safe-area-inset-top,0px));gap:8px}
+ .topbar.has-mobile-settings{height:auto;min-height:calc(52px + env(safe-area-inset-top,0px));gap:8px;flex-wrap:wrap}
  .has-mobile-settings .top-actions{gap:4px;flex-shrink:0}
  .has-mobile-settings .top-actions>.header-settings{width:auto;gap:5px;padding-inline:6px}
  .has-mobile-settings .header-settings-label{display:inline;font-size:12px;color:var(--ink)}
@@ -397,8 +397,10 @@ select,:root[data-theme] select,label select,.feature-card select,dialog label s
  .toast,.goal-toast{bottom:calc(96px + env(safe-area-inset-bottom))}
 }
 @media(max-width:360px){
- .top-actions{gap:2px}
- .top-actions .icon-button{min-width:38px;width:38px;min-height:44px;height:44px}
+ .has-mobile-settings .top-actions{gap:2px}
+ .has-mobile-settings .header-settings-label{display:none}
+ .has-mobile-settings .top-actions>.header-settings{width:44px}
+ .mobile-brand{gap:5px}
  .mobile-brand strong{font-size:20px}
  .together-tag{padding-right:6px;font-size:9px}
  .bottom-nav>button{font-size:8px;padding:4px 1px}
