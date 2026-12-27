@@ -73,7 +73,19 @@ try{
      const after=await page.locator('.bottom-nav').boundingBox();
      assert.ok(before&&after&&Math.abs(before.y-after.y)<=1,'bottom nav stays anchored');
     }else await target.click();
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`overflow ${width} ${label}`);
+    const overflow=await page.evaluate(()=>{
+     const {scrollWidth}=document.documentElement;
+     if(scrollWidth<=innerWidth+1)return null;
+     const elements=[...document.querySelectorAll('body *')].filter(el=>{
+      const {left,right}=el.getBoundingClientRect();
+      return left< -1||right>innerWidth+1;
+     }).slice(0,12).map(el=>{
+      const {left,right}=el.getBoundingClientRect();
+      return [el.localName,el.getAttribute('class'),Math.round(left),Math.round(right)];
+     });
+     return {scrollWidth,innerWidth,elements};
+    });
+    assert.equal(overflow,null,`overflow ${width} ${couple?'couple':'solo'} ${label}: ${JSON.stringify(overflow)}`);
     if(!active&&label!=='تنظیمات')assert.ok(!/پارتنر|دونفره|همدیگر|هردومون|کارهای مشترک|کنار هم/.test(await page.locator('main').innerText()),`solo copy ${label}`);
     checks++;
    }
