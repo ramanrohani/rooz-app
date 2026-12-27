@@ -1,0 +1,17 @@
+name: Set up Rooz
+description: Install the locked dependencies with the project's Node.js version
+inputs:
+  ignore-scripts:
+    description: Disable dependency lifecycle scripts for staging
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .node-version
+        cache: npm
+    - shell: bash
+      run: npm ci --no-audit --no-fund --prefer-offline
+      env:
+        npm_config_ignore_scripts: ${{ inputs.ignore-scripts }}

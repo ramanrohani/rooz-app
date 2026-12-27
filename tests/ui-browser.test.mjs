@@ -8,6 +8,7 @@ import {captureBrowserCoverage,coverageBundlePath} from './helpers/coverage.mjs'
 import {createRequire} from 'node:module';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
+const screenshots=process.env.ROOZ_SCREENSHOT_DIR||dir;
 const coveredBundle=coverageBundlePath('calendar-browser.js');
 const bundle=coveredBundle||dir+'/app.js';
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:bundle,sourcemap:coveredBundle?'inline':false});
@@ -29,7 +30,7 @@ try{
    await page.goto(origin);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
-   if(couple&&width===390){mkdirSync('docs/ui-ux-stabilization-screenshots',{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/my-day-390.png',fullPage:true});}
+   if(couple&&width===390){mkdirSync(screenshots,{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:screenshots+'/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:screenshots+'/my-day-390.png',fullPage:true});}
    if(couple&&width===390){
     await page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
     const title=page.locator('.personal-pane input').first();

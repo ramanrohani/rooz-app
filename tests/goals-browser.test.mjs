@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {build} from 'esbuild';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-goals-ui-');
-const screenshots='docs/ui-ux-stabilization-screenshots';mkdirSync(screenshots,{recursive:true});
+const screenshots=process.env.ROOZ_SCREENSHOT_DIR||dir;mkdirSync(screenshots,{recursive:true});
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import Goals from './app/goals';createRoot(document.getElementById('root')).render(<Goals me='a' couple={null} hasPartner={false}/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:dir+'/app.js'});
 const css=readFileSync('app/globals.css','utf8').replace(/^@import[^\n]*\n/m,'');
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(dir+'/app.js'))}else res.end('<html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script src="/app.js"></script></html>')});

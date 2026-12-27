@@ -42,6 +42,7 @@ test('account settings, export, and tracked deletion across browser widths and t
    const errors=[];
    page.on('pageerror',error=>errors.push(error.message));
    let deletes=0,statusReads=0,exports=0;
+   const collectCoverage=await captureBrowserCoverage(page,origin+'/settings.js',bundle);
    await page.route('**/api/account/**',async route=>{
     const body=route.request().postDataJSON();
     const path=new URL(route.request().url()).pathname;
@@ -55,13 +56,14 @@ test('account settings, export, and tracked deletion across browser widths and t
      assert.equal(body.confirmation,'حذف حساب');
      assert.equal(body.password,'synthetic-password');
      assert.match(body.receipt,/^[a-f0-9]{64}$/);
+     // The successful response navigates away and discards the settings script in V8.
+     await collectCoverage();
      return route.fulfill({status:202,json:{state:'pending',receipt:body.receipt}});
     }
     statusReads++;
     assert.match(body.receipt,/^[a-f0-9]{64}$/);
     return route.fulfill({json:{state:statusReads===1?'pending':'manual_revoke'}});
    });
-   const collectCoverage=await captureBrowserCoverage(page,origin+'/settings.js',bundle);
    await page.goto(origin);
    const card=page.getByRole('region',{name:'مدیریت حساب و اطلاعات'});
    await card.waitFor();
@@ -100,7 +102,6 @@ test('account settings, export, and tracked deletion across browser widths and t
    await page.getByText('حذف روزاما کامل شد. لغو دسترسی در Google تأیید نشد. از پیوند زیر آن را بررسی کن.').waitFor();
    assert.equal(deletes,1);
    assert.deepEqual(errors,[]);
-   await collectCoverage();
    await page.close();
   }
   console.log('PASS: account settings in RTL, all themes and modes at four widths, password feedback, JSON download, confirmation and deletion receipt');

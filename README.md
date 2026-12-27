@@ -40,20 +40,17 @@ This branch targets only the existing `rooz-staging` Worker and its independent 
 
 Staging build retry: use the explicit `deployment/wrangler.staging.json` deployment configuration. Application source is unchanged by this documentation-only retry.
 
-## Reproducible PR #2 checks
-
 ## Continuous integration and delivery
 
-GitHub Actions runs the following checks on pull requests and pushes to the protected
-branches:
+On pull requests and configured branch pushes, Verify Rooz starts type checking,
+lint, unit/integration tests, npm audit, a production build, Chromium, and WebKit
+in parallel. The `verify` status requires all seven checks to pass. Each browser
+uploads its own screenshots. CodeQL runs independently. SonarCloud overlaps type
+checking and lint with browser installation, then collects LCOV before scanning.
 
-- TypeScript type checking, the repository lint policy, unit/integration tests, and a
-  production build.
-- Chromium and WebKit browser tests on Node.js 22 under Ubuntu.
-- CodeQL code-quality and security analysis as the final gate after all verification
-  steps.
-- SonarCloud analysis after the same structural checks.
-- A Cloudflare Workers staging deployment only after a successful push to `main`.
+Both CI and the manual staging workflow scan Git history for secrets, smoke-test
+the built Worker and run a Wrangler dry run. Publishing is opt-in and requires
+successful CI and SonarCloud runs on the exact `feature/multiuser-staging` revision.
 
 Repository configuration required for the hosted workflows:
 
@@ -68,7 +65,7 @@ Repository configuration required for the hosted workflows:
 Dependabot checks npm packages and GitHub Actions weekly. Minor and patch updates are
 grouped by dependency type, while major updates remain isolated for review.
 
-Use Node 22.22.0 (the CI version) or a newer supported Node release. Start from a clean clone of `fix/telegram-at-most-once`:
+Use the Node version in `.node-version` and run the following commands from a clean checkout.
 
 ```sh
 npm ci --no-audit --no-fund
@@ -76,13 +73,21 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
-npx playwright install --with-deps chromium webkit
+npm audit --audit-level=high
+npx --no-install playwright install --with-deps chromium webkit
 npm run test:browser
 npm run test:browser:webkit
 ```
 
+Node runs up to four unit test files or two browser/coverage files at a time,
+bounded by available CPUs. Set `ROOZ_TEST_CONCURRENCY=1` for serial debugging.
+Set `ROOZ_SCREENSHOT_DIR` to keep screenshots after a run. Use a different
+directory for each browser when running both commands concurrently. The
+registration test uses OpenSSL (also available with Git for Windows) to create
+a temporary localhost certificate for the secure session cookie.
+
 `esbuild` and `playwright` are exact, direct development dependencies in the lockfile. Browser tests bundle the real React components, use synthetic API responses and run locally; Telegram tests use in-memory SQLite and mocked transport. No credentials, deployed database, real message or migration is required. `CHROMIUM_PATH` can select an installed Chromium browser; `PLAYWRIGHT_BROWSERS_PATH` can select a writable browser cache. WebKit mobile emulation does not replace a physical iPhone Safari smoke test.
 
-`npm run lint` rejects new errors above the explicit per-file/rule allowances in `eslint-baseline.json`, taken from PR #2 commit `ccc9199` (189 existing errors). It does not claim the inherited source is lint-clean. `npm run lint:strict` displays all existing debt. The unrelated nested `rooz-app/` checkout and generated files are excluded from checks. CI runs the commands above without secrets and has read-only repository permissions; it does not deploy.
+`npm run lint` rejects new errors above the explicit per-file/rule allowances in `eslint-baseline.json`, originally taken from PR #2 commit `ccc9199` and reduced from 189 to 178 allowances. It does not claim the inherited source is lint-clean. `npm run lint:strict` displays all existing debt. The unrelated nested `rooz-app/` checkout and generated files are excluded from checks. The shared verification jobs have read-only repository permissions and receive no deployment credentials.
 
 Reminder delivery is at-most-once dispatch: event/task, snooze, daily-summary, anniversary and cycle paths claim an occurrence before transport. An ambiguous response or a crash after the claim is never automatically resent, so a reminder can be lost. Existing delivery rows remain valid fences; dispatch fences are retained rather than aged out. No database schema migration is introduced. Cycle sharing defaults off and explicit grants are bound to the current pair; disconnect revokes server access in the existing transaction. Open partner views refresh every 10 seconds and clear on revocation/error; the disconnecting client clears immediately after acknowledgement.
