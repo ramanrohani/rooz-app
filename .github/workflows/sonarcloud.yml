@@ -2,7 +2,8 @@ name: SonarCloud
 
 on:
   push:
-    branches: [main, master, feature/multiuser-staging, 'fix/**', 'codex/**', '!codex/issue-27-staging-release']
+    # Short-lived branches use PR analysis. Their pushes collect LCOV in Verify Rooz.
+    branches: [main, master, feature/multiuser-staging]
   pull_request:
     types: [opened, synchronize, reopened]
 

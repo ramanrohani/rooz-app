@@ -44,9 +44,11 @@ Staging build retry: use the explicit `deployment/wrangler.staging.json` deploym
 
 On pull requests and configured branch pushes, Verify Rooz starts type checking,
 lint, unit/integration tests, npm audit, a production build, Chromium, and WebKit
-in parallel. The `verify` status requires all seven checks to pass. Each browser
-uploads its own screenshots. CodeQL runs independently. SonarCloud overlaps type
-checking and lint with browser installation, then collects LCOV before scanning.
+in parallel. Each browser uploads its own screenshots. On `fix/**` and `codex/**`
+pushes, Verify Rooz also runs the coverage suite and saves the LCOV artifact.
+The `verify` status requires all applicable checks to pass. CodeQL runs independently.
+SonarCloud collects coverage and enforces the quality gate on same-repository pull
+requests and pushes to `feature/multiuser-staging`, `main` and `master`.
 
 Both CI and the manual staging workflow scan Git history for secrets, smoke-test
 the built Worker and run a Wrangler dry run. Publishing is opt-in and requires
