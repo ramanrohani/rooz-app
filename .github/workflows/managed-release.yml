@@ -110,7 +110,7 @@ jobs:
           RECORD_DIGEST: ${{ needs.prepare-staging.outputs.digest }}
           OPERATION: ${{ needs.policy.outputs.action }}
         run: node deployment/release/control.mjs apply staging "$OPERATION"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with: { name: 'staging-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
   apply-production:
@@ -147,7 +147,7 @@ jobs:
           RECORD_DIGEST: ${{ steps.prepare.outputs.record_digest }}
           OPERATION: ${{ needs.policy.outputs.action }}
         run: node deployment/release/control.mjs apply production "$OPERATION"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with: { name: 'production-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
 
@@ -175,5 +175,5 @@ jobs:
           with open(os.environ['RUNNER_TEMP']+'/release-outcome.json','w') as out: out.write(safe+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out: out.write('### Release gates\n```json\n'+safe+'\n```\n')
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: 'release-outcome-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-outcome.json', if-no-files-found: error, retention-days: 14 }
