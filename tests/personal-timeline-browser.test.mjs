@@ -63,8 +63,9 @@ test('personal calendar timeline proportions, mobile quick-add and keyboard acce
     await all.tap();
     await page.getByRole('button',{name:'هدف جدید',exact:true}).waitFor();
     await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).tap();
-    const add=page.locator('.bottom-nav').getByRole('button',{name:'رویداد جدید',exact:true});
-    assert.ok((await add.boundingBox()).height>=44);
+    const add=page.locator('button.fab').and(page.getByRole('button',{name:'رویداد جدید',exact:true}));
+    const geometry=await add.evaluate(el=>{const r=el.getBoundingClientRect(),nav=document.querySelector('.bottom-nav').getBoundingClientRect();return {outside:!el.closest('.bottom-nav'),width:r.width,height:r.height,left:r.left,right:r.right,bottom:r.bottom,navTop:nav.top,hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}});
+    assert.ok(geometry.outside&&geometry.width>=44&&geometry.height>=44&&geometry.left>=0&&geometry.right<=width&&geometry.bottom<=geometry.navTop-12&&geometry.hit,'floating quick-add is reachable above the navigation: '+JSON.stringify(geometry));
     await add.tap();
     await page.getByRole('dialog').filter({has:page.getByLabel('عنوان رویداد')}).waitFor();
     await page.keyboard.press('Escape');

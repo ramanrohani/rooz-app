@@ -1,6 +1,7 @@
 import {randomInt,scrypt as nodeScrypt,timingSafeEqual} from 'node:crypto';
 import type {DeletionLedgerStore} from './account-deletion-ledger';
-export type MultiEnv={CAMPAIGNS_ENABLED?:string;CAMPAIGN_TELEGRAM_ENABLED?:string;CAMPAIGN_TEST_USER_ID?:string;WEB_PUSH_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUSH_ENCRYPTION_KEY?:string;NOTIFICATIONS_ENABLED?:string;DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;ACCOUNT_DELETION_DEDICATED_CRON?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;ADMIN_TOTP_KEY?:string;OPS_TELEGRAM_ALLOWED?:(chatId:string)=>Promise<boolean>;OPS_MAIL_RESULT?:(success:boolean,startedAt:number)=>void;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
+import {stagingIntegrationMode,type StagingIntegrationModeEnv} from './staging-integration-mode';
+export type MultiEnv=StagingIntegrationModeEnv & {STAGING_AUTH_BOOTSTRAP_GUARD?:(action:string)=>Promise<boolean>;CAMPAIGNS_ENABLED?:string;CAMPAIGN_TELEGRAM_ENABLED?:string;CAMPAIGN_TEST_USER_ID?:string;WEB_PUSH_ENABLED?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;PUSH_ENCRYPTION_KEY?:string;NOTIFICATIONS_ENABLED?:string;DB:D1Database;AUTH_MODE?:string;APP_ENV?:string;APP_ORIGIN?:string;ROOZ_RELEASE_SHA?:string;RESEND_API_KEY?:string;MAIL_API_KEY?:string;MAIL_FROM?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_WEBHOOK_SECRET?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;GOOGLE_TOKEN_ENCRYPTION_KEY?:string;ACCOUNT_DELETION_ENABLED?:string;ACCOUNT_DELETION_DEDICATED_CRON?:string;MAINTENANCE_MODE?:string;DELETION_LEDGER_DB?:D1Database;DELETION_CHECKPOINT_DB?:D1Database;DELETION_ACCESS_GUARD?:(userId:string)=>Promise<boolean>;DELETION_LEDGER_STORE?:DeletionLedgerStore;DELETION_LEDGER_ENCRYPTION_KEY?:string;DELETION_LEDGER_DATA_KEYS?:string;ADMIN_TOTP_KEY?:string;OPS_TELEGRAM_ALLOWED?:(chatId:string)=>Promise<boolean>;OPS_MAIL_RESULT?:(success:boolean,startedAt:number)=>void;FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?:string;GITHUB_FEEDBACK_TOKEN?:string;GITHUB_FEEDBACK_REPO?:string};
 export const sessionCookie='__Host-rooz_staging';
 const sessionHeader=(token:string)=>sessionCookie+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800';
 export function appOrigin(env:MultiEnv){
@@ -82,6 +83,17 @@ export async function readBody(req:Request,maxBytes=20000){
  const bytes=await readBodyBytes(req,maxBytes);
  try{return JSON.parse(new TextDecoder().decode(bytes))}catch{throw new RangeError('JSON نامعتبر است.')}
 }
+// Compare calendar days, not milliseconds. A Feb 29 birthday rolls to
+// March 1 in a non-leap year. This is an age declaration, not identity proof.
+export function isAdultAtSignup(birth:unknown,now=new Date()){
+ if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||birth<'1900-01-01')return false;
+ const parsed=new Date(birth+'T00:00:00Z');
+ if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==birth)return false;
+ const fields=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(({type,value})=>[type,value]));
+ const cutoff=String(Number(fields.year)-18)+'-'+fields.month+'-'+fields.day;
+ return birth<=cutoff;
+}
+
 export async function authRequest(req:Request,env:MultiEnv,background?:{waitUntil(work:Promise<unknown>):void}){
  const url=new URL(req.url),action=url.pathname.split('/').pop();
  if(action==='status'){
@@ -120,6 +132,12 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   await env.DB.prepare('DELETE FROM mu_sessions WHERE hash=?').bind(await digest(token)).run();
   return reply({ok:true},200,{'Set-Cookie':sessionCookie+'=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'});
  }
+ // The canonical deferred handoff must not collect signup emails/accounts or
+ // create sessions while its independent authenticated ledger is unavailable.
+ // This follows the ordinary source rate limit and leaves logout unaffected.
+ if(stagingIntegrationMode(env)!=='off'){
+  if(stagingIntegrationMode(env)!=='google-deferred'||!env.STAGING_AUTH_BOOTSTRAP_GUARD||!await env.STAGING_AUTH_BOOTSTRAP_GUARD(action||''))return reply({error:'احراز هویت موقتاً آماده نیست.',code:'STAGING_AUTH_RECOVERY_UNVERIFIED'},503);
+ }
  const body:any=await readBody(req);
  if(!body||typeof body!=='object'||Array.isArray(body))return reply({error:'درخواست نامعتبر'},400);
  const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
@@ -135,6 +153,12 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
   else await work;
  };
  if(['login','register','reset'].includes(action||'')&&!validPassword)return reply({error:'رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.'},400);
+ // Gate both creation paths before consuming the verification ticket or sending mail.
+ if((action==='signup-complete'||action==='register')&&!isAdultAtSignup(body.birthDate))return reply({error:'تاریخ تولد میلادی معتبر وارد کن. برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.'},400);
+ // Both creation paths require an explicit choice, including non-disclosure.
+ // This does not opt the owner into cycle processing or affect existing login.
+ const gender=body.gender;
+ if((action==='signup-complete'||action==='register')&&(typeof gender!=='string'||!['female','male','other','undisclosed'].includes(gender)))return reply({error:'یک گزینه برای جنسیت انتخاب کن؛ در صورت تمایل می‌توانی اعلام نکنی.'},400);
  if(action==='signup-start'||action==='signup-resend'){
   if(!validEmail)return reply({error:'ایمیل را درست وارد کن.'},400);
   const mailKey=accountMailKey(env);
@@ -163,10 +187,6 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
  if(action==='signup-complete'){
   if(!validEmail||!validPassword||typeof body.ticket!=='string'||!/^[a-f0-9]{64}$/.test(body.ticket)||typeof body.name!=='string'||!body.name.trim()||body.name.length>40)return reply({error:'اطلاعات حساب را بررسی کن.'},400);
   if(body.password!==body.confirmPassword)return reply({error:'تکرار رمز عبور یکسان نیست.'},400);
-  const gender=body.gender===undefined||body.gender===''?null:body.gender;
-  if(gender!==null&&!['female','male','other','undisclosed'].includes(gender))return reply({error:'گزینه جنسیت نامعتبر است.'},400);
-  const birth=body.birthDate===undefined||body.birthDate===''?null:body.birthDate;
-  if(birth!==null){const date=new Date(birth+'T00:00:00Z');if(typeof birth!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==birth||date.getTime()>Date.now()||date.getUTCFullYear()<1900)return reply({error:'تاریخ تولد معتبر نیست.'},400)}
   if(body.periodTracker!==undefined&&typeof body.periodTracker!=='boolean')return reply({error:'ترجیح ترکر را بررسی کن.'},400);
   const now=Date.now(),ticketHash=await digest(body.ticket),id=crypto.randomUUID(),space=crypto.randomUUID(),password=await passwordHash(body.password),session=randomToken();
   try{
@@ -175,7 +195,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
     env.DB.prepare('INSERT INTO mu_users(id,email,name,password,verified) SELECT ?,?,?,?,1 WHERE changes()=1').bind(id,email,body.name.trim(),password),
     env.DB.prepare("INSERT INTO mu_spaces(id,kind) SELECT ?,'solo' WHERE changes()=1").bind(space),
     env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) SELECT ?,?,'solo' WHERE changes()=1").bind(id,space),
-    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,birth_date,period_tracker) SELECT ?,?,?,0 WHERE changes()=1').bind(id,gender,birth),
+    env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,period_tracker) SELECT ?,?,0 WHERE changes()=1').bind(id,gender),
     env.DB.prepare('INSERT INTO mu_sessions(hash,user_id,expires) SELECT ?,?,? WHERE changes()=1').bind(await digest(session),id,now+7*86400000),
     env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) SELECT ?,?,?,'onboarding',?,? WHERE changes()=1").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),now)
    ]);
@@ -195,7 +215,7 @@ export async function authRequest(req:Request,env:MultiEnv,background?:{waitUnti
      env.DB.prepare('INSERT INTO mu_users(id,email,name,password) VALUES(?,?,?,?)').bind(id,email,body.name.trim(),password),
      env.DB.prepare("INSERT INTO mu_spaces(id,kind) VALUES(?,'solo')").bind(space),
      env.DB.prepare("INSERT INTO mu_members(user_id,space_id,kind) VALUES(?,?,'solo')").bind(id,space),
-     env.DB.prepare('INSERT INTO mu_private_preferences(user_id,period_tracker) VALUES(?,0)').bind(id),
+     env.DB.prepare('INSERT INTO mu_private_preferences(user_id,gender,period_tracker) VALUES(?,?,0)').bind(id,gender),
      env.DB.prepare("INSERT INTO mu_records(id,space_id,owner_id,kind,body,updated) VALUES(?,?,?,'onboarding',?,?)").bind('onboarding:'+id,space,id,JSON.stringify({step:0,mode:'solo',features:['calendar','tasks','goals'],completed:false}),Date.now())
     ])}catch{ /* Concurrent registration is reported generically. */ }
     user=await env.DB.prepare('SELECT * FROM mu_users WHERE email=?').bind(email).first<any>();

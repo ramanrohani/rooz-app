@@ -1,3 +1,4 @@
+import {activeCycleSql} from './cycle-processing';
 import {cycleMilestones,type CycleLog,type CycleSettings} from './period-cycle';
 import {noticePreferences} from './notifications';
 import type {MultiEnv} from './multiuser-auth';
@@ -11,7 +12,6 @@ export async function insertPersonalDigests(env:MultiEnv,now:number){
  const {results}=await db.prepare(`SELECT p.user_id,p.next_digest_check FROM mu_notice_preferences p JOIN mu_users u
   ON u.id=p.user_id AND u.verified=1 LEFT JOIN ops_user_state a ON a.user_id=u.id
   WHERE p.next_digest_check<=? AND COALESCE(a.suspended,0)=0
-  AND (json_extract(p.settings,'$.inApp')=1 OR json_extract(p.settings,'$.push')=1)
   AND EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value IN ('cycle','summaries'))
   AND NOT EXISTS(SELECT 1 FROM mu_account_deletions d WHERE d.user_id=u.id)
   ORDER BY p.next_digest_check,p.user_id LIMIT 12`).bind(now).all<{user_id:string;next_digest_check:number}>();
@@ -23,7 +23,7 @@ export async function insertPersonalDigests(env:MultiEnv,now:number){
   if(clock==='08'&&!await env.DELETION_ACCESS_GUARD?.(user)){
    function notice(key:string,category:'cycle'|'summaries',predicate:string,args:(string|number)[]){
     return db.prepare(`INSERT OR IGNORE INTO mu_notices(id,user_id,category,created,expires,in_app)
-    SELECT ?,p.user_id,?,?,?,json_extract(p.settings,'$.inApp') FROM mu_notice_preferences p
+    SELECT ?,p.user_id,?,?,?,1 FROM mu_notice_preferences p
     WHERE p.user_id=? AND p.next_digest_check=? AND
     EXISTS(SELECT 1 FROM json_each(p.settings,'$.categories') WHERE value=?) AND (${predicate})`)
     .bind(key,category,now,now+30*day,user,next,category,...args);
@@ -38,11 +38,11 @@ export async function insertPersonalDigests(env:MultiEnv,now:number){
    }
    if(preferences.categories.includes('cycle')){
     const settings=await db.prepare(`SELECT s.* FROM mu_cycle_settings s JOIN mu_private_preferences p ON p.user_id=s.user_id
-     WHERE s.user_id=? AND s.enabled=1 AND p.gender='female'`).bind(user).first<CycleSettings>();
+     WHERE s.user_id=? AND s.enabled=1 AND p.gender='female' AND ${activeCycleSql('s.user_id')}`).bind(user).first<CycleSettings>();
     if(settings){
      const {results:logs}=await db.prepare('SELECT id,start_date,end_date,start_only FROM mu_period_cycles WHERE user_id=? ORDER BY start_date DESC LIMIT 120').bind(user).all<CycleLog>();
      for(const m of cycleMilestones(logs,settings,local).filter(m=>m.days===1&&(m.kind==='period'||m.kind==='pms'))){
-      work.push(notice('private:'+crypto.randomUUID(),'cycle',`EXISTS(SELECT 1 FROM mu_cycle_settings WHERE user_id=p.user_id AND enabled=1)
+      work.push(notice('private:'+crypto.randomUUID(),'cycle',`${activeCycleSql('p.user_id')} AND EXISTS(SELECT 1 FROM mu_cycle_settings WHERE user_id=p.user_id AND enabled=1)
        AND NOT EXISTS(SELECT 1 FROM mu_notices WHERE user_id=p.user_id AND category='cycle' AND created>=?)`,[now-20*3600000]));
      }
     }

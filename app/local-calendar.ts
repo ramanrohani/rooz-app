@@ -37,6 +37,7 @@ export class LocalCalendar{
   private readonly io:typeof browser=browser){}
 
  get live(){return this.authorization?.data}
+ get viewGeneration(){return this.generation}
  private set(changes:Partial<LocalState>){
   this.status={...this.status,...changes};
   this.update(this.status);
@@ -96,6 +97,21 @@ export class LocalCalendar{
   this.restoreFenced=true;
   this.set({sessionExpired:true});
   if(lease)await this.io.forgetDevice(lease);
+ }
+ // Rehydrate only an already attached personal vault after the document
+ // quarantined an indeterminate native read. Do not attach another device,
+ // authorize the partner, replay, or wait on the network.
+ async restoreVerifiedPersonal(connection:Connection,stillCurrent:()=>boolean=()=>true){
+  const generation=this.generation;
+  const same=()=>this.attached(connection)&&!this.restoreFenced&&this.generation===generation&&!this.live&&stillCurrent();
+  if(!same())return false;
+  try{
+   const state=await connection.transaction();
+   // Complete the additional fresh proof before staging any new UI data.
+   // publish then independently verifies the lease + generation again.
+   if(!same()||!await this.active(connection)||!same())return false;
+   return await this.publish(connection,state,same);
+  }catch{return false}
  }
  async restore(){
   this.hidePartner();

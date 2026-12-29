@@ -1,4 +1,42 @@
-export function accountPage(mode='login'){
+// These generic replies do not reveal whether an account exists. User-entered names are never translated.
+const accountReplyTranslations:Readonly<Record<string,string>> = {
+  "درخواست نامعتبر": "Invalid request.",
+  "دوباره وارد حساب شو.": "Please sign in again.",
+  "کمی بعد دوباره تلاش کن.": "Please try again later.",
+  "احراز هویت موقتاً آماده نیست.": "Sign-in is temporarily unavailable.",
+  "ایمیل را درست وارد کن.": "Enter a valid email address.",
+  "رمز باید ۱۲ تا ۱۲۸ کاراکتر باشد.": "Use a password between 12 and 128 characters.",
+  "تاریخ تولد میلادی معتبر وارد کن. برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.": "Choose a valid birth date. You must be at least 18 to sign up.",
+  "یک گزینه برای جنسیت انتخاب کن؛ در صورت تمایل می‌توانی اعلام نکنی.": "Choose a gender option. You can select Prefer not to say.",
+  "ارسال ایمیل تنظیم نشده است.": "Email delivery is not available in this environment.",
+  "ارسال ایمیل هنوز در این محیط تنظیم نشده است.": "Email delivery is not available in this environment.",
+  "برای دریافت کد تازه کمی بعد تلاش کن.": "Wait a little before requesting another code.",
+  "برای ارسال مجدد کد یک دقیقه صبر کن.": "Wait one minute before requesting another code.",
+  "اگر ایمیل قابل ثبت‌نام باشد، کد ارسال می‌شود.": "If this email is eligible, a verification code will be sent.",
+  "کد شش‌رقمی را بررسی کن.": "Check the six-digit verification code.",
+  "ایمیل تأیید شد.": "Your email has been verified.",
+  "کد اشتباه، منقضی یا بیش از حد استفاده شده است.": "The code is incorrect, expired or has been used too many times.",
+  "اطلاعات حساب را بررسی کن.": "Check your account details.",
+  "تکرار رمز عبور یکسان نیست.": "The passwords do not match.",
+  "ترجیح ترکر را بررسی کن.": "Check your tracker preference.",
+  "تأیید ایمیل منقضی شده است.": "Email verification has expired.",
+  "ساخت حساب انجام نشد؛ ایمیل یا کد را دوباره بررسی کن.": "The account could not be created. Check your email and code.",
+  "حساب ساخته شد.": "Account created.",
+  "اگر حساب واجد شرایط باشد، ایمیل ارسال می‌شود.": "If the account is eligible, an email will be sent.",
+  "نام نمایشی را وارد کن.": "Enter your display name.",
+  "لینک نامعتبر است.": "This link is invalid.",
+  "انجام شد؛ وارد حساب شو.": "Done. Sign in to continue.",
+  "لینک منقضی یا استفاده شده است.": "This link has expired or has already been used.",
+  "ایمیل یا رمز معتبر نیست یا حساب تأیید نشده است.": "The email or password is incorrect, or the account has not been verified.",
+  "مسیر نامعتبر": "Invalid request.",
+  "درخواست بزرگ است.": "The request is too large.",
+  "بدنهٔ درخواست لازم است.": "The request is incomplete.",
+  "JSON نامعتبر است.": "Invalid request."
+};
+export function accountPage(mode='login',language:'en'|'fa'='fa'){
+ const english=language==='en';
+ const copy=(fa:string,en:string)=>english?en:fa;
+ const localeArg=english?'&amp;lang=en':'';
  const wizard=mode==='register';
  const eyeOpen='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
  const mailIcon='<svg class="field-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>';
@@ -9,65 +47,65 @@ export function accountPage(mode='login'){
 
  const showcase=`<aside class="auth-showcase" aria-hidden="true">
   <div class="showcase-head">
-   <span class="showcase-pill"><i></i>فضای آرامِ برنامه‌ریزی و باهم‌بودن</span>
-   <p class="showcase-lead">تقویم هفتگی، خط زمان روزانه، اهداف هوشمند و زمان آزاد مشترک در یک نگاه.</p>
+   <span class="showcase-pill"><i></i>${copy("فضای آرامِ برنامه‌ریزی و باهم‌بودن","A quiet space for your plans and shared time")}</span>
+   <p class="showcase-lead">${copy("تقویم هفتگی، خط زمان روزانه، اهداف هوشمند و زمان آزاد مشترک در یک نگاه.","Your week, daily timeline, goals and shared free time at a glance.")}</p>
   </div>
   <div class="showcase-stage">
    <article class="glass-tile sc-week">
     <div class="sc-card-top">
-     <strong>تقویم هفتگی</strong>
-     <span>آذر ۱۴۰۵</span>
+     <strong>${copy("تقویم هفتگی","Weekly calendar")}</strong>
+     <span>${copy("آذر ۱۴۰۵","Azar 1405")}</span>
     </div>
     <div class="sc-week-strip">
-     <div class="sc-day"><span>ش</span><b>۱۰</b><i class="dot-g"></i></div>
-     <div class="sc-day"><span>ی</span><b>۱۱</b><i class="dot-p"></i></div>
-     <div class="sc-day is-selected"><span>د</span><b>۱۲</b><i class="dot-dark"></i></div>
-     <div class="sc-day"><span>س</span><b>۱۳</b><i class="dot-g"></i></div>
-     <div class="sc-day"><span>چ</span><b>۱۴</b><i class="dot-a"></i></div>
-     <div class="sc-day"><span>پ</span><b>۱۵</b><i class="dot-p"></i></div>
-     <div class="sc-day"><span>ج</span><b>۱۶</b><i></i></div>
+     <div class="sc-day"><span>${copy("ش","Sat")}</span><b>${copy("۱۰","10")}</b><i class="dot-g"></i></div>
+     <div class="sc-day"><span>${copy("ی","Sun")}</span><b>${copy("۱۱","11")}</b><i class="dot-p"></i></div>
+     <div class="sc-day is-selected"><span>${copy("د","Mon")}</span><b>${copy("۱۲","12")}</b><i class="dot-dark"></i></div>
+     <div class="sc-day"><span>${copy("س","Tue")}</span><b>${copy("۱۳","13")}</b><i class="dot-g"></i></div>
+     <div class="sc-day"><span>${copy("چ","Wed")}</span><b>${copy("۱۴","14")}</b><i class="dot-a"></i></div>
+     <div class="sc-day"><span>${copy("پ","Thu")}</span><b>${copy("۱۵","15")}</b><i class="dot-p"></i></div>
+     <div class="sc-day"><span>${copy("ج","Fri")}</span><b>${copy("۱۶","16")}</b><i></i></div>
     </div>
    </article>
 
    <article class="glass-tile sc-timeline">
     <div class="sc-card-top">
-     <strong>خط زمان روزانه</strong>
-     <span class="sc-free-badge">۲ ساعت وقت آزاد مشترک</span>
+     <strong>${copy("خط زمان روزانه","Daily timeline")}</strong>
+     <span class="sc-free-badge">${copy("۲ ساعت وقت آزاد مشترک","2 hours free together")}</span>
     </div>
-    <div class="sc-scale"><span>۰۹:۰۰</span><span>۱۳:۰۰</span><span>۱۷:۳۰</span><span>۲۲:۰۰</span></div>
+    <div class="sc-scale"><span>${copy("۰۹:۰۰","09:00")}</span><span>${copy("۱۳:۰۰","13:00")}</span><span>${copy("۱۷:۳۰","17:30")}</span><span>${copy("۲۲:۰۰","22:00")}</span></div>
     <div class="sc-track">
-     <div class="sc-block sc-b1"><span>جلسه طراحی</span></div>
-     <div class="sc-block sc-b2"><span>پارتنر</span></div>
-     <div class="sc-block sc-free"><span>آزاد مشترک</span></div>
-     <div class="sc-block sc-b3"><span>شام</span></div>
+     <div class="sc-block sc-b1"><span>${copy("جلسه طراحی","Design meeting")}</span></div>
+     <div class="sc-block sc-b2"><span>${copy("پارتنر","Partner")}</span></div>
+     <div class="sc-block sc-free"><span>${copy("آزاد مشترک","Both free")}</span></div>
+     <div class="sc-block sc-b3"><span>${copy("شام","Dinner")}</span></div>
     </div>
    </article>
 
    <div class="sc-row">
     <article class="glass-tile sc-events">
      <div class="sc-card-top">
-      <strong>برنامه‌های امروز</strong>
-      <span>۲ رویداد</span>
+      <strong>${copy("برنامه‌های امروز","Today’s plans")}</strong>
+      <span>${copy("۲ رویداد","2 events")}</span>
      </div>
      <div class="sc-event">
       <i class="sc-line-g"></i>
-      <div><b>مرور هفتگی شخصی</b><small>۱۰:۳۰ تا ۱۱:۴۵ · شخصی</small></div>
-      <span class="sc-tag-g">من</span>
+      <div><b>${copy("مرور هفتگی شخصی","Weekly review")}</b><small>${copy("۱۰:۳۰ تا ۱۱:۴۵ · شخصی","10:30 to 11:45 · Personal")}</small></div>
+      <span class="sc-tag-g">${copy("من","Me")}</span>
      </div>
      <div class="sc-event">
       <i class="sc-line-p"></i>
-      <div><b>شام دونفره در کافه</b><small>۲۰:۰۰ تا ۲۱:۳۰ · مشترک</small></div>
-      <span class="sc-tag-p">دونفره</span>
+      <div><b>${copy("شام دونفره در کافه","Dinner at a café")}</b><small>${copy("۲۰:۰۰ تا ۲۱:۳۰ · مشترک","20:00 to 21:30 · Shared")}</small></div>
+      <span class="sc-tag-p">${copy("دونفره","Together")}</span>
      </div>
     </article>
 
     <article class="glass-tile sc-goal">
      <div class="sc-card-top">
-      <strong>هدف هوشمند</strong>
-      <span class="sc-goal-pct">۶۸٪</span>
+      <strong>${copy("هدف هوشمند","Smart goal")}</strong>
+      <span class="sc-goal-pct">${copy("۶۸٪","68%")}</span>
      </div>
-     <div class="sc-goal-title">مطالعهٔ شبانه</div>
-     <small class="sc-goal-meta">۳ از ۵ جلسه · پیشنهاد امروز ۲۱:۱۵</small>
+     <div class="sc-goal-title">${copy("مطالعهٔ شبانه","Evening reading")}</div>
+     <small class="sc-goal-meta">${copy("۳ از ۵ جلسه · پیشنهاد امروز ۲۱:۱۵","3 of 5 sessions · Suggested today at 21:15")}</small>
      <div class="sc-bar"><span style="width:68%"></span></div>
     </article>
    </div>
@@ -75,52 +113,78 @@ export function accountPage(mode='login'){
  </aside>`;
 
  const formMarkup=wizard
-  ?`<div class="steps" aria-label="مراحل ثبت‌نام"><i class="on"></i><i></i><i></i></div>
-    <p id="wizard-hint" class="auth-sub">ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.</p>
-    <form id="wizard" class="auth-form" novalidate>
+  ?`<div class="steps" aria-label="${copy("مراحل ثبت‌نام","Registration steps")}"><i class="on"></i><i></i><i></i></div>
+    <p id="wizard-hint" class="auth-sub">${copy("ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.","Enter your email to receive a six-digit code.")}</p>
+    <form id="wizard" class="auth-form" method="post" novalidate>
      <label id="email-step" class="field-group">
-      <span class="field-label">ایمیل</span>
+      <span class="field-label">${copy("ایمیل","Email")}</span>
       <div class="field-shell">${mailIcon}<input id="signup-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
      </label>
      <label id="code-step" class="field-group step-anim" hidden>
-      <span class="field-label">کد تأیید شش‌رقمی</span>
+      <span class="field-label">${copy("کد تأیید شش‌رقمی","Six-digit verification code")}</span>
       <div class="field-shell otp-shell"><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" enterkeyhint="next" placeholder="••••••" dir="ltr"></div>
      </label>
      <div id="profile-step" class="step-anim" hidden>
       <label class="field-group">
-       <span class="field-label">نام نمایشی</span>
-       <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="نامی که در روزاما دیده می‌شود"></div>
+       <span class="field-label">${copy("نام نمایشی","Display name")}</span>
+       <div class="field-shell">${userIcon}<input id="signup-name" name="name" maxlength="40" autocomplete="name" enterkeyhint="next" placeholder="${copy("نامی که در روزاما دیده می‌شود","The name others see on Roozama")}"></div>
+      </label>
+      <fieldset id="birth-picker" class="field-group birth-picker" aria-describedby="birth-help">
+       <legend class="field-label">${copy("تاریخ تولد","Birth date")} <small class="field-hint">${copy("(حداقل ۱۸ سال)","(age 18 or over)")}</small></legend>
+       <div class="birth-calendars" role="group" aria-label="${copy("نوع تقویم تاریخ تولد","Birth date calendar")}">
+        <button type="button" data-birth-calendar="persian" aria-pressed="true">${copy("شمسی","Persian")}</button>
+        <button type="button" data-birth-calendar="gregory" aria-pressed="false">${copy("میلادی","Gregorian")}</button>
+       </div>
+       <div class="birth-wheels">
+        <div class="birth-column"><span id="birth-day-label">${copy("روز","Day")}</span><div class="birth-wheel-frame"><div id="birth-day" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-day-label" aria-required="true"></div></div></div>
+        <div class="birth-column"><span id="birth-month-label">${copy("ماه","Month")}</span><div class="birth-wheel-frame"><div id="birth-month" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-month-label" aria-required="true"></div></div></div>
+        <div class="birth-column"><span id="birth-year-label">${copy("سال","Year")}</span><div class="birth-wheel-frame"><div id="birth-year" class="birth-wheel" role="listbox" tabindex="0" aria-labelledby="birth-year-label" aria-required="true"></div></div></div>
+       </div>
+       <input id="signup-birth" name="birthDate" type="hidden" value="">
+       <small id="birth-help" class="field-hint">${copy("روز، ماه و سال را با کشیدن چرخ‌ها، لمس گزینه یا کلیدهای جهت‌دار انتخاب کن. فقط برای بررسی سن استفاده می‌شود و در حساب ذخیره نمی‌شود.","Scroll, tap a row or use the arrow keys to choose day, month and year. Your birth date is used only to check your age and is not saved to your account.")}</small>
+       <output id="birth-selection" class="birth-selection" aria-live="polite"></output>
+      </fieldset>
+      <label class="field-group" for="signup-gender">
+       <span class="field-label">${copy("جنسیت در پروفایل","Profile gender")} <small class="field-hint">${copy("(انتخاب یک گزینه الزامی است)","(choose one option)")}</small></span>
+       <div class="field-shell"><select id="signup-gender" name="gender" required aria-describedby="signup-gender-help">
+        <option value="" selected disabled>${copy("انتخاب کن","Choose an option")}</option>
+        <option value="female">${copy("زن","Woman")}</option>
+        <option value="male">${copy("مرد","Man")}</option>
+        <option value="other">${copy("سایر","Other")}</option>
+        <option value="undisclosed">${copy("ترجیح می‌دهم نگویم","Prefer not to say")}</option>
+       </select></div>
+       <small id="signup-gender-help" class="field-hint">${copy("لازم نیست جنسیتت را اعلام کنی. فعال‌کردن ردیاب چرخه و رضایت پردازش اطلاعات آن جداگانه و اختیاری است.","You can choose not to disclose your gender. Cycle tracking and consent to process cycle data are separate and optional.")}</small>
       </label>
       <label class="field-group" for="signup-password">
-       <span class="field-label">رمز عبور <small class="field-hint">(حداقل ۱۲ نویسه)</small></span>
-       <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+       <span class="field-label">${copy("رمز عبور","Password")} <small class="field-hint">${copy("(حداقل ۱۲ نویسه)","(at least 12 characters)")}</small></span>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="next" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-password" aria-label="${copy("نمایش رمز","Show password")}" aria-pressed="false">${eyeOpen}</button></div>
       </label>
       <label class="field-group" for="signup-confirm">
-       <span class="field-label">تکرار رمز عبور</span>
-       <div class="pw-field field-shell">${lockIcon}<input id="signup-confirm" name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-confirm" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+       <span class="field-label">${copy("تکرار رمز عبور","Confirm password")}</span>
+       <div class="pw-field field-shell">${lockIcon}<input id="signup-confirm" name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button class="pw-toggle" type="button" data-toggle-for="signup-confirm" aria-label="${copy("نمایش رمز","Show password")}" aria-pressed="false">${eyeOpen}</button></div>
       </label>
      </div>
      <div class="actions">
-      <button id="back" class="btn-secondary" type="button" hidden>بازگشت</button>
-      <button id="wizard-submit" class="btn-primary" type="submit">ارسال کد</button>
+      <button id="back" class="btn-secondary" type="button" hidden>${copy("بازگشت","Back")}</button>
+      <button id="wizard-submit" class="btn-primary" type="submit">${copy("ارسال کد","Send code")}</button>
      </div>
-     <button id="resend-code" class="btn-ghost" type="button" hidden>ارسال مجدد کد تأیید</button>
+     <button id="resend-code" class="btn-ghost" type="button" hidden>${copy("ارسال مجدد کد تأیید","Resend verification code")}</button>
     </form>`
   :`<p id="subhead" class="auth-sub"></p>
-    <form id="form" class="auth-form" novalidate>
+    <form id="form" class="auth-form" method="post" novalidate>
      <div id="email-label" class="field-group">
-      <label class="field-label" for="email">ایمیل</label>
+      <label class="field-label" for="email">${copy("ایمیل","Email")}</label>
       <div class="field-shell">${mailIcon}<input id="email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" enterkeyhint="next" placeholder="you@example.com" dir="ltr"></div>
      </div>
      <div id="password-label" class="field-group">
       <div class="label-row">
-       <label class="field-label" for="password">رمز عبور</label>
-       <a id="inline-forgot" class="inline-link" href="/account?mode=forgot" hidden>رمزت را فراموش کردی؟</a>
+       <label class="field-label" for="password">${copy("رمز عبور","Password")}</label>
+       <a id="inline-forgot" class="inline-link" href="/account?mode=forgot${localeArg}" hidden>${copy("رمزت را فراموش کردی؟","Forgot your password?")}</a>
       </div>
-      <div class="pw-field field-shell">${lockIcon}<input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="نمایش رمز" aria-pressed="false">${eyeOpen}</button></div>
+      <div class="pw-field field-shell">${lockIcon}<input id="password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" enterkeyhint="done" placeholder="••••••••••••" dir="ltr"><button id="toggle-password" class="pw-toggle" type="button" aria-label="${copy("نمایش رمز","Show password")}" aria-pressed="false">${eyeOpen}</button></div>
      </div>
      <p id="explain" class="auth-explain"></p>
-     <button id="submit" class="btn-primary" type="submit">ادامه</button>
+     ${mode==='invite'?`<div class="actions"><button id="invite-cancel" class="btn-secondary" type="button">${copy("انصراف","Cancel")}</button><button id="submit" class="btn-primary" type="submit" disabled hidden>${copy("پذیرش دعوت","Accept invitation")}</button></div>`:`<button id="submit" class="btn-primary" type="submit">${copy("ادامه","Continue")}</button>`}
     </form>`;
 
  const css=`
@@ -298,6 +362,26 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 .field-label{display:block;font-size:12.5px;font-weight:600;color:var(--ink);margin-bottom:6px}
 .label-row .field-label{margin-bottom:0}
 .field-hint{font-weight:400;font-size:11px;color:var(--muted)}
+/* Birth-date wheels use native scrolling and snap to the central 44px row. */
+.birth-picker{border:0;padding:0;min-width:0;--birth-row:44px}
+.birth-picker legend{padding:0}
+.birth-calendars{display:flex;gap:6px;margin:0 0 9px}
+.birth-calendars button{flex:1;min-height:38px;border:1px solid var(--line);border-radius:10px;background:var(--glass-well);font:inherit;font-size:12px;color:var(--muted);cursor:pointer}
+.birth-calendars button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--glass-well))}
+.birth-wheels{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.45fr) minmax(0,1fr);gap:6px;margin-bottom:7px}
+.birth-column{min-width:0;text-align:center;color:var(--muted);font-size:11px}
+.birth-column>span{display:block;margin-bottom:4px}
+.birth-wheel-frame{position:relative;min-width:0;background:var(--glass-well);border-radius:12px;border:1px solid var(--line);overflow:hidden}
+.birth-wheel-frame:focus-within{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:1px}
+.birth-wheel-frame::before{content:"";position:absolute;inset-inline:2px;top:var(--birth-row);height:var(--birth-row);border-radius:8px;border-block:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);pointer-events:none}
+.birth-wheel{height:calc(3 * var(--birth-row));overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;scrollbar-width:none;outline:none;position:relative}
+.birth-wheel::-webkit-scrollbar{display:none}
+.birth-wheel [role=option],.birth-wheel .birth-spacer{height:var(--birth-row);box-sizing:border-box}
+.birth-wheel [role=option]{scroll-snap-align:center;display:flex;align-items:center;justify-content:center;padding:0 3px;white-space:nowrap;overflow:hidden;line-height:1.2;cursor:pointer;font-size:13px;color:var(--muted)}
+.birth-wheel [role=option][aria-selected=true]{color:var(--ink);font-weight:700}
+.birth-wheel [role=option][data-value=""]{font-size:11px}
+.birth-wheel[aria-invalid=true]{outline:1px solid var(--error);outline-offset:-2px}
+.birth-selection{display:block;color:var(--accent);font-size:12px;line-height:1.8;min-height:1.8em;margin-top:4px}
 .inline-link{font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap}
 .inline-link:hover{text-decoration:underline;text-underline-offset:4px}
 .field-shell{
@@ -315,7 +399,7 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 }
 .field-icon{color:var(--muted);flex-shrink:0;transition:color .2s ease}
 .field-shell:focus-within .field-icon{color:var(--accent)}
-.field-shell input{
+.field-shell input,.field-shell select{
  width:100%;min-width:0;flex:1;
  border:0;outline:0;background:transparent;color:var(--ink);
  font:inherit;font-size:16px;padding:11px 0;margin:0;
@@ -413,7 +497,7 @@ h1#heading{margin:0;font-size:clamp(22px,2.4vw,26px);font-weight:750;line-height
 }
 .auth-security svg{color:var(--accent);flex-shrink:0}
 button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.field-shell input:focus-visible{outline:none}
+.field-shell input:focus-visible,.field-shell select:focus-visible{outline:none}
 .step-anim{animation:auth-step-in .26s cubic-bezier(.2,.9,.3,1) both}
 
 /* Left Desktop Product Showcase */
@@ -603,10 +687,184 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 }
 `;
 
- return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>روزاما — حساب کاربری</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="/" class="auth-brand" aria-label="روزاما"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>روزاما</strong><small>ROOZAMA</small></span></a></div><div class="mode-tabs" role="navigation" aria-label="ورود یا ثبت‌نام"><a data-tab="login" href="/account?mode=login">ورود</a><a data-tab="register" href="/account?mode=register">ثبت‌نام</a></div><h1 id="heading">حساب کاربری</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="گزینه‌های حساب"><a data-mode="login" href="/account?mode=login">ورود</a><a data-mode="register" href="/account?mode=register">ثبت‌نام</a><a data-mode="forgot" href="/account?mode=forgot">بازیابی رمز</a><a data-mode="resend" href="/account?mode=resend">ایمیل تأیید</a><a href="/">بازگشت به معرفی روز</a></nav><div class="auth-security">${shieldIcon}<span>نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+ return new Response(`<!doctype html><html lang="${english?'en':'fa'}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B100D"><title>${copy("روزاما — حساب کاربری","Roozama | Account")}</title><style>${css}</style></head><body><div class="auth-ambient" aria-hidden="true"></div><main class="auth-shell"><div class="auth-column"><section class="auth-card"><div class="auth-top"><a href="${english?'/?lang=en':'/'}" class="auth-brand" aria-label="${copy("روزاما","Roozama")}"><span class="brand-mark">${brandIcon}</span><span class="brand-text"><strong>${copy("روزاما","Roozama")}</strong><small>ROOZAMA</small></span></a></div><div class="mode-tabs" role="navigation" aria-label="${copy("ورود یا ثبت‌نام","Sign in or create an account")}"><a data-tab="login" href="/account?mode=login${localeArg}">${copy("ورود","Sign in")}</a><a data-tab="register" href="/account?mode=register${localeArg}">${copy("ثبت‌نام","Sign up")}</a></div><h1 id="heading">${copy("حساب کاربری","Your account")}</h1>${formMarkup}<div class="status-slot"><p id="status" role="status" aria-live="polite"></p></div><a id="invitation" hidden></a><nav class="auth-nav" aria-label="${copy("گزینه‌های حساب","Account options")}"><a data-mode="login" href="/account?mode=login${localeArg}">${copy("ورود","Sign in")}</a><a data-mode="register" href="/account?mode=register${localeArg}">${copy("ثبت‌نام","Sign up")}</a><a data-mode="forgot" href="/account?mode=forgot${localeArg}">${copy("بازیابی رمز","Reset password")}</a><a data-mode="resend" href="/account?mode=resend${localeArg}">${copy("ایمیل تأیید","Verify email")}</a><a href="${english?'/?lang=en':'/'}">${copy("بازگشت به معرفی روز","Back to Roozama")}</a></nav><div class="auth-security">${shieldIcon}<span>${copy("نشست امن و خصوصی؛ داده‌های شخصی تو فقط در فضای خودت باقی می‌مانند.","Your session is private. Your personal data stays in your own space.")}</span></div></section></div>${showcase}</main><script src="/multiuser-account.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }
 
+const signupBirthPickerScript=String.raw`
+ const birthPicker=(()=>{
+  const lang=document.documentElement.lang.startsWith('en')?'en':'fa';
+  const locale=lang==='en'?'en-US':'fa-IR';
+  const labels=lang==='en'?{day:'Day',month:'Month',year:'Year',choose:'Choose',invalid:'Choose a valid birth date.',age:'You must be at least 18 years old to register.'}:{day:'روز',month:'ماه',year:'سال',choose:'انتخاب',invalid:'تاریخ تولد معتبر انتخاب کن.',age:'برای ثبت‌نام باید حداقل ۱۸ سال داشته باشی.'};
+  const fields=['day','month','year'],rowHeight=44,oneDay=86400000;
+  const order=['year','month','day'];
+  const state={day:'',month:'',year:''},wheels={};
+  let calendar=lang==='en'?'gregory':'persian';
+  const hidden=get('signup-birth'),preview=get('birth-selection');
+  if(lang==='en'){
+   get('birth-picker').querySelector('legend').textContent='Birth date (minimum age 18)';
+   get('birth-picker').querySelector('.birth-calendars').setAttribute('aria-label','Birth date calendar');
+   document.querySelector('[data-birth-calendar=persian]').textContent='Persian';
+   document.querySelector('[data-birth-calendar=gregory]').textContent='Gregorian';
+   get('birth-help').textContent='Scroll, tap a row, or use the arrow keys to choose day, month and year. Used only to check age; not stored in your account.';
+  }
+  const formatters={},displayFormatters={};
+  const number=new Intl.NumberFormat(locale,{useGrouping:false});
+  const parts=(date,cal,zone='UTC')=>{
+   const key=cal+'|'+zone;
+   formatters[key]??=new Intl.DateTimeFormat('en-US',{calendar:cal,numberingSystem:'latn',timeZone:zone,year:'numeric',month:'numeric',day:'numeric'});
+   const values=formatters[key].formatToParts(date);
+   return Object.fromEntries(values.filter(p=>fields.includes(p.type)).map(p=>[p.type,Number(p.value)]));
+  };
+  const ordinal=({year,month,day})=>year*10000+month*100+day;
+  const iso=date=>date.toISOString().slice(0,10);
+  const dateAt=(cal,year,month,day)=>{
+   if(!Number.isInteger(year)||month<1||month>12||day<1||day>31)return null;
+   if(cal==='gregory'){
+    const date=new Date(Date.UTC(year,month-1,day));
+    return ordinal(parts(date,cal))===ordinal({year,month,day})?date:null;
+   }
+   // The Persian year starts in the Gregorian year year+621. Search calendar
+   // days in UTC using the same Intl calendar as Roozama; reject non-existent days.
+   const target=ordinal({year,month,day});
+   let low=Math.floor(Date.UTC(year+620,0,1)/oneDay),high=Math.floor(Date.UTC(year+623,0,1)/oneDay);
+   while(low<=high){
+    const middle=Math.floor((low+high)/2),date=new Date(middle*oneDay);
+    const value=ordinal(parts(date,cal));
+    if(value===target)return date;
+    if(value<target)low=middle+1;else high=middle-1;
+   }
+   return null;
+  };
+  const today=()=>parts(new Date(),'gregory','Asia/Tehran');
+  const utcToday=()=>{const now=today();return new Date(Date.UTC(now.year,now.month-1,now.day))};
+  const minDate=new Date('1900-01-01T00:00:00Z');
+  const range=(start,end)=>Array.from({length:end-start+1},(_,i)=>String(start+i));
+  const monthName=month=>calendar==='persian'?
+   (lang==='en'?['Farvardin','Ordibehesht','Khordad','Tir','Mordad','Shahrivar','Mehr','Aban','Azar','Dey','Bahman','Esfand']:['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'])[month-1]:
+   new Intl.DateTimeFormat(locale,{calendar:'gregory',timeZone:'UTC',month:'long'}).format(new Date(Date.UTC(2000,month-1,1)));
+  for(const field of fields)get('birth-'+field+'-label').textContent=labels[field];
+  const days=()=>{
+   const month=Number(state.month),year=Number(state.year);
+   if(!month)return 31;
+   if(calendar==='persian'){
+    if(month<=6)return 31;
+    if(month<=11)return 30;
+    return !year||dateAt(calendar,year,12,30)?30:29;
+   }
+   return month===2&&!year?29:new Date(Date.UTC(year||2000,month,0)).getUTCDate();
+  };
+  const years=()=>range(parts(minDate,calendar).year,parts(utcToday(),calendar).year).reverse();
+  const selectedDate=()=>fields.every(field=>state[field])?dateAt(calendar,Number(state.year),Number(state.month),Number(state.day)):null;
+  const update=()=>{
+   const date=selectedDate();
+   const valid=date&&date>=minDate&&date<=utcToday();
+   hidden.value=valid?iso(date):'';
+   displayFormatters[calendar]??=new Intl.DateTimeFormat(locale,{calendar,timeZone:'UTC',dateStyle:'long'});
+   const shown=valid?displayFormatters[calendar].format(date):'';
+   if(preview.textContent!==shown)preview.textContent=shown;
+   for(const wheel of Object.values(wheels))wheel.node.removeAttribute('aria-invalid');
+  };
+  const limitDays=()=>{
+   const values=range(1,days());
+   if(state.day&&!values.includes(state.day))state.day='';
+   wheels.day.options(values,state.day);
+  };
+  const changed=(field,value)=>{
+   if(state[field]===value)return;
+   state[field]=value;
+   if(field!=='day')limitDays();
+   update();
+  };
+  function makeWheel(field){
+   const node=get('birth-'+field);
+   let values=[],index=0,items=[];
+   const paint=()=>{
+    items.forEach((item,i)=>item.setAttribute('aria-selected',String(i===index)));
+    node.setAttribute('aria-activedescendant',items[index].id);
+   };
+   const align=()=>{if(node.offsetHeight)node.scrollTop=index*rowHeight};
+   const choose=(next,scroll=true,notify=true)=>{
+    const bounded=Math.max(0,Math.min(values.length-1,next));
+    if(index!==bounded){index=bounded;paint();if(notify)changed(field,values[index]);}
+    if(scroll)align();
+   };
+   node.addEventListener('scroll',()=>{
+    if(node.offsetHeight)choose(Math.round(node.scrollTop/rowHeight),false);
+   },{passive:true});
+   node.addEventListener('keydown',event=>{
+    const keys={ArrowDown:index+1,ArrowUp:index-1,PageDown:index+10,PageUp:index-10,Home:0,End:values.length-1};
+    if(!(event.key in keys))return;
+    event.preventDefault();choose(keys[event.key]);
+   });
+   node.addEventListener('click',event=>{
+    const option=event.target.closest('[role=option]');
+    if(!option||!node.contains(option))return;
+    node.focus({preventScroll:true});choose(Number(option.dataset.index));
+   });
+   const options=(next,selected)=>{
+    const all=['',...next];
+    if(values.length===all.length&&values.every((value,i)=>value===all[i])){
+     choose(Math.max(0,values.indexOf(selected)),true,false);return;
+    }
+    values=all;index=Math.max(0,values.indexOf(selected));
+    const spacer=()=>{const el=document.createElement('div');el.className='birth-spacer';el.setAttribute('aria-hidden','true');return el};
+    items=values.map((value,i)=>{
+     const item=document.createElement('div');
+     item.id=node.id+'-option-'+i;
+     item.setAttribute('role','option');
+     item.dataset.index=String(i);item.dataset.value=value;
+     item.textContent=value?(field==='month'?monthName(Number(value)):number.format(Number(value))):labels.choose;
+     return item;
+    });
+    node.replaceChildren(spacer(),...items,spacer());paint();align();
+   };
+   return {node,options,align,sync:()=>{if(node.offsetHeight)choose(Math.round(node.scrollTop/rowHeight),true)}};
+  }
+  for(const field of fields)wheels[field]=makeWheel(field);
+  function populate(){
+   wheels.year.options(years(),state.year);
+   wheels.month.options(range(1,12),state.month);
+   limitDays();
+   update();
+   for(const button of document.querySelectorAll('[data-birth-calendar]'))button.setAttribute('aria-pressed',String(button.dataset.birthCalendar===calendar));
+  }
+  populate();
+  for(const button of document.querySelectorAll('[data-birth-calendar]'))button.addEventListener('click',()=>{
+   const target=button.dataset.birthCalendar;
+   if(target===calendar)return;
+   const date=selectedDate();
+   calendar=target;
+   const translated=date&&date>=minDate&&date<=utcToday()?parts(date,calendar):null;
+   for(const field of fields)state[field]=translated?String(translated[field]):'';
+   // Month names change even when their numeric values have not changed.
+   wheels.month.options([], '');
+   populate();
+  });
+  return {
+   show:()=>{for(const field of order)wheels[field].align()},
+   reset:()=>{for(const field of fields)state[field]='';populate()},
+   check:()=>{
+    for(const field of order)wheels[field].sync();
+    update();
+    const missing=fields.find(field=>!state[field]);
+    if(missing||!hidden.value){
+     const wheel=wheels[missing||'day'].node;wheel.setAttribute('aria-invalid','true');
+     return {error:labels.invalid,target:wheel};
+    }
+    const now=today(),cutoff=String(now.year-18)+'-'+String(now.month).padStart(2,'0')+'-'+String(now.day).padStart(2,'0');
+    if(hidden.value>cutoff){wheels.year.node.setAttribute('aria-invalid','true');return {error:labels.age,target:wheels.year.node};}
+    return null;
+   }
+  };
+ })();
+`;
+
 export const accountScript=`
+const english=document.documentElement.lang==='en';
+const copy=(fa,en)=>english?en:fa;
+// Only stable, public-facing messages are translated here; user-provided names are not localized.
+const authReplies=${JSON.stringify(accountReplyTranslations)};
+const localStatus=(value,error)=>!english||!value?value:Object.prototype.hasOwnProperty.call(authReplies,value)?authReplies[value]:/[\u0600-\u06ff]/.test(value)?(error?'The request could not be completed. Please try again.':'Done.'):value;
 const get=id=>document.getElementById(id);
 try{
  const savedTheme=localStorage.getItem('rooz-theme');
@@ -620,18 +878,18 @@ const mode=params.get('mode')||'login';
 const token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname+location.search);
 
-const headings={login:'خوش برگشتی',register:'ساخت حساب جدید',forgot:'بازیابی رمز عبور',reset:'تنظیم رمز جدید',verify:'تأیید ایمیل',resend:'ارسال دوبارهٔ ایمیل تأیید',invite:'پذیرش دعوت دونفره',partner:'اتصال به پارتنر',disconnect:'قطع اتصال'};
+const headings={login:copy("خوش برگشتی","Welcome back"),register:copy("ساخت حساب جدید","Create an account"),forgot:copy("بازیابی رمز عبور","Recover your password"),reset:copy("تنظیم رمز جدید","Set a new password"),verify:copy("تأیید ایمیل","Verify your email"),resend:copy("ارسال دوبارهٔ ایمیل تأیید","Resend verification email"),invite:copy("پذیرش دعوت دونفره","Accept a partner invitation"),partner:copy("اتصال به پارتنر","Connect with a partner"),disconnect:copy("قطع اتصال","Disconnect")};
 const subheads={
- login:'برای دیدن تقویم، کارها و زمان‌های آزاد، وارد حسابت شو.',
- forgot:'ایمیلت را وارد کن تا لینک ساخت رمز جدید را برایت بفرستیم.',
- reset:'یک رمز عبور تازه با دست‌کم ۱۲ نویسه انتخاب کن.',
- verify:'برای تکمیل فعال‌سازی حسابت، دکمهٔ زیر را بزن.',
- resend:'اگر ایمیل تأیید به دستت نرسیده، دوباره ارسال می‌کنیم.',
- invite:'دعوت فضای مشترک منتظر تأیید توست.',
- partner:'لینک دعوت یک‌بارمصرف برای اتصال به پارتنرت بساز.',
- disconnect:'قطع ارتباط با فضای مشترک فعلی.'
+ login:copy("برای دیدن تقویم، کارها و زمان‌های آزاد، وارد حسابت شو.","Sign in to view your calendar, tasks and free time."),
+ forgot:copy("ایمیلت را وارد کن تا لینک ساخت رمز جدید را برایت بفرستیم.","Enter your email to get a password-reset link."),
+ reset:copy("یک رمز عبور تازه با دست‌کم ۱۲ نویسه انتخاب کن.","Choose a new password with at least 12 characters."),
+ verify:copy("برای تکمیل فعال‌سازی حسابت، دکمهٔ زیر را بزن.","Use the button below to finish activating your account."),
+ resend:copy("اگر ایمیل تأیید به دستت نرسیده، دوباره ارسال می‌کنیم.","If your verification email has not arrived, request another one."),
+ invite:copy("دعوت فضای مشترک منتظر تأیید توست.","Your invitation to a shared space is ready to review."),
+ partner:copy("لینک دعوت یک‌بارمصرف برای اتصال به پارتنرت بساز.","Create a single-use link to invite your partner."),
+ disconnect:copy("قطع ارتباط با فضای مشترک فعلی.","Disconnect from your current shared space.")
 };
-get('heading').textContent=headings[mode]||'خوش برگشتی';
+get('heading').textContent=headings[mode]||copy("خوش برگشتی","Welcome back");
 if(get('subhead'))get('subhead').textContent=subheads[mode]||'';
 for(const link of document.querySelectorAll('nav a[data-mode]')){if(link.dataset.mode===mode)link.setAttribute('aria-current','page');}
 for(const tab of document.querySelectorAll('.mode-tabs a[data-tab]')){if(tab.dataset.tab===mode)tab.setAttribute('aria-current','page');}
@@ -639,7 +897,7 @@ for(const tab of document.querySelectorAll('.mode-tabs a[data-tab]')){if(tab.dat
 const validEmail=v=>/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(v||'').trim());
 const setStatus=(text,isError=false)=>{
  const el=get('status');
- el.textContent=text||'';
+ el.textContent=localStatus(text,isError)||'';
  el.classList.toggle('error',Boolean(text&&isError));
  el.setAttribute('role',isError?'alert':'status');
 };
@@ -649,9 +907,9 @@ const setLoading=(button,loading,label)=>{
  button.setAttribute('aria-busy',String(loading));
  if(loading){
   button.dataset.prevText=label||button.textContent;
-  button.innerHTML='<span class="btn-spinner" aria-hidden="true"></span><span>در حال بررسی…</span>';
+  button.innerHTML='<span class="btn-spinner" aria-hidden="true"></span><span>'+copy('در حال بررسی…','Checking…')+'</span>';
  }else{
-  button.textContent=label||button.dataset.prevText||'ادامه';
+  button.textContent=label||button.dataset.prevText||copy("ادامه","Continue");
  }
 };
 const eyeOpen='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -663,7 +921,7 @@ const bindToggle=(btn,input)=>{
   const shown=input.type==='password';
   input.type=shown?'text':'password';
   btn.setAttribute('aria-pressed',String(shown));
-  btn.setAttribute('aria-label',shown?'پنهان‌کردن رمز':'نمایش رمز');
+  btn.setAttribute('aria-label',shown?copy("پنهان‌کردن رمز","Hide password"):copy("نمایش رمز","Show password"));
   btn.innerHTML=shown?eyeOff:eyeOpen;
  };
 };
@@ -674,6 +932,7 @@ for(const btn of document.querySelectorAll('button[data-toggle-for]')){
 const navigateSmooth=(url,replace=false)=>{
  const target=new URL(url,location.origin);
  if(target.origin!==location.origin)return;
+ if(english&&['/account','/login','/','/onboarding'].includes(target.pathname))target.searchParams.set('lang','en');
  document.body.classList.add('auth-exiting');
  const go=()=>replace?location.replace(target.href):location.href=target.href;
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)go();
@@ -681,16 +940,18 @@ const navigateSmooth=(url,replace=false)=>{
 };
 
 if(mode==='register'){
+ ${signupBirthPickerScript}
  let step=0,ticket='',busy=false;
  const fields=['email-step','code-step','profile-step'];
- const submitLabels=['ارسال کد تأیید','تأیید کد','ساخت حساب'];
+ const submitLabels=[copy("ارسال کد تأیید","Send verification code"),copy("تأیید کد","Verify code"),copy("ساخت حساب","Create account")];
  const hints=[
-  'ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.',
-  'کد شش‌رقمی ارسال‌شده به ایمیلت را وارد کن.',
-  'نام نمایشی و رمز عبور حسابت را تعیین کن.'
+  copy("ایمیلت را وارد کن تا کد تأیید ۶ رقمی برایت بفرستیم.","Enter your email to receive a six-digit code."),
+  copy("کد شش‌رقمی ارسال‌شده به ایمیلت را وارد کن.","Enter the six-digit code sent to your email."),
+  copy("نام نمایشی و رمز عبور حسابت را تعیین کن.","Choose a display name and password.")
  ];
  const update=()=>{
   fields.forEach((id,i)=>{get(id).hidden=i!==step});
+  if(step===2)birthPicker.show();
   document.querySelectorAll('.steps i').forEach((el,i)=>el.classList.toggle('on',i<=step));
   get('back').hidden=step===0;
   get('resend-code').hidden=step!==1;
@@ -704,6 +965,8 @@ if(mode==='register'){
   if(action==='signup-verify')payload.code=String(fields.get('code')||'').trim();
   if(action==='signup-complete'){
    payload.name=fields.get('name');
+   payload.birthDate=fields.get('birthDate');
+   payload.gender=fields.get('gender');
    payload.password=fields.get('password');
    payload.confirmPassword=fields.get('confirmPassword');
    payload.ticket=ticket;
@@ -712,31 +975,34 @@ if(mode==='register'){
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
   });
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'درخواست انجام نشد.');
+  if(!response.ok)throw Error(result.error||copy("درخواست انجام نشد.","The request could not be completed."));
   return result;
  };
- get('back').onclick=()=>{if(step>0&&!busy){step=step===2?0:step-1;if(step===0)ticket='';update()}};
+ get('back').onclick=()=>{if(step>0&&!busy){step=step===2?0:step-1;if(step===0){ticket='';birthPicker.reset();get('signup-gender').value=''}update()}};
  get('resend-code').onclick=async()=>{
   if(busy)return;
   busy=true;get('resend-code').disabled=true;
-  try{setStatus((await send('signup-resend')).message||'کد جدید ارسال شد.')}
+  try{setStatus((await send('signup-resend')).message||copy("کد جدید ارسال شد.","A new code has been sent."))}
   catch(error){setStatus(error.message,true)}
   finally{busy=false;get('resend-code').disabled=false}
  };
  get('wizard').onsubmit=async event=>{
   event.preventDefault();if(busy)return;setStatus('');
-  if(step===0&&!validEmail(get('signup-email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('signup-email').focus();return}
-  if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus('کد تأیید باید ۶ رقم باشد.',true);get('code').focus();return}
+  if(step===0&&!validEmail(get('signup-email').value)){setStatus(copy("لطفاً یک نشانی ایمیل معتبر وارد کن.","Enter a valid email address."),true);get('signup-email').focus();return}
+  if(step===1&&!/^[0-9]{6}$/.test(get('code').value.trim())){setStatus(copy("کد تأیید باید ۶ رقم باشد.","Enter a six-digit verification code."),true);get('code').focus();return}
   if(step===2){
-   if(!get('signup-name').value.trim()){setStatus('نام نمایشی را وارد کن.',true);get('signup-name').focus();return}
-   if(get('signup-password').value.length<12){setStatus('رمز عبور باید دست‌کم ۱۲ نویسه باشد.',true);get('signup-password').focus();return}
-   if(get('signup-password').value!==get('signup-confirm').value){setStatus('تکرار رمز عبور یکسان نیست.',true);get('signup-confirm').focus();return}
+   if(!get('signup-name').value.trim()){setStatus(copy("نام نمایشی را وارد کن.","Enter your display name."),true);get('signup-name').focus();return}
+   const birthError=birthPicker.check();
+   if(birthError){setStatus(birthError.error,true);birthError.target.focus();return}
+   if(!['female','male','other','undisclosed'].includes(get('signup-gender').value)){setStatus(copy("یک گزینه برای جنسیت انتخاب کن؛ در صورت تمایل می‌توانی اعلام نکنی.","Choose a gender option. You can select Prefer not to say."),true);get('signup-gender').focus();return}
+   if(get('signup-password').value.length<12){setStatus(copy("رمز عبور باید دست‌کم ۱۲ نویسه باشد.","Use at least 12 characters for your password."),true);get('signup-password').focus();return}
+   if(get('signup-password').value!==get('signup-confirm').value){setStatus(copy("تکرار رمز عبور یکسان نیست.","The passwords do not match."),true);get('signup-confirm').focus();return}
   }
   busy=true;setLoading(get('wizard-submit'),true,submitLabels[step]);
   try{
    if(step===0){await send('signup-start');step=1;update();get('code').focus()}
    else if(step===1){ticket=(await send('signup-verify')).ticket;step=2;update();get('signup-name').focus()}
-   else{const result=await send('signup-complete');navigateSmooth(result.next||'/onboarding',true);return}
+   else{const result=await send('signup-complete');const invite=token.match(/^invite:([a-f0-9]{64})$/)?.[1];navigateSmooth(invite?'/account?mode=invite#'+invite:result.next||'/onboarding',true);return}
   }catch(error){setStatus(error.message,true)}
   finally{busy=false;setLoading(get('wizard-submit'),false,submitLabels[step])}
  };
@@ -753,8 +1019,8 @@ if(mode==='register'){
  if(!showPassword){toggle.disabled=true;toggle.hidden=true;}
  bindToggle(toggle,get('password'));
 
- get('explain').textContent=mode==='invite'?'با پذیرش، فضای مشترک با فرستنده ساخته می‌شود. کارهای شخصی خصوصی می‌مانند.':mode==='disconnect'?'با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.':mode==='register'?'برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.':'';
- const defaultSubmit=mode==='login'?'ورود به روزاما':mode==='forgot'?'ارسال لینک بازیابی':mode==='reset'?'ذخیره رمز جدید':mode==='verify'?'تأیید ایمیل':mode==='resend'?'ارسال مجدد ایمیل':mode==='partner'?'ساخت لینک دعوت':mode==='disconnect'?'تأیید قطع ارتباط':'ادامه';
+ get('explain').textContent=mode==='disconnect'?copy("با تأیید، فضای مشترک بایگانی و دسترسی هر دو نفر قطع می‌شود. کارهای شخصی باقی می‌مانند.","If you confirm, your shared space will be archived and neither person will have access. Your personal tasks will remain."):mode==='register'?copy("برای شروع به پارتنر نیاز نداری. ایمیلت را پیش از ورود تأیید کن.","You do not need a partner to start. Verify your email before signing in."):'';
+ const defaultSubmit=mode==='login'?copy("ورود به روزاما","Sign in to Roozama"):mode==='forgot'?copy("ارسال لینک بازیابی","Send reset link"):mode==='reset'?copy("ذخیره رمز جدید","Save new password"):mode==='verify'?copy("تأیید ایمیل","Verify your email"):mode==='resend'?copy("ارسال مجدد ایمیل","Resend email"):mode==='partner'?copy("ساخت لینک دعوت","Create invitation link"):mode==='disconnect'?copy("تأیید قطع ارتباط","Confirm disconnect"):mode==='invite'?copy("پذیرش دعوت","Accept invitation"):copy("ادامه","Continue");
  get('submit').textContent=defaultSubmit;
  const inviteToken=mode==='invite'?token:token.startsWith('invite:')?token.slice(7):'';
  if(inviteToken)for(const link of document.querySelectorAll('nav a,.mode-tabs a')){
@@ -764,15 +1030,46 @@ if(mode==='register'){
    link.href=target.href;
   }
  }
- if(mode==='invite')fetch('/api/auth/status').then(r=>r.json()).then(result=>{if(!result.authenticated)setStatus('ابتدا از لینک ورود یا ثبت‌نام پایین وارد حساب شو، سپس دعوت را تأیید کن.')}).catch(()=>{});
+ let inviteAccount=null,submitting=false,cancelled=false;
+ if(mode==='invite'){
+  const preview=new AbortController(),submit=get('submit'),cancel=get('invite-cancel');
+  cancel.onclick=()=>{
+   if(submitting)return;
+   cancelled=true;preview.abort();submit.disabled=true;
+   navigateSmooth('/',true);
+  };
+  setStatus(copy("در حال بررسی دعوت…","Checking invitation…"));
+  fetch('/api/partner/invite-preview',{
+   method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+   signal:preview.signal,body:JSON.stringify({action:'invite_preview',token})
+  }).then(async response=>{
+   if(cancelled)return;
+   if(response.status===401){setStatus(copy("برای دیدن نام دعوت‌کننده و تصمیم‌گیری، از پایین وارد حساب شو یا ثبت‌نام کن.","Sign in or create an account below to see who invited you and decide whether to join."));return}
+   const result=await response.json();
+   if(!response.ok){setStatus(result.error||copy("دعوت بررسی نشد. لینک اصلی را دوباره باز کن.","We could not check this invitation. Open the original link again."),true);return}
+   if(cancelled)return;
+   if(typeof result.inviterName!=='string'||!result.inviterName.trim()||typeof result.account!=='string')throw Error(copy("نام دعوت‌کننده دریافت نشد. از فرستنده لینک تازه بگیر.","We could not retrieve the inviter’s name. Ask the sender for a new link."));
+   inviteAccount=result.account;
+   const name=document.createElement('bdi');
+   name.dir='auto';name.textContent=result.inviterName;
+   get('subhead').replaceChildren(copy("دعوت برای فضای دونفره از طرف ","Invitation to a shared space from "),name);
+   get('explain').textContent=copy("با پذیرش، با همین فرد فضای دونفره می‌سازی. کارهای شخصی خصوصی می‌مانند؛ زمان یا جزئیات رویدادهای شخصی طبق تنظیم نمایش هر رویداد به پارتنر نشان داده می‌شود.","Accepting creates a shared space with this person. Your personal tasks stay private. For personal events, your partner sees times or details according to the visibility you set for each event.");
+   submit.hidden=false;submit.disabled=false;
+   setStatus('');
+  }).catch(()=>{if(!cancelled)setStatus(copy("نتوانستیم دعوت را بررسی کنیم. لینک اصلی دعوت را دوباره باز کن.","We could not check this invitation. Open the original invitation link again."),true)});
+ }
  if(mode==='partner'){
-  const link=document.createElement('a');link.href='/account?mode=disconnect';link.textContent='قطع ارتباط فعلی';get('explain').append(link);
+  const link=document.createElement('a');link.href=english?'/account?mode=disconnect&lang=en':'/account?mode=disconnect';link.textContent=copy("قطع ارتباط فعلی","Disconnect from current partner");get('explain').append(link);
  }
  get('form').onsubmit=async event=>{
-  event.preventDefault();setStatus('');
-  if(showEmail&&!validEmail(get('email').value)){setStatus('لطفاً یک نشانی ایمیل معتبر وارد کن.',true);get('email').focus();return}
-  if(showPassword&&!get('password').value){setStatus('لطفاً رمز عبور را وارد کن.',true);get('password').focus();return}
-  if(mode==='reset'&&get('password').value.length<12){setStatus('رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.',true);get('password').focus();return}
+  event.preventDefault();
+  if(submitting||mode==='invite'&&(!inviteAccount||cancelled))return;
+  setStatus('');
+  if(showEmail&&!validEmail(get('email').value)){setStatus(copy("لطفاً یک نشانی ایمیل معتبر وارد کن.","Enter a valid email address."),true);get('email').focus();return}
+  if(showPassword&&!get('password').value){setStatus(copy("لطفاً رمز عبور را وارد کن.","Enter your password."),true);get('password').focus();return}
+  if(mode==='reset'&&get('password').value.length<12){setStatus(copy("رمز عبور جدید باید دست‌کم ۱۲ نویسه باشد.","Use at least 12 characters for your new password."),true);get('password').focus();return}
+  submitting=true;
+  if(mode==='invite')get('invite-cancel').disabled=true;
   setLoading(get('submit'),true,defaultSubmit);
   try{
    const dataMode=['invite','partner','disconnect'].includes(mode);
@@ -781,17 +1078,22 @@ if(mode==='register'){
    payload.token=token;
    payload.action=mode==='invite'?'accept':mode==='partner'?'invite':mode;
    payload.confirm=mode==='disconnect';
+   if(mode==='invite')payload.account=inviteAccount;
    const response=await fetch(dataMode?'/api/calendar':'/api/auth/'+mode,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
    });
    const result=await response.json();
-   if(!response.ok)throw Error(result.error||'دوباره تلاش کن.');
-   if(result.url){get('invitation').hidden=false;get('invitation').href=result.url;get('invitation').textContent=result.url;setStatus('لینک یک‌بارمصرف تا ۲۴ ساعت معتبر است. لینک را برای پارتنرت بفرست.')}
+   if(!response.ok)throw Error(result.error||copy("دوباره تلاش کن.","Please try again."));
+   if(result.url){get('invitation').hidden=false;get('invitation').href=result.url;get('invitation').textContent=result.url;setStatus(copy("لینک یک‌بارمصرف تا ۲۴ ساعت معتبر است. لینک را برای پارتنرت بفرست.","This single-use link is valid for 24 hours. Send it to your partner."))}
    else if(mode==='login'&&inviteToken){navigateSmooth('/account?mode=invite#'+inviteToken);return}
    else if(['login','invite','disconnect'].includes(mode)){navigateSmooth('/');return}
-   else setStatus(result.message||'انجام شد.');
+   else setStatus(result.message||copy("انجام شد.","Done."));
   }catch(error){setStatus(error.message,true)}
-  finally{setLoading(get('submit'),false,defaultSubmit)}
+  finally{
+   submitting=false;
+   setLoading(get('submit'),false,defaultSubmit);
+   if(mode==='invite')get('invite-cancel').disabled=false;
+  }
  };
 }
 `;

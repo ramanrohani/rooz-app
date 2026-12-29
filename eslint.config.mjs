@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     ".vinext/**",
     ".wrangler/**",
+    "deployment/.wrangler/**",
+    ".seo-launch-worktree/**",
     ".sites-runtime/**",
     "outputs/**",
     "work/**",

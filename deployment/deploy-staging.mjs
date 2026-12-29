@@ -1,10 +1,11 @@
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {assertPublishedStagingHealthy} from './staging-post-publish.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {verifyWorkerMetadata} from './staging-worker-metadata.mjs';
-import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,assertTelegramReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
+import {assertFeedbackReadiness,assertMigrationPending,assertMigrationReadiness,assertTelegramReadiness,checkRemoteTelegramUndoReadiness,readRemoteReadiness,wrangler} from './staging-d1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
@@ -28,8 +29,11 @@ for(const name of ['MAIL_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_WEBHOOK_SECRET'
 }
 console.log('Cloudflare Worker credential can read the expected rooz-staging secret names.');
 await verifyWorkerMetadata(workerEnv);
-const row=readRemoteReadiness({...workerEnv,CLOUDFLARE_API_TOKEN:d1Token});
+const readOnlyD1Env={...workerEnv,CLOUDFLARE_API_TOKEN:d1Token};
+const row=readRemoteReadiness(readOnlyD1Env);
 assertTelegramReadiness(row);
+checkRemoteTelegramUndoReadiness(readOnlyD1Env);
+console.log('Staging D1 migration 0022 receipt and four Telegram Undo triggers verified.');
 if(process.env.ROOZ_PUBLISH_STAGING!=='true'){
  if(row?.deletion_migration===1)assertMigrationReadiness(row);
  else assertMigrationPending(row);
@@ -52,20 +56,5 @@ try{
  writeFileSync(secretFile,JSON.stringify({DELETION_LEDGER_ENCRYPTION_KEY:rootKey,DELETION_LEDGER_DATA_KEYS:dataKeys}),{mode:0o600});
  wrangler(['deploy','--config',config,'--var',`ROOZ_RELEASE_SHA:${sha}`,'--var',`ACCOUNT_DELETION_ENABLED:${deletionEnabled}`,'--secrets-file',secretFile],{env:workerEnv,publish:true});
 }finally{rmSync(secretDir,{recursive:true,force:true})}
-for(let attempt=0;attempt<12;attempt++){
- try{
-  const response=await fetch('https://therealraman.shop/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
-  const body=await response.json();
-  if(response.ok&&body.environment==='staging'&&body.revision===sha&&
-   body.accountDeletion===true&&body.accountDeletionEnabled===deletionEnabled&&body.feedback===true&&body.feedbackStorage===true&&body.deletionLedgerReady===true&&body.cycleJournal===true&&body.googleCalendar===true){
-   const landing=await fetch('https://therealraman.shop/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
-   await landing.body?.cancel();
-   if(landing.ok){
-    console.log(`Staging landing page and health confirmed revision ${sha}`);
-    process.exit(0);
-   }
-  }
- }catch{ /* Retry during propagation. */ }
- await new Promise(resolve=>setTimeout(resolve,5000));
-}
-throw Error('Upload finished, but Staging did not confirm the landing page, exact revision and schema.');
+await assertPublishedStagingHealthy({sha,deletionEnabled});
+console.log(`Staging landing page and health confirmed revision ${sha}`);

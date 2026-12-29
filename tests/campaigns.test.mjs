@@ -21,6 +21,7 @@ test('campaign drafts require review, batch eligibility and explicit idempotent 
  sql.prepare('INSERT INTO ops_sessions VALUES(?,?,?,?,?)').run(actor.hash,actor.id,now,now+3600000,now+3600000);
  const admin=(body,who=actor)=>campaignRequest(new Request(origin+'/api/admin/campaigns',{method:'POST',body:JSON.stringify(body)}),env,who);
  const request=(path,body,user='u00')=>new Request(origin+'/api/'+path,{method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json',Cookie:'__Host-rooz_staging='+token,'X-Rooz-Account':user},body:body&&JSON.stringify(body)});
+ sql.prepare("INSERT INTO mu_notice_preferences(user_id,settings) VALUES('u00',?)").run(JSON.stringify({inApp:false,push:false,telegram:false,categories:['suggestions']}));
  const content={type:'suggestion',fa:{title:'پیشنهاد',message:'پیام'},en:{title:'Occasion',message:'A synthetic message'},audience:'all',users:[],channels:['inApp'],action:'',timezone:'UTC',
   event:{date:'2027-03-21',start:'09:00',end:'10:00',allDay:false,color:'#baa6da',reminder:15,location:''}};
  assert.equal(campaignContent({...content,action:'javascript:alert(1)'}),null);

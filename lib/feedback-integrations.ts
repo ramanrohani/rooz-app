@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 // Optional server-side GitHub Issue creation and Telegram admin alert helpers.
 // Keeps all credentials server-side and never forwards user PII or private attachments.
 
@@ -53,6 +54,7 @@ export async function notifyAdminTelegramNewReport(
  env: MultiEnv,
  report: { reference: string; category: FeedbackCategory; createdAt: number }
 ): Promise<boolean> {
+ if(telegramOmitted(env))return false;
  const botToken = env.TELEGRAM_BOT_TOKEN?.trim();
  const chatId = env.FEEDBACK_ADMIN_TELEGRAM_CHAT_ID?.trim();
  if (!botToken || !chatId) return false;

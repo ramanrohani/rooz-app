@@ -1,3 +1,4 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {appOrigin,type MultiEnv} from './multiuser-auth';
 import {campaignCategory,campaignsEnabled,type CampaignContent} from './campaigns';
 import {telegramNoticePolicy} from './notifications';
@@ -5,6 +6,7 @@ import {sendTelegramCampaign} from './multiuser-telegram';
 
 type Candidate={campaign:string;user_id:string;content:string;chat_id:string|null;language:string|null;active:number};
 export async function sendCampaignTelegram(env:MultiEnv,now:number){
+ if(telegramOmitted(env))return;
  if(!campaignsEnabled(env)||env.CAMPAIGN_TELEGRAM_ENABLED!=='true'||!env.TELEGRAM_BOT_TOKEN)return;
  const db=env.DB;
  await db.prepare(`UPDATE ops_campaign_recipients SET telegram_status='ambiguous' WHERE rowid IN(

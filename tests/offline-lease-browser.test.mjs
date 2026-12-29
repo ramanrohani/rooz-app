@@ -94,6 +94,48 @@ try{
  })),{sync:false,async:true});
  assert.deepEqual(await open(right,'b','B unsent'),['B unsent']);
  assert.equal(await valid(left),false,'A must not remain attached after sign-in to B');
+ assert.deepEqual(await left.evaluate(async()=>{
+  let uncertain=0;const proof=await window.fixture.connection.validateView(()=>uncertain++);
+  return {proof,uncertain};
+ }),{proof:'changed',uncertain:0},'A confirmed replacement is not transient and never gets a retry');
+ // Test the real view-validation method on a real wrapper. Only its source
+ // for the first native cookie reading is faulted, never the envelope/key.
+ const modes=await right.evaluate(async()=>{
+  const native=window.cookieStore,conn=window.fixture.connection;
+  async function run(mode){
+   let reads=0,uncertain=0,checkedWhileQuarantined=false;
+   Object.defineProperty(window,'cookieStore',{configurable:true,value:{async get(name){
+    reads++;if(reads>1&&uncertain===1)checkedWhileQuarantined=true;
+    if(mode==='missing')return null;
+    if(mode==='other')return {value:'c'.repeat(64)};
+    if(mode==='invalid')return {value:'bad'};
+    if(mode==='always'||reads===1)throw new DOMException('synthetic native failure','UnknownError');
+    if(mode==='replace-during-retry')return {value:'c'.repeat(64)};
+    return native.get(name);
+   }}});
+   try{const proof=await conn.validateView(()=>{uncertain++});return {proof,reads,uncertain,checkedWhileQuarantined}}
+   finally{Object.defineProperty(window,'cookieStore',{configurable:true,value:native})}
+  }
+  const result={};
+  for(const mode of ['recover','always','missing','other','invalid','replace-during-retry'])result[mode]=await run(mode);
+  return result;
+ });
+ assert.deepEqual(modes.recover,{proof:'current',reads:3,uncertain:1,checkedWhileQuarantined:true},'Recovery needs a fresh matching cookie, wrapper, then cookie again');
+ for(const mode of ['always','invalid'])assert.deepEqual(modes[mode],{proof:'unknown',reads:2,uncertain:1,checkedWhileQuarantined:true},mode+' stays indeterminate and denied');
+ assert.deepEqual(modes['replace-during-retry'],{proof:'changed',reads:2,uncertain:1,checkedWhileQuarantined:true},'Confirmed replacement during retry remains a hard denial');
+ for(const mode of ['missing','other'])assert.deepEqual(modes[mode],{proof:'changed',reads:1,uncertain:0,checkedWhileQuarantined:false},mode+' denies immediately');
+ // Persistent uncertainty is not permission to read or modify the vault.
+ assert.deepEqual(await right.evaluate(async()=>{
+  const native=window.cookieStore,connection=window.fixture.connection;
+  Object.defineProperty(window,'cookieStore',{configurable:true,value:{async get(){throw new DOMException('synthetic persistent failure','UnknownError')}}});
+  try{
+   const proof=await connection.validateView(()=>{});
+   const valid=await connection.valid();
+   let read=false;
+   try{await connection.transaction();read=true}catch{}
+   return {proof,valid,read};
+  }finally{Object.defineProperty(window,'cookieStore',{configurable:true,value:native})}
+ }),{proof:'unknown',valid:false,read:false});
  // A late local expiration callback now observes B's replacement cookie and
  // wrapper. It may close A, but must not erase the active B attachment.
  await revoke(left);
@@ -113,6 +155,7 @@ try{
  await right.evaluate(()=>window.restoreFixtureCookieReader());
  assert.equal((await context.cookies(origin)).some(cookie=>cookie.name==='__Host-rooz_local'),true,'Uncertain cookie identity must not be blindly expired');
  assert.equal(await valid(right),false,'The exact wrapper must still be revoked when reading the cookie fails');
+ assert.equal(await right.evaluate(()=>window.fixture.connection.validateView(()=>{throw Error('Missing wrapper is not indeterminate')})),'changed','No viewport retry can revive the revoked wrapper');
  assert.equal(await right.evaluate(async()=>!!await (await import('/fixture.mjs')).connect()),false,'The recovered reader must not reopen an expired vault');
  assert.equal(await login(right,'bAgain'),204);
  assert.deepEqual(await open(right,'b'),['B unsent']);

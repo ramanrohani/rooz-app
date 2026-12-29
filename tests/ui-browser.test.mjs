@@ -8,6 +8,7 @@ import {captureBrowserCoverage,coverageBundlePath} from './helpers/coverage.mjs'
 import {createRequire} from 'node:module';
 const engine=createRequire(import.meta.url)('playwright')[process.env.BROWSER||'chromium'];
 const dir=mkdtempSync(tmpdir()+'/rooz-browser-');
+const screenshots=process.env.ROOZ_SCREENSHOT_DIR||dir;
 const coveredBundle=coverageBundlePath('calendar-browser.js');
 const bundle=coveredBundle||dir+'/app.js';
 await build({stdin:{contents:"import React from 'react';import{createRoot}from'react-dom/client';import App from './app/calendar-app';createRoot(document.getElementById('root')).render(<App/>);",resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',outfile:bundle,sourcemap:coveredBundle?'inline':false});
@@ -29,7 +30,7 @@ try{
    await page.goto(origin);
    await page.getByText('در حال دریافت برنامه‌ها…',{exact:true}).waitFor({state:'hidden'});
    if(couple&&width<768){const coupleNav=page.locator('.bottom-nav');await coupleNav.getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.free-panel').count(),1,'connected couple dashboard must render');assert.equal(await page.locator('.timeline-person').count(),2,'both partner schedules must render');await coupleNav.getByRole('button',{name:'روز من',exact:true}).click();}
-   if(couple&&width===390){mkdirSync('docs/ui-ux-stabilization-screenshots',{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:'docs/ui-ux-stabilization-screenshots/my-day-390.png',fullPage:true});}
+   if(couple&&width===390){mkdirSync(screenshots,{recursive:true});await page.locator('.bottom-nav').getByRole('button',{name:'زمان ما',exact:true}).click();assert.equal(await page.locator('.partner-cycle-card').count(),0,'no cycle card without consent');assert.equal(await page.locator('.mood-card').count(),1,'mood sharing is visible in Couple Mode');await page.getByRole('button',{name:/دلم بغل می‌خواد/}).click();assert.equal(await page.getByRole('button',{name:'ارسال حس‌وحال'}).isEnabled(),true);await page.screenshot({path:screenshots+'/our-time-390.png',fullPage:true});await page.locator('.bottom-nav').getByRole('button',{name:'روز من',exact:true}).click();await page.screenshot({path:screenshots+'/my-day-390.png',fullPage:true});}
    if(couple&&width===390){
     await page.locator('.bottom-nav').getByRole('button',{name:'کارها',exact:true}).click();
     const title=page.locator('.personal-pane input').first();
@@ -72,7 +73,19 @@ try{
      const after=await page.locator('.bottom-nav').boundingBox();
      assert.ok(before&&after&&Math.abs(before.y-after.y)<=1,'bottom nav stays anchored');
     }else await target.click();
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`overflow ${width} ${label}`);
+    const overflow=await page.evaluate(()=>{
+     const {scrollWidth}=document.documentElement;
+     if(scrollWidth<=innerWidth+1)return null;
+     const elements=[...document.querySelectorAll('body *')].filter(el=>{
+      const {left,right}=el.getBoundingClientRect();
+      return left< -1||right>innerWidth+1;
+     }).slice(0,12).map(el=>{
+      const {left,right}=el.getBoundingClientRect();
+      return [el.localName,el.getAttribute('class'),Math.round(left),Math.round(right)];
+     });
+     return {scrollWidth,innerWidth,elements};
+    });
+    assert.equal(overflow,null,`overflow ${width} ${couple?'couple':'solo'} ${label}: ${JSON.stringify(overflow)}`);
     if(!active&&label!=='تنظیمات')assert.ok(!/پارتنر|دونفره|همدیگر|هردومون|کارهای مشترک|کنار هم/.test(await page.locator('main').innerText()),`solo copy ${label}`);
     checks++;
    }
@@ -138,7 +151,10 @@ try{
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('.event-sheet')).opacity==='1');
     assert.ok((await sheet.boundingBox()).height<680);
     assert.equal(await sheet.locator('.event-when .rooz-picker-trigger').count(),3);
-    assert.equal(await sheet.locator('details.event-options[open]').count(),0);
+    assert.equal(await sheet.locator('details.event-options').count(),0,'event details are not collapsible');
+    assert.equal(await sheet.locator('.event-options select').isVisible(),true);
+    assert.equal(await sheet.locator('.event-options textarea').isVisible(),true);
+    assert.equal(await sheet.locator('.event-palette button').count(),15);
     const head=sheet.locator('.modal-head');
     const original=await page.locator('html').evaluate(el=>({...el.dataset}));
     for(const theme of ['green','navy','violet','rose','ocean','teal','amber','wine','slate','indigo','black','light']){
@@ -171,11 +187,11 @@ try{
     assert.ok(await body.evaluate(el=>el.scrollTop>0));
     assert.ok(Math.abs((await head.boundingBox()).y-top)<1,'scroll keeps header in place');
     await page.setViewportSize({width,height:950});
-    const extras=sheet.locator('details.event-options');
-    assert.match(await extras.locator('summary').innerText(),/دسته‌بندی، رنگ و یادداشت/);
-    await extras.locator('summary').click();
+    const extras=sheet.locator('section.event-options');
+    assert.match(await extras.getByRole('heading').innerText(),/دسته‌بندی، رنگ و یادداشت/);
+    assert.equal(await extras.locator('summary').count(),0,'no expansion control is required');
+    assert.equal(await extras.locator('select').isVisible(),true);
     assert.equal(await extras.locator('textarea').isVisible(),true);
-    await extras.locator('summary').click();
     await sheet.locator('.event-repeat select').selectOption('weekly');
     assert.match(await sheet.locator('.event-repeat option:checked').innerText(),/هفتگی/);
     assert.ok(await sheet.locator('.event-schedule select').last().isVisible());

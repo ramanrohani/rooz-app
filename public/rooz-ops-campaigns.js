@@ -1,5 +1,5 @@
 import {api,t,el,field,button,announce,select,sensitive} from './rooz-ops-common.js';
-import {localInstant,zonedFields} from './rooz-admin-picker.js';
+import {localInstant,zonedFields,add,fmt,key,parse,startMonth,startWeek,today} from './rooz-admin-picker.js';
 
 const blank={type:'general',audience:'all',users:[],channels:['inApp'],action:'',image:'',timezone:'UTC',fa:{title:'',message:''},en:{title:'',message:''}};
 const template={date:'',start:'09:00',end:'10:00',allDay:false,color:'#baa6da',reminder:15,location:''};
@@ -13,7 +13,8 @@ const types=[
  ['general',t('اطلاعیه عمومی','General announcement')],['individual',t('پیام فردی','Individual message')],
  ['scheduled',t('اطلاعیه زمان‌بندی‌شده','Scheduled announcement')],['feature',t('قابلیت جدید','Feature announcement')],
  ['maintenance',t('نگهداری','Maintenance')],['welcome',t('خوش‌آمدگویی','Welcome message')],
- ['suggestion',t('رویداد پیشنهادی','Suggested event')],['seasonal',t('مناسبت','Seasonal campaign')]
+ ['suggestion',t('رویداد پیشنهادی','Suggested event')],['seasonal',t('اطلاعیهٔ مناسبتی','Seasonal campaign')],
+ ['date_marks',t('پیشنهاد تعطیلی و مناسبت در تقویم','Suggest calendar day badges')]
 ];
 const audiences=[
  ['all',t('همهٔ کاربران واجد شرایط','All eligible users')],['selected',t('کاربران انتخاب‌شده','Selected users')],
@@ -23,6 +24,55 @@ const audiences=[
 const states={draft:t('پیش‌نویس','Draft'),scheduled:t('زمان‌بندی‌شده','Scheduled'),publishing:t('در حال انتشار','Publishing'),
  published:t('منتشرشده','Published'),completed:t('پایان‌یافته','Completed'),cancelled:t('لغوشده','Cancelled'),
  expired:t('منقضی‌شده','Expired'),failed:t('ارسال ناقص یا ناموفق','Failed or partially sent')};
+const markLabels={holiday:t('تعطیلی','Holiday'),occasion:t('مناسبت','Occasion')};
+const localCalendar=t('persian','gregory');
+function markText({date,kind}){
+ return fmt(parse(date),{dateStyle:'long'},localCalendar)+' · '+markLabels[kind];
+}
+function markChooser(initial){
+ const marks=[...(initial||[])],limit=24;
+ const type=option(Object.entries(markLabels),'holiday');
+ const month=el('strong',{'aria-live':'polite'}),grid=el('div',{class:'mark-grid'});
+ const selected=el('ul',{class:'mark-list'}),count=el('p',{role:'status'});
+ let first=startMonth(marks.length?parse(marks[0].date):today(),localCalendar);
+ function render(focus){
+  const next=startMonth(add(first,32),localCalendar),begin=startWeek(first);
+  month.textContent=fmt(first,{month:'long',year:'numeric'},localCalendar);
+  grid.replaceChildren(...Array.from({length:7},(_,i)=>el('small',{title:fmt(add(begin,i),{weekday:'long'},localCalendar)},fmt(add(begin,i),{weekday:'narrow'},localCalendar))));
+  for(let i=0;i<42;i++){
+   const day=add(begin,i);
+   if(day>=next)break;
+   if(day<first){grid.append(el('span'));continue}
+   const date=key(day),index=marks.findIndex(m=>m.date===date),mark=marks[index];
+   const cell=button(fmt(day,{day:'numeric'},localCalendar),()=>{
+    if(mark)marks.splice(index,1);
+    else if(marks.length<limit)marks.push({date,kind:type.value});
+    marks.sort((a,b)=>a.date.localeCompare(b.date));
+    render(date);
+   },'mark-day');
+   cell.setAttribute('aria-pressed',String(!!mark));
+   cell.setAttribute('aria-label',mark?markText(mark):fmt(day,{dateStyle:'full'},localCalendar));
+   cell.dataset.date=date;
+   cell.disabled=!mark&&marks.length>=limit;
+   grid.append(cell);
+   if(focus===date)cell.focus({preventScroll:true});
+  }
+  count.textContent=t('روزهای انتخاب‌شده: ','Selected days: ')+marks.length.toLocaleString(t('fa','en'))+t(' از ۲۴',' of 24');
+  selected.replaceChildren(...marks.map((m,i)=>{
+   const remove=button(t('حذف','Remove'),()=>{marks.splice(i,1);render(m.date)});
+   remove.setAttribute('aria-label',t('حذف ','Remove ')+markText(m));
+   return el('li',{},el('span',{},markText(m)),remove);
+  }));
+ }
+ const move=step=>{first=startMonth(add(first,step<0?-1:32),localCalendar);render()};
+ const panel=el('fieldset',{class:'mark-chooser'},el('legend',{},t('نشان روزهای تقویم','Calendar day badges')),
+  el('p',{},t('نوع نشان را انتخاب کنید و روی یک یا چند روز بزنید. هر نفر خودش انتخاب می‌کند کدام نشان‌ها را در تقویمش ببیند. این نشان‌ها زمانی را رزرو نمی‌کنند.',
+   'Select a badge type, then tap one or more days. Recipients choose which badges to keep. No time is booked.')),
+  field(t('نوع نشان برای انتخاب‌های بعدی','Badge for next selections'),type),
+  el('div',{class:'mark-month'},button(t('ماه قبل','Previous month'),()=>move(-1)),month,button(t('ماه بعد','Next month'),()=>move(1))),grid,count,selected);
+ render();
+ return {panel,marks};
+}
 export async function campaignsView(root,params,refresh){
  const data=await api('campaigns');
  const selected=data.campaigns.find(c=>c.id===params.get('id'));
@@ -56,6 +106,9 @@ export async function campaignsView(root,params,refresh){
     el('h2',{},selected.name),(selected.hasImage||content.image)?el('img',{src:selected.hasImage?'/api/admin/campaigns?image='+encodeURIComponent(selected.id):content.image,width:64,height:64,alt:''}):null,el('p',{},t('گیرندگان برآورد شده','Estimated recipients')+' '+preview.estimate),
     el('p',{},preview.content.channels.join(', ')+' · '+new Date(selected.publish_at).toISOString()),
     el('h3',{},content.fa.title),el('p',{},content.fa.message),el('h3',{},content.en.title),el('p',{},content.en.message));
+   if(content.type==='date_marks')box.append(
+    el('p',{},t('فقط داخل برنامه · ','In app only · ')+audiences.find(([key])=>key===content.audience)[1]),
+    el('ul',{class:'mark-list'},...preview.content.marks.map(m=>el('li',{},markText(m)))));
    box.append(button(t('انصراف','Cancel'),()=>box.close()),button(t('تأیید و انتشار','Confirm publication'),async()=>{
     box.close();await sensitive(t('تأیید انتشار','Confirm publication'),selected.name,()=>run('publish',{confirm:true,estimate:preview.estimate}));
    },'primary'));
@@ -71,7 +124,8 @@ export async function campaignsView(root,params,refresh){
  const faTitle=control('input',content.fa.title,{maxlength:100,required:''}),enTitle=control('input',content.en.title,{maxlength:100,required:''});
  const faBody=control('textarea',content.fa.message,{maxlength:2000,required:''}),enBody=control('textarea',content.en.message,{maxlength:2000,required:''});
  const type=option(types,content.type);
- const audience=option(audiences,content.audience);
+ const audience=option([['',t('انتخاب مخاطبان','Choose recipients')],...audiences],content.audience);
+ audience.required=true;
  const users=control('input',content.users.join(', '),{maxlength:5000,dir:'ltr'});
  const inApp=el('input',{type:'checkbox'}),push=el('input',{type:'checkbox'});const telegram=el('input',{type:'checkbox'});telegram.checked=content.channels.includes('telegram');inApp.checked=content.channels.includes('inApp');push.checked=content.channels.includes('push');
  const link=option([['',t('بدون پیوند','No link')],'/?page=calendar','/?page=board','/?page=settings','/?page=goals'],content.action);
@@ -99,7 +153,15 @@ export async function campaignsView(root,params,refresh){
  const loc=control('input',event.location,{maxlength:180});
  const eventFields=el('fieldset',{},el('legend',{},t('رویداد پیشنهادی','Suggested event')),eventDate,eventEnd,field(t('تمام روز','All day'),allDay),
   field(t('رنگ','Color'),color),field(t('دقیقه یادآوری','Reminder minutes'),reminder),field(t('مکان','Location'),loc));
- const toggle=()=>{eventFields.hidden=type.value!=='suggestion'};type.addEventListener('change',toggle);toggle();
+ const chooser=markChooser(content.marks);
+ const toggle=()=>{
+  const marks=type.value==='date_marks';
+  eventFields.hidden=type.value!=='suggestion';
+  chooser.panel.hidden=!marks;
+  inApp.disabled=push.disabled=telegram.disabled=link.disabled=marks;
+  if(marks){inApp.checked=true;push.checked=false;telegram.checked=false;link.value=''}
+ };
+ type.addEventListener('change',()=>{if(type.value==='date_marks')audience.value='';toggle()});toggle();
  const upload=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp'});
  async function saveImage(data){
   try{await api('campaigns',{action:'image',id:selected.id,revision:selected.revision,image:data});refresh(new URLSearchParams({id:selected.id}))}catch(e){problem(e)}
@@ -117,7 +179,7 @@ export async function campaignsView(root,params,refresh){
    button(t('حذف تصویر','Remove image'),()=>void saveImage(null)));
   root.append(cover);
  }
- const form=el('form',{class:'frame campaign-form'},field(t('نام','Campaign name'),name),field(t('نوع','Type'),type),
+ const form=el('form',{class:'frame campaign-form'},field(t('نام','Campaign name'),name),field(t('نوع','Type'),type),chooser.panel,
   field(t('عنوان فارسی','Persian title'),faTitle),field(t('پیام فارسی','Persian message'),faBody),
   field(t('عنوان انگلیسی','English title'),enTitle),field(t('پیام انگلیسی','English message'),enBody),
   field(t('مخاطبان','Audience'),audience),field(t('شناسهٔ کاربران (با ویرگول)','User IDs (comma separated)'),users),
@@ -127,9 +189,12 @@ export async function campaignsView(root,params,refresh){
   e.preventDefault();
   try{
    if(type.value==='suggestion'&&!allDay.checked&&eventDate.dataset.date!==eventEnd.dataset.date)throw Error(t('شروع و پایان باید در یک روز باشند.','Choose the same day for start and end.'));
+   if(type.value==='date_marks'&&!chooser.marks.length)throw Error(t('حداقل یک روز را انتخاب کنید.','Select at least one day.'));
    const draft={type:type.value,fa:{title:faTitle.value,message:faBody.value},en:{title:enTitle.value,message:enBody.value},
     audience:audience.value,users:users.value.split(',').map(s=>s.trim()).filter(Boolean),channels:[...(inApp.checked?['inApp']:[]),...(push.checked?['push']:[]),...(telegram.checked?['telegram']:[])],
-    timezone:timezone.value,image:image.value,action:link.value,event:{date:eventDate.dataset.date,start:eventDate.dataset.time,end:eventEnd.dataset.time,allDay:allDay.checked,color:color.value,reminder:Number(reminder.value),location:loc.value}};
+    timezone:timezone.value,image:image.value,action:link.value,
+    ...(type.value==='date_marks'?{marks:chooser.marks}:{}),
+    ...(type.value==='suggestion'?{event:{date:eventDate.dataset.date,start:eventDate.dataset.time,end:eventEnd.dataset.time,allDay:allDay.checked,color:color.value,reminder:Number(reminder.value),location:loc.value}}:{})};
    if(!Number.isFinite(stamp(from))||!Number.isFinite(stamp(until)))throw Error(t('زمان انتخاب‌شده در این منطقه معتبر یا یکتا نیست.','Choose an unambiguous date and time in this time zone.'));
    const saved=await api('campaigns',{action:'save',id:selected?.id,revision:selected?.revision,name:name.value,content:draft,publishAt:stamp(from),expires:stamp(until)});
    announce(t('پیش‌نویس ذخیره شد.','Draft saved.'));refresh(new URLSearchParams({id:saved.id}));

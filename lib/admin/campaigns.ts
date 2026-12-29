@@ -1,3 +1,4 @@
+import {telegramOmitted} from '../staging-integration-mode';
 import {decodeCampaignImage,imageResponse} from '../campaign-image';
 import {availableCampaignChannels,audienceFilter,audienceTables,campaignContent,campaignsEnabled} from '../campaigns';
 import {rateLimit,readBody} from '../multiuser-auth';
@@ -60,6 +61,7 @@ export async function campaignRequest(req:Request,env:AdminEnv,actor:Actor){
  }
  const content=action==='save'||action==='preview'?campaignContent(body.content):source&&campaignContent(JSON.parse(source.content));
  if(!content)return problem('invalid_campaign',400);
+ if(telegramOmitted(env)&&content.channels.includes('telegram'))return problem('STAGING_LIMITED_TELEGRAM_DEFERRED',503);
  const filtered=availableCampaignChannels(content,env);
  const filter=audienceFilter(filtered,now);
  const audience=async()=>Number((await db.prepare('SELECT COUNT(*) AS n '+audienceTables+' WHERE '+filter.sql).bind(...filter.args).first<{n:number}>())?.n||0);

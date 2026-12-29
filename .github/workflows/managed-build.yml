@@ -1,0 +1,53 @@
+name: Build immutable Roozama staging artifact
+on:
+  push:
+    branches: [feature/multiuser-staging]
+permissions:
+  contents: read
+concurrency:
+  group: rooz-build-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'ramanrohani/rooz-app' && github.ref_protected && (github.event.repository.private || vars.ROOZ_APPROVED_REPOSITORY_VISIBILITY == 'public') && (vars.ROOZ_MANAGED_BUILDS == 'enabled' || vars.ROOZ_MANAGED_RELEASES == 'enabled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { ref: '${{ github.sha }}', path: control, persist-credentials: false }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { ref: '${{ github.sha }}', path: source, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0, cache: npm, cache-dependency-path: source/package-lock.json }
+      - name: Reuse Vite compiler cache only (never bundle, DB, env, or credentials)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: source/.ci-vite-cache
+          key: rooz-trusted-v1-${{ runner.os }}-node22-${{ hashFiles('source/package-lock.json') }}-${{ github.sha }}
+      - name: Build isolated candidate
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          npm ci --ignore-scripts --no-fund --no-audit
+          mkdir -p .ci-vite-cache
+          ln -s "$PWD/.ci-vite-cache" node_modules/.vite
+          npm run typecheck
+          npm run build
+          node --input-type=module -e "import {treeHash} from '../control/deployment/release/policy.mjs'; console.log('Build digest:',treeHash('dist'))"
+      - id: pack
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rooz-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: source/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Identify artifact for independent verification (no keys)
+        env:
+          ARCHIVE_SHA: ${{ steps.pack.outputs.artifact-digest }}
+          ARTIFACT_ID: ${{ steps.pack.outputs.artifact-id }}
+        run: |
+          printf 'Run: %s, attempt: %s, artifact: %s, ZIP digest: %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" "$ARCHIVE_SHA" >> "$GITHUB_STEP_SUMMARY"

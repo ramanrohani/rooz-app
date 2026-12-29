@@ -865,3 +865,14 @@ dialog p {
 .campaign-review p{white-space:pre-wrap;overflow-wrap:anywhere}
 rooz-date-time>button{min-height:44px;padding:.5rem 1rem;margin-block:.25rem}
 @media(max-width:600px){.campaign-form{grid-template-columns:minmax(0,1fr)}}
+.mark-chooser{border:1px solid var(--line);border-radius:1rem;padding:1rem}
+.mark-chooser legend,.mark-chooser p[role=status]{color:var(--accent);font-weight:600}
+.mark-chooser>p{margin:.3rem 0 .8rem}
+.mark-month,.mark-list li{display:flex;align-items:center;justify-content:space-between;gap:.4rem;flex-wrap:wrap}
+.mark-month,.mark-grid{max-width:26rem;margin:1rem auto}
+.mark-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.2rem;text-align:center}
+.mark-grid small{color:var(--muted)}
+.mark-day{min-height:2.7rem;padding:0;border-radius:.7rem;background:var(--panel-raised);color:var(--text);border:1px solid transparent}
+.mark-day[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.mark-list{list-style:none;margin:0;padding:0}
+.mark-list li{border-top:1px solid var(--line);padding-block:.5rem}

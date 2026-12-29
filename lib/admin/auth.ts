@@ -62,6 +62,15 @@ export function audit(db:D1Database,actor:string|null,action:string,target:strin
   (afterWrite?' WHERE changes()>0':'')).bind(actor,action,target,Date.now(),outcome);
 }
 
+type ListAction = 'user_identity_list'|'user_directory_list'|'feedback_list';
+
+// One event per returned page. Never copy search terms, user IDs or titles to the audit log.
+export async function auditListRead(db:D1Database,actor:Actor,action:ListAction,count:number) {
+ if (!Number.isSafeInteger(count)||count<0||count>25) throw new Error('Invalid audit count');
+ const result=await audit(db,actor.id,action,'results:'+count,'ok').run();
+ if (result.meta.changes!==1) throw new Error('Audit write was not confirmed');
+}
+
 async function limited(db:D1Database,key:string,max:number,period:number) {
  const now = Date.now();
  const row = await db.prepare(`INSERT INTO ops_limits(key,count,expires_at) VALUES(?,1,?)

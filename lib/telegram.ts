@@ -1,9 +1,11 @@
+import {telegramOmitted,disabledTelegramResponse,LIMITED_TELEGRAM_CODE,type StagingIntegrationModeEnv} from './staging-integration-mode';
 import {sessionUser, type InternalConfig} from './internal-auth';
 import {expandEvents} from './features';
 import {type Event} from './calendar';
-export type TelegramEnv=InternalConfig&{DB:D1Database;TELEGRAM_BOT_TOKEN?:string};
+export type TelegramEnv=StagingIntegrationModeEnv&InternalConfig&{DB:D1Database;TELEGRAM_BOT_TOKEN?:string};
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'private, no-store'}});
 export async function telegramCall(env:TelegramEnv,method:string,body:unknown){
+ if(telegramOmitted(env))throw Error(LIMITED_TELEGRAM_CODE);
  if(!env.TELEGRAM_BOT_TOKEN)throw Error('TELEGRAM_NOT_CONFIGURED');
  const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
  const value:any=await r.json();if(!r.ok||!value.ok)throw Error(value.error_code===401?'BOT_TOKEN_INVALID':value.error_code===409?'BOT_POLLING_CONFLICT':value.error_code===403?'BOT_BLOCKED':'TELEGRAM_REQUEST_FAILED');return value.result;
@@ -18,6 +20,7 @@ export async function telegramDisplayName(db:D1Database,userId:string){
 const persianTime=(time:string)=>time.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 const digest=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 export async function telegramRequest(req:Request,env:TelegramEnv){
+ if(telegramOmitted(env))return disabledTelegramResponse();
  const user=await sessionUser(req.headers.get('cookie')||'',env);if(!user)return json({error:'ابتدا وارد حساب روز شو.'},401);
  const db=env.DB;if(!db)return json({error:'ذخیره‌سازی در دسترس نیست.'},503);
  try{
@@ -64,6 +67,7 @@ export function dueReminders(rows:Event[],now:number){
  });
 }
 export async function runTelegram(env:TelegramEnv,now=Date.now()){
+ if(telegramOmitted(env))return;
  if(!env.TELEGRAM_BOT_TOKEN||!env.DB)return;
  const db=env.DB,lock=crypto.randomUUID();
  const claimed=await db.prepare("UPDATE telegram_state SET lease=?,lease_until=? WHERE id=1 AND lease_until<?").bind(lock,now+180000,now).run();if(!claimed.meta.changes)return;

@@ -15,8 +15,9 @@ try{
  walk(ast);assert.ok(filter);
  function filters(hasPartner,person='me'){
   const js=ts.transpileModule(filter,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;
-  const component=new Function('React','hasPartner','person','partner','setPerson','Users',js+';return MembersFilter;')(React,hasPartner,person,{name:'همراه'},()=>{},()=>null);
-  return renderToStaticMarkup(React.createElement(component));
+  const {Users}=require('lucide-react');
+  const component=new Function('React','Users',js+';return MembersFilter;')(React,Users);
+  return renderToStaticMarkup(React.createElement(component,{hasPartner,person,partnerName:'همراه',onChange:()=>{}}));
  }
  assert.ok(!filters(false).includes('هردومون'));
  assert.ok(!filters(false).includes('همراه'));

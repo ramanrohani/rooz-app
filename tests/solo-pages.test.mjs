@@ -22,8 +22,9 @@ try{
    const html=renderToStaticMarkup(React.createElement(App));
    const bottom=html.match(/<nav class="bottom-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
    const navButtons=bottom.match(/<button\b[^>]*>/g)||[];
-   const quickAdd=navButtons.filter(tag=>tag.includes('class="fab"'));
-   assert.equal(navButtons.length-quickAdd.length,cycleEligible?6:5,'tab count excludes quick-add action');
+   assert.equal(navButtons.filter(tag=>tag.includes('class="fab"')).length,0,'floating quick-add is outside mobile navigation');
+   assert.equal(navButtons.length,cycleEligible?6:5,'tab count excludes floating quick-add action');
+   const quickAdd=(html.match(/<button\b[^>]*>/g)||[]).filter(tag=>tag.includes('class="fab"'));
    const expectQuickAdd=!['cycle','settings','board','goals'].includes(page)&&!(page==='partner'&&couple);
    assert.equal(quickAdd.length,Number(expectQuickAdd),'quick-add stays reachable once on the eligible pages');
    if(expectQuickAdd)assert.ok(quickAdd[0].includes('aria-label="رویداد جدید"'));

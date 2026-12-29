@@ -20,10 +20,11 @@ export function planGoals(goals:GoalPlan[],sessions:GoalSession[],events:Event[]
  for(const goal of sorted){
   let remaining=Math.max(0,goal.target-goal.completed-goal.scheduled);
   if(!remaining)continue;
+  if(goal.deadline<today){impossible.push(goal.id);continue;}
   const weekdays=jsonArray(goal.weekdays).map(Number),excluded=jsonArray(goal.excluded_dates),excludedRanges=jsonArray(goal.excluded_ranges||'[]') as {start:string;end:string}[];
   const limit=Math.min(366,Math.max(0,Math.round((+parse(goal.deadline)-+parse(today))/86400000)));
   for(let day=0;day<=limit&&remaining>0;day++){
-   const date=key(add(parse(today),day));if(date<goal.start_date||!weekdays.includes(parse(date).getDay())||excluded.includes(date))continue;
+   const date=key(add(parse(today),day));if(date<goal.start_date||date>goal.deadline||!weekdays.includes(parse(date).getDay())||excluded.includes(date))continue;
    let daily=work.filter(s=>s.goal_id===goal.id&&s.date===date).reduce((n,s)=>n+minutes(s.end)-minutes(s.start),0);
    daily+=suggestions.filter(s=>s.goal_id===goal.id&&s.date===date).reduce((n,s)=>n+s.minutes,0);
    const start=Math.max(minutes(goal.preferred_start),...availability.map(a=>minutes(a.start)),day===0?Math.ceil((minutes(currentTime)+15)/15)*15:0);

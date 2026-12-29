@@ -1,0 +1,179 @@
+name: Managed Roozama release
+on:
+  push:
+    branches: [feature/multiuser-staging]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Reviewed target and action (production requires owner approval)
+        type: choice
+        required: true
+        options: [production-release, production-rollback, staging-release, staging-rollback]
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+concurrency:
+  group: ${{ startsWith(inputs.operation, 'production-') && 'cloudflare-production' || 'cloudflare-staging' }}
+  cancel-in-progress: false
+env:
+  ROOZ_APPROVED_REPOSITORY_VISIBILITY: ${{ vars.ROOZ_APPROVED_REPOSITORY_VISIBILITY }}
+  ROOZ_MANAGED_RELEASES: ${{ vars.ROOZ_MANAGED_RELEASES }}
+jobs:
+  policy:
+    if: github.repository == 'ramanrohani/rooz-app' && github.ref == 'refs/heads/feature/multiuser-staging' && vars.ROOZ_MANAGED_RELEASES == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      target: ${{ steps.select.outputs.target }}
+      action: ${{ steps.select.outputs.action }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - id: select
+        env:
+          OP: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then OP=staging-release; fi
+          case "$OP" in
+            production-release|production-rollback|staging-release|staging-rollback) ;;
+            *) exit 1;;
+          esac
+          printf 'target=%s\naction=%s\n' "${OP%-*}" "${OP#*-}" >> "$GITHUB_OUTPUT"
+      - name: Check protections and exact-SHA CI before requesting environment access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          TARGET: ${{ steps.select.outputs.target }}
+          OPERATION: ${{ steps.select.outputs.action }}
+        run: node deployment/release/control.mjs policy "$TARGET" "$OPERATION"
+  prepare-staging:
+    needs: policy
+    if: needs.policy.outputs.target == 'staging'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source_sha: ${{ steps.prepare.outputs.source_sha }}
+      build_run: ${{ steps.prepare.outputs.build_run }}
+      artifact_id: ${{ steps.prepare.outputs.artifact_id }}
+      anchor: ${{ steps.prepare.outputs.anchor }}
+      digest: ${{ steps.prepare.outputs.record_digest }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/control.mjs prepare staging "$OPERATION"
+  apply-staging:
+    needs: [policy, prepare-staging]
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - name: Install locked controller Wrangler; no lifecycle scripts, no credentials
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.prepare-staging.outputs.artifact_id }}
+          run-id: ${{ needs.prepare-staging.outputs.build_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rooz-built/dist
+          merge-multiple: true
+      - name: Validate signed artifact, preserve live bindings, deploy and check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          CF_TOKEN: ${{ secrets.ROOZ_STAGING_CF_TOKEN }}
+          D1_READ_TOKEN: ${{ secrets.ROOZ_STAGING_D1_READ_TOKEN }}
+          RECORD_ANCHOR: ${{ needs.prepare-staging.outputs.anchor }}
+          RECORD_DIGEST: ${{ needs.prepare-staging.outputs.digest }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/control.mjs apply staging "$OPERATION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: { name: 'staging-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
+  apply-production:
+    needs: policy
+    if: needs.policy.outputs.target == 'production' && github.event_name == 'workflow_dispatch'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/control.mjs prepare production "$OPERATION"
+      - name: Activate separately approved calendar-only version (no D1 token)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          CF_TOKEN: ${{ secrets.ROOZ_PRODUCTION_CF_TOKEN }}
+          RECORD_ANCHOR: ${{ steps.prepare.outputs.anchor }}
+          RECORD_DIGEST: ${{ steps.prepare.outputs.record_digest }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/control.mjs apply production "$OPERATION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: { name: 'production-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
+
+  release-summary:
+    needs: [policy, prepare-staging, apply-staging, apply-production]
+    if: always() && github.repository == 'ramanrohani/rooz-app' && vars.ROOZ_MANAGED_RELEASES == 'enabled'
+    permissions:
+      contents: none
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record gate status without revealing private release metadata
+        env:
+          TARGET: ${{ needs.policy.outputs.target }}
+          OP: ${{ needs.policy.outputs.action }}
+          POLICY: ${{ needs.policy.result }}
+          PREP: ${{ needs.prepare-staging.result }}
+          STAGE: ${{ needs.apply-staging.result }}
+          PROD: ${{ needs.apply-production.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          data = {k: os.environ.get(k) for k in ('TARGET','OP','POLICY','PREP','STAGE','PROD','GITHUB_SHA')}
+          safe = json.dumps(data, sort_keys=True)
+          with open(os.environ['RUNNER_TEMP']+'/release-outcome.json','w') as out: out.write(safe+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out: out.write('### Release gates\n```json\n'+safe+'\n```\n')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: 'release-outcome-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-outcome.json', if-no-files-found: error, retention-days: 14 }

@@ -36,6 +36,18 @@ try{
  const page=await fetch(origin+'/data-deletion');
  assert.equal(page.status,200);
  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ for(const lang of ['en','fa']){
+  const entry=await fetch(origin+'/?lang='+lang);
+  assert.equal(entry.status,200);
+  const landing=await entry.text(),markup=landing.match(/href="(\/account\?mode=register[^"]*)"/)?.[1];
+  assert.ok(markup,'guest page must contain the registration link');
+  const accountUrl=new URL(markup.replaceAll('&amp;','&'),origin);
+  assert.equal(accountUrl.searchParams.get('lang'),lang==='en'?'en':null);
+  const destination=await fetch(accountUrl);assert.equal(destination.status,200);
+  const rendered=await destination.text();
+  assert.ok(rendered.includes('<html lang="'+lang+'" dir="'+(lang==='en'?'ltr':'rtl')+'">'));
+  assert.ok(rendered.includes(lang==='en'?'Prefer not to say':'ترجیح می‌دهم نگویم'));
+ }
  console.log('Built Staging Worker responds in local workerd with isolated D1, readiness, privacy and security headers.');
 }finally{
  try{await server?.stop()}finally{rmSync(dir,{recursive:true,force:true})}

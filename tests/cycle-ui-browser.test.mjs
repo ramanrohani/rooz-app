@@ -90,6 +90,7 @@ try{
     const status=(text)=>page.getByRole('status').filter({hasText:text});
     await status('برای دیدن یا مدیریت اتصال پارتنر به اینترنت وصل شو.').waitFor();
     assert.equal(await status('هنوز پارتنری متصل نیست.').count(),0,'failed refresh must not show an unverified relationship status');
+    assert.equal(await page.locator('.couple-settings').count(),0,'offline partner controls stay hidden');
     assert.equal(await page.getByRole('button',{name:'قطع ارتباط',exact:true}).count(),0,'relationship controls are unavailable offline');
     assert.equal(await nav.getByRole('button',{name:'زمان ما',exact:true}).count(),0,'stale in-flight calendar cannot restore a disconnected pair');
     assert.equal(await page.locator('.partner-cycle-card').count(),0,'partner cycle remains hidden after failed refresh');
@@ -142,9 +143,74 @@ try{
   await page.setViewportSize({width,height:480});await page.getByRole('button',{name:'ذخیره رویداد',exact:true}).scrollIntoViewIfNeeded();
   assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'keyboard-sized sheet fits');
   await page.setViewportSize({width,height:812});
+  // Observe the native exit lifecycle before the actual Cancel gesture. The
+  // click/actionability round trip can finish after the real .29s transition
+  // or its 340ms safety close, so a later instantaneous open check is racy.
+  await dialog.evaluate(el=>{
+   const style=getComputedStyle(el),list=value=>value.split(',').map(part=>part.trim());
+   const properties=list(style.transitionProperty),durations=list(style.transitionDuration),delays=list(style.transitionDelay);
+   const ms=value=>parseFloat(value)*(value.endsWith('ms')?1:1000);
+   const opacityIndex=properties.lastIndexOf('opacity')>=0?properties.lastIndexOf('opacity'):properties.lastIndexOf('all');
+   const duration=opacityIndex>=0?ms(durations[opacityIndex%durations.length]):0;
+   const delay=opacityIndex>=0?ms(delays[opacityIndex%delays.length]):0;
+   const events=[];
+   const mark=(kind,details={})=>events.push({kind,t:performance.now(),open:el.open,motion:el.dataset.motion??null,fixed:document.body.style.position==='fixed',...details});
+   const click=event=>{if(event.target.closest?.('.cancel-event'))mark('cancel-click',{trusted:event.isTrusted})};
+   const transition=event=>{if(event.target===el&&event.propertyName==='opacity')mark(event.type,{trusted:event.isTrusted,elapsed:event.elapsedTime,pseudo:event.pseudoElement})};
+   const close=event=>mark('close',{trusted:event.isTrusted});
+   const observer=new MutationObserver(records=>{
+    if(records.some(record=>record.attributeName==='data-motion')&&el.dataset.motion==='closed'&&el.open){
+     const animating=typeof el.getAnimations==='function'&&el.getAnimations().some(animation=>animation.transitionProperty==='opacity'&&animation.playState!=='finished');
+     mark('closing',{animating});
+    }
+    if(records.some(record=>record.attributeName==='open')&&!el.open)mark('open-removed');
+   });
+   observer.observe(el,{attributes:true,attributeFilter:['data-motion','open']});
+   el.addEventListener('click',click,true);
+   el.addEventListener('transitionrun',transition,true);
+   el.addEventListener('transitionstart',transition,true);
+   el.addEventListener('transitionend',transition,true);
+   el.addEventListener('close',close,true);
+   // Observe, without changing, the native 340ms fallback used by this
+   // dialog hook. MutationObserver itself can be delivered after the CSS
+   // clock started, so its sample cannot measure the safety timer's age.
+   const nativeTimer=window.setTimeout;let timerId=0;
+   const tracedTimer=function(callback,delay,...args){
+    if(typeof callback!=='function'||delay!==340||!el.open||el.dataset.motion!=='closed'||!events.some(event=>event.kind==='cancel-click'&&event.trusted))return nativeTimer.call(window,callback,delay,...args);
+    const id=++timerId;mark('fallback-scheduled',{id,delay});
+    return nativeTimer.call(window,function(...values){
+     mark('fallback-fired',{id});const wasOpen=el.open;
+     try{return callback.apply(this,values)}finally{mark('fallback-returned',{id,closedByCallback:wasOpen&&!el.open})}
+    },delay,...args);
+   };
+   window.setTimeout=tracedTimer;
+   window.__cycleExitEvidence={duration,delay,events,cleanup(){
+    if(window.setTimeout===tracedTimer)window.setTimeout=nativeTimer;
+    observer.disconnect();el.removeEventListener('click',click,true);
+    for(const name of ['transitionrun','transitionstart','transitionend'])el.removeEventListener(name,transition,true);
+    el.removeEventListener('close',close,true);
+   }};
+  });
   await page.getByRole('button',{name:'انصراف از رویداد'}).click();
-  assert.equal(await dialog.evaluate(el=>el.open),true,'exit retains native dialog');
-  await page.waitForFunction(()=>!document.querySelector('dialog').open);
+  await page.waitForFunction(()=>!document.querySelector('dialog').open&&window.__cycleExitEvidence.events.some(event=>event.kind==='close'));
+  const exit=await page.evaluate(()=>{
+   const {duration,delay,events,cleanup}=window.__cycleExitEvidence;cleanup();delete window.__cycleExitEvidence;
+   return {duration,delay,events};
+  });
+  const gesture=exit.events.find(event=>event.kind==='cancel-click');
+  const closing=exit.events.find(event=>event.kind==='closing');
+  const liveTransition=exit.events.find(event=>['transitionrun','transitionstart'].includes(event.kind)&&event.trusted&&event.open&&event.fixed&&event.motion==='closed');
+  const removed=exit.events.find(event=>event.kind==='open-removed');
+  const closed=exit.events.find(event=>event.kind==='close');
+  assert.ok(gesture?.trusted&&gesture.open&&gesture.fixed&&gesture.motion==='open','actual Cancel starts from the retained native top layer');
+  assert.ok(exit.duration>0&&closing?.open&&closing.fixed&&(!!liveTransition||closing.animating),'exit retains native dialog and scroll lock during a real opacity transition: '+JSON.stringify(exit));
+  const completed=exit.events.find((event,index)=>event.kind==='transitionend'&&event.trusted&&event.open&&event.fixed&&event.motion==='closed'&&event.elapsed*1000>=exit.duration-1&&event.t<=removed?.t&&exit.events.slice(0,index).some(start=>['transitionrun','transitionstart'].includes(start.kind)&&start.trusted&&start.open&&start.fixed&&start.motion==='closed'&&start.pseudo===event.pseudo));
+  const fallback=exit.events.find(event=>event.kind==='fallback-returned'&&event.closedByCallback);
+  const scheduled=exit.events.find(event=>event.kind==='fallback-scheduled'&&event.id===fallback?.id);
+  const fired=exit.events.find(event=>event.kind==='fallback-fired'&&event.id===fallback?.id);
+  const completeFallback=scheduled?.delay===340&&fired?.open&&fired.fixed&&fired.motion==='closed'&&fired.t>=scheduled.t+scheduled.delay-1&&fallback.t<=removed?.t;
+  assert.ok(removed&&!removed.open&&(!!completed||completeFallback),'native removal requires actual completed opacity transition or the elapsed existing fallback: '+JSON.stringify(exit));
+  assert.ok(closed?.trusted&&!closed.open&&closed.t>=gesture.t,'actual native close event completes the exit');
   assert.equal(await page.evaluate(()=>document.body.style.position),'','scroll lock released');
   if(process.env.BROWSER!=='webkit')assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('fab')),true,'native focus restored');
   await page.emulateMedia({reducedMotion:'reduce'});await page.locator('.fab').click();await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('dialog').open);

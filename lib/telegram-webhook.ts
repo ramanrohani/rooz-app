@@ -1,3 +1,4 @@
+import {telegramOmitted,disabledTelegramResponse} from './staging-integration-mode';
 import {readBody,reply,RequestTooLarge,type MultiEnv} from './multiuser-auth';
 import {processTelegramIncoming,startTelegramCallbackAck,type TelegramIncomingUpdate} from './multiuser-telegram';
 
@@ -11,6 +12,7 @@ const secretMatches=(actual:string|null,expected:string)=>{
 // Telegram retries a non-2xx response. Keep the request open until processing
 // and the D1 completion marker finish, rather than acknowledging a waitUntil task.
 export async function telegramWebhook(req:Request,env:MultiEnv):Promise<Response>{
+ if(telegramOmitted(env))return disabledTelegramResponse();
  if(req.method!=='POST')return reply({error:'Method not allowed'},405);
  if(env.APP_ENV!=='staging'||env.AUTH_MODE!=='multiuser'||!env.DB||!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_WEBHOOK_SECRET)return reply({error:'Unavailable'},503);
  if(new URL(req.url).origin!==env.APP_ORIGIN)return reply({error:'Forbidden'},403);

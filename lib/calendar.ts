@@ -1,5 +1,20 @@
 export type Member={id:string;slot:number;name:string;available_start:string;available_end:string;free_until?:string};
 export type Event={color?:string;id:string;owner_id:string;offline_personal?:boolean;title:string;date:string;end_date?:string;all_day?:boolean;ends_at_midnight?:boolean;end_time_final?:string;start:string;end:string;category:string;notes:string;visibility:string;shared:number;revision:number;repeat_rule?:string;repeat_until?:string;rrule_raw?:string[];recurrence_readonly?:boolean;recurrence_unsupported?:boolean;excluded_occurrence_dates?:string[];is_recurrence_exception?:boolean;recurring_event_id?:string;reminder_minutes?:number;reminders?:{offsets:number[];custom:string};invitation_status?:string;proposed_date?:string;proposed_start?:string;proposed_end?:string;proposal_by?:string;source_date?:string;is_goal_session?:boolean;goal_id?:string;session_source?:string;transparency?:string;external_source?:string;calendar_name?:string;read_only_remote?:boolean;google_sync?:boolean;has_conflict?:boolean};
+// Cursor fields are already visible in a calendar goal session, even when its
+// partner-private IDs/title are intentionally replaced by a busy alias.
+export type GoalCalendarCursor=[date:string,start:string,end:string,owner:string];
+export const goalCalendarPageSize=500;
+export function validGoalCalendarCursor(value:unknown):value is GoalCalendarCursor{
+ if(!Array.isArray(value)||value.length!==4)return false;
+ const [date,start,end,owner]=value;
+ const time=(v:unknown)=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+ return typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&!Number.isNaN(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date
+  &&time(start)&&time(end)&&start<end&&typeof owner==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(owner);
+}
+export function compareGoalCalendarCursor(a:GoalCalendarCursor,b:GoalCalendarCursor){
+ for(let i=0;i<a.length;i++){if(a[i]<b[i])return -1;if(a[i]>b[i])return 1}
+ return 0;
+}
 export const fa=(n:number|string)=>new Intl.NumberFormat('fa-IR',{useGrouping:false}).format(Number(n));
 export const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const parse=(s:string)=>new Date(s+'T12:00:00');

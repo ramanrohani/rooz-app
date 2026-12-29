@@ -32,7 +32,7 @@ export async function publishCampaignBatch(env:MultiEnv,now:number){
  const noticeId="'campaign:'||c.id||':'||u.id";
  await db.batch([
   db.prepare(`INSERT OR IGNORE INTO mu_notices(id,user_id,category,created,expires,in_app,campaign,push_allowed)
-   SELECT ${noticeId},u.id,?,?,c.expires,? AND COALESCE(json_extract(p.settings,'$.inApp'),1),c.id,?
+   SELECT ${noticeId},u.id,?,?,c.expires,?,c.id,?
    ${audienceTables} JOIN ops_campaigns c ON ${exact}
    WHERE u.id IN (SELECT value FROM json_each(?)) AND ${filter.sql}`)
    .bind(campaignCategory(content),now,+normalized.channels.includes('inApp'),+normalized.channels.includes('push'),c.id,c.cursor,c.state,now,ids,...filter.args),

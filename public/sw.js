@@ -2,10 +2,13 @@ const version=new URL(self.location.href).searchParams.get('v');
 const enabled=/^[a-f0-9]{40}$/.test(version);
 const CACHE='rooz-static-v4-'+(enabled?version:'fallback');
 const shell=['/offline-app.html','/offline-app.js','/offline-app.css','/rooz-pickers.css'];
+// Optional public font. A missing font must not prevent the offline shell from installing.
+const font='/fonts/vazirmatn-v33.003.woff2';
 const assets=['/offline.html','/icons/icon-192.png','/icons/icon-512.png',...(enabled?shell:[])];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE);
- await cache.addAll(assets.map(url=>new Request(url,{cache:'reload',credentials:'omit'})));
+ await Promise.all([cache.addAll(assets.map(url=>new Request(url,{cache:'reload',credentials:'omit'}))),
+  enabled?cache.add(new Request(font,{cache:'reload',credentials:'omit'})).catch(()=>{}):Promise.resolve()]);
  await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
@@ -49,7 +52,7 @@ self.addEventListener('fetch',event=>{
   if(/^\/(?:account|auth|login|register|onboarding)(?:\/|$)/.test(url.pathname))return;
   event.respondWith(navigate(request));
  }
- else if(enabled&&shell.includes(url.pathname)&&!url.search){
+ else if(enabled&&(shell.includes(url.pathname)||url.pathname===font)&&!url.search){
   event.respondWith(caches.open(CACHE).then(async cache=>await cache.match(request)||fetch(request)));
  }
 });

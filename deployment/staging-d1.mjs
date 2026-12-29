@@ -1,5 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {assertTelegramUndoReadiness,telegramUndoReadinessQuery} from './staging-telegram-undo.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const cli=fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js',import.meta.url));
@@ -51,6 +52,12 @@ export function assertFeedbackReadiness(row){
 export function readRemoteReadiness(env=process.env){
  const result=JSON.parse(wrangler(['d1','execute',database,'--remote','--config',config,'--command',readinessQuery,'--json'],{env}));
  return result[0]?.success===true?result[0]?.results?.[0]:null;
+}
+
+export function checkRemoteTelegramUndoReadiness(env){
+ const result=JSON.parse(wrangler(['d1','execute',database,'--remote','--config',config,'--command',telegramUndoReadinessQuery,'--json'],{env}));
+ const rows=Array.isArray(result)&&result.length===1&&result[0]?.success===true?result[0].results:null;
+ assertTelegramUndoReadiness(rows);
 }
 
 export function assertMigrationPending(row){

@@ -1,9 +1,11 @@
+import {telegramOmitted} from './staging-integration-mode';
 import {telegramNoticePolicy} from './notifications';
 import {rateLimit,type MultiEnv} from './multiuser-auth';
 import {telegramDate} from './telegram';
 
 type Buttons={inline_keyboard:{text:string;callback_data:string}[][]};
 export async function runGoalReminders(env:MultiEnv,send:(chat:string,text:string,buttons?:Buttons)=>Promise<unknown>,now=Date.now()){
+ if(telegramOmitted(env))return;
  const local=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
  const fields=Object.fromEntries(local.map(p=>[p.type,p.value]));const hour=Number(fields.hour);
  if(hour<8||hour>=22)return 0;

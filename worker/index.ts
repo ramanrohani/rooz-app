@@ -5,7 +5,7 @@ import {insertPersonalDigests} from '../lib/notice-digests';
 import {deviceRequest,runWebPush} from '../lib/web-push';
 import {runNoticeSchedule} from '../lib/notice-schedule';
 import {notificationsRequest} from '../lib/notifications';
-import {analyticsRequest,purgeOperations,refreshAnalytics} from '../lib/admin/analytics';
+import {analyticsRequest,runOperationsRetention,refreshAnalytics} from '../lib/admin/analytics';
 import {featureEnabled} from '../lib/admin/flags';
 import {configured as adminConfigured,type AdminEnv} from '../lib/admin/auth';
 import {readinessSample,recordHealth} from '../lib/admin/health';
@@ -14,7 +14,8 @@ import {refreshPopulation} from '../lib/admin/dashboard';
 import {adminRequest,isAdminPath} from '../lib/admin/routes';
 import {publicPage} from '../lib/public-pages';
 import {needsOnboarding,onboardingRequest} from '../lib/onboarding';
-import {stagingHealth} from '../lib/staging-health';
+import {stagingHealth,canonicalLimitedHealth,canonicalLimitedConfig} from '../lib/staging-health';
+import {disabledGoogleResponse,disabledTelegramResponse,googleOmitted,telegramOmitted,modeJson,stagingIntegrationMode,STAGING_ORIGIN} from '../lib/staging-integration-mode';
 import {monitorStagingJob,recordStagingFailure} from '../lib/staging-monitoring';
 import {authRequest,currentUser,reply,RequestTooLarge,type MultiEnv} from '../lib/multiuser-auth';
 import {localCookie,needsDevice,offlineKey} from '../lib/offline-key';
@@ -25,7 +26,7 @@ import {telegramRequestMulti,runTelegramMulti} from '../lib/multiuser-telegram';
 import {telegramWebhook} from '../lib/telegram-webhook';
 import {googleCalendarRequest,runGoogleCalendarCron,flushConnectionOutbox,type GoogleCalendarEnv} from '../lib/google-calendar';
 import {accountPage,accountScript} from '../lib/multiuser-pages';
-import {accountDataRequest,runAccountDeletionCleanup,runDedicatedAccountDeletionUnit,withDeletionAccessGuard} from '../lib/account-data';
+import {accountDataRequest,runAccountDeletionCleanup,runDedicatedAccountDeletionUnit,withDeletionAccessGuard,testDeletionLedgerAccess,deletionCronRecentlyProved} from '../lib/account-data';
 import {dedicatedDeletionCron,dedicatedDeletionEnabled,deletionHttpBudget,deletionScheduledBudget,withDeletionD1Budget} from '../lib/staging-deletion-budget';
 import {feedbackRequest,runFeedbackRetentionCleanup} from '../lib/feedback';
 import {deletionStatusPage,deletionStatusScript} from '../lib/account-deletion-page';
@@ -37,6 +38,8 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
    const source = env as unknown as GoogleCalendarEnv & AdminEnv;
+   const mode=stagingIntegrationMode(source);
+   if(mode==='invalid'||(mode==='google-deferred'&&!canonicalLimitedConfig(source)))return;
    const dedicated=event.cron===dedicatedDeletionCron;
    const multi=dedicated&&dedicatedDeletionEnabled(source)?withDeletionD1Budget(source,deletionScheduledBudget):source;
    const admin=multi;
@@ -57,7 +60,7 @@ const worker = {
       await insertPersonalDigests(guarded,event.scheduledTime);
       await runWebPush(guarded,event.scheduledTime);
       await publishCampaignBatch(guarded,event.scheduledTime);
-      await sendCampaignTelegram({...guarded,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId)},event.scheduledTime);
+      if(!telegramOmitted(guarded))await sendCampaignTelegram({...guarded,OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId)},event.scheduledTime);
      })().catch(()=>recordStagingFailure('notifications_job_failed')));
     }
     const minute=Math.floor(event.scheduledTime/60000);
@@ -69,13 +72,14 @@ const worker = {
       ctx.waitUntil(refreshPopulation(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'population_refresh_failed'})));
       ctx.waitUntil(refreshAnalytics(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'analytics_refresh_failed'})));
      }
-     ctx.waitUntil(purgeOperations(multi.DB).catch(()=>console.warn({component:'rooz-admin',event:'retention_failed'})));
     }
+    ctx.waitUntil(runOperationsRetention(admin,event.scheduledTime)
+     .catch(()=>console.warn({component:'rooz-admin',event:'retention_failed'})));
     const observe=(service:'telegram_bot'|'google_calendar'|'account_deletion'|'feedback_retention')=>sample?
      (success:boolean,startedAt:number)=>recordHealth(admin,service,success?null:'job_failed',startedAt):undefined;
     const telegram={...withDeletionAccessGuard(multi),OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(multi.DB,chatId)};
-    ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
-    ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
+    if(!telegramOmitted(multi))ctx.waitUntil(monitorStagingJob('telegram',()=>runTelegramMulti(telegram),observe('telegram_bot')));
+    if(!googleOmitted(multi))ctx.waitUntil(monitorStagingJob('google_calendar',()=>runGoogleCalendarCron(multi),observe('google_calendar')));
     if(!dedicatedDeletionEnabled(multi))ctx.waitUntil(monitorStagingJob('account_deletion',()=>runAccountDeletionCleanup(multi),observe('account_deletion')));
     ctx.waitUntil(monitorStagingJob('feedback_retention',()=>runFeedbackRetentionCleanup(multi),observe('feedback_retention')));
    }else{
@@ -87,11 +91,25 @@ const worker = {
     let installLocal=false;
     const source=env as unknown as AdminEnv;
     const pathForLimit=new URL(request.url).pathname;
+    const mode=stagingIntegrationMode(source);
+    if(mode==='invalid'||(mode==='google-deferred'&&new URL(request.url).origin!==STAGING_ORIGIN))return modeJson({status:'blocked',code:'STAGING_INTEGRATION_SCOPE_INVALID'});
+    if(mode==='google-deferred'){
+     if(pathForLimit==='/health/staging-integrations-deferred')return canonicalLimitedHealth(source);
+     if(telegramOmitted(source)&&(pathForLimit==='/api/telegram'||pathForLimit.startsWith('/api/telegram/')))return disabledTelegramResponse();
+     if(pathForLimit.startsWith('/api/google-calendar/')||pathForLimit==='/api/google-calendar')return disabledGoogleResponse(request,source);
+     if(pathForLimit!=='/health'&&!canonicalLimitedConfig(source))return modeJson({status:'blocked',code:'STAGING_NON_GOOGLE_CONFIGURATION_INCOMPLETE'});
+    }else if(pathForLimit==='/health/staging-integrations-deferred')return modeJson({status:'blocked',code:'STAGING_INTEGRATION_MODE_NOT_ENABLED'},404);
     const admin=dedicatedDeletionEnabled(source)&&pathForLimit==='/api/account/delete'?
      withDeletionD1Budget(source,deletionHttpBudget):source;
     if(isAdminPath(new URL(request.url).pathname))return adminRequest(request,admin);
     const guarded=withDeletionAccessGuard(admin);
     const multi=admin.APP_ENV==='staging'?{...guarded,
+     ...(mode==='google-deferred'?{STAGING_AUTH_BOOTSTRAP_GUARD:async(action:string)=>{
+      try{
+       if(['signup-start','signup-resend','signup-verify','signup-complete','register'].includes(action)&&!await deletionCronRecentlyProved(guarded.DB))return false;
+       return await testDeletionLedgerAccess(guarded);
+      }catch{return false}
+     }}:{}),
      OPS_MAIL_RESULT:(ok:boolean,start:number)=>ctx.waitUntil(recordHealth(admin,'email',ok?null:'delivery_failed',start)),
      OPS_TELEGRAM_ALLOWED:(chatId:string)=>telegramChatAllowed(guarded.DB,chatId),
     }:guarded;
@@ -102,6 +120,22 @@ const worker = {
       const maintenance=multi.MAINTENANCE_MODE==='true'||await featureEnabled(admin,'maintenance');
       if(path==='/health')return stagingHealth(maintenance?{...multi,MAINTENANCE_MODE:'true'}:multi);
       if(maintenance)return reply({error:'سرویس موقتاً در حال نگهداری و بازیابی است.',code:'STAGING_MAINTENANCE_MODE'},503,{'Retry-After':'300'});
+      // Worker-first is mandatory for this scoped canonical release. Vinext
+      // assumes hashed client chunks are normally routed by the asset service;
+      // explicitly delegate ONLY the public generated build assets after the
+      // exact host/config/maintenance guards. Never forward dynamic/data/API
+      // paths or non-read methods, and never allow an alternate host bypass.
+      if(mode==='google-deferred'&&(path.startsWith('/_next/static/')||path==='/vinext-client-entry-manifest.json')){
+       if(request.method!=='GET'&&request.method!=='HEAD')return modeJson({code:'METHOD_NOT_ALLOWED'},405);
+       // Generated build names have ASCII segments and file extensions. Do not
+       // pass encoded separators or traversal-like names to the asset router.
+       if(path!=='/vinext-client-entry-manifest.json'&&!/^\/_next\/static\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/.test(path))return modeJson({code:'ASSET_NOT_FOUND'},404);
+       const assets=(env as unknown as {ASSETS?:Fetcher}).ASSETS;
+       if(!assets)return modeJson({code:'STAGING_ASSET_BINDING_MISSING'});
+       const headers=new Headers(request.headers);
+       for(const name of ['Cookie','Authorization','Proxy-Authorization','Cf-Access-Jwt-Assertion'])headers.delete(name);
+       return await assets.fetch(new Request(request.url,{method:request.method,headers}));
+      }
       if(path==='/welcome-preview.js')return new Response('',{status:410});
       if(['/privacy','/terms','/support','/data-deletion'].includes(path))return publicPage(request,multi,path);
       if(path==='/multiuser-account.js')return new Response(accountScript,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
@@ -114,10 +148,10 @@ const worker = {
        if(!await needsOnboarding(multi,user.id)&&new URL(request.url).searchParams.get('revisit')!=='1')return Response.redirect(new URL('/',request.url).href,302);
       }
       if(path==='/login'||path==='/account'){
-       const mode=new URL(request.url).searchParams.get('mode')||'login';
+       const params=new URL(request.url).searchParams,mode=params.get('mode')||'login';
        if(['partner','disconnect'].includes(mode))return Response.redirect(new URL('/?page=settings',request.url).href,302);
        if(mode==='register'&&await currentUser(request.headers.get('cookie')||'',multi))return Response.redirect(new URL('/',request.url).href,302);
-       return accountPage(mode);
+       return accountPage(mode,params.get('lang')==='en'?'en':'fa');
       }
       if(path.startsWith('/api/')){
        if(path==='/api/analytics/preferences'||path==='/api/analytics/activity')
@@ -145,9 +179,10 @@ const worker = {
        if(path==='/api/notifications/devices')return await deviceRequest(request,multi);
        if(path==='/api/notifications')return await notificationsRequest(request,multi);
        if(path==='/api/onboarding')return await onboardingRequest(request,multi);
+       if(path==='/api/partner/invite-preview')return await dataRequest(request,multi);
        if(path==='/api/calendar'){
         const res=await dataRequest(request,multi);
-        if(request.method==='POST'&&res.ok){
+        if(request.method==='POST'&&res.ok&&!googleOmitted(multi)){
          ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>recordStagingFailure('google_outbox_failed')));
         }
         return res;
@@ -155,7 +190,7 @@ const worker = {
        if(path==='/api/cycle')return await cycleRequest(request,multi);
        if(path==='/api/goals'){
         const res=await goalsRequest(request,multi);
-        if(request.method==='POST'&&res.ok){
+        if(request.method==='POST'&&res.ok&&!googleOmitted(multi)){
          ctx.waitUntil((async()=>{const u=await currentUser(request.headers.get('cookie')||'',multi);if(!u)return;const c=await multi.DB.prepare("SELECT id FROM mu_gcal_connections WHERE user_id=? AND status='connected' AND sync_enabled=1").bind(u.id).first<{id:string}>();if(c)await flushConnectionOutbox(multi as GoogleCalendarEnv,c.id,5)})().catch(()=>recordStagingFailure('google_outbox_failed')));
         }
         return res;
@@ -219,4 +254,13 @@ const worker = {
   },
 };
 
+// Keep canonical diagnostic pages non-indexable and unshared; normal mode unchanged.
+const normalFetch=worker.fetch;
+worker.fetch=async function(request,env,ctx){
+ const response=await normalFetch(request,env,ctx);
+ if(stagingIntegrationMode(env as unknown as AdminEnv)==='off')return response;
+ const headers=new Headers(response.headers);
+ headers.set('Cache-Control','private, no-store, max-age=0');headers.set('CDN-Cache-Control','no-store');headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.set('X-Robots-Tag','noindex, nofollow');
+ return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+};
 export default worker;

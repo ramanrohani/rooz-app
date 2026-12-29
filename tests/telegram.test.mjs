@@ -2,7 +2,7 @@ import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';import ts from 'typescript';import assert from 'node:assert/strict';import{readFileSync,writeFileSync,mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{spawnSync}from'node:child_process';
 const dir=mkdtempSync(tmpdir()+'/rooz-telegram-');
 try{
-for(const name of ['calendar','features','internal-auth','telegram']){let s=readFileSync(`lib/${name}.ts`,'utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");writeFileSync(`${dir}/${name}.mjs`,ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText)}
+for(const name of ['calendar','features','internal-auth','staging-integration-mode','telegram']){let s=readFileSync(`lib/${name}.ts`,'utf8').replace(/from '(\.\/[\w-]+)'/g,"from '$1.mjs'");writeFileSync(`${dir}/${name}.mjs`,ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText)}
 const {dueReminders,telegramRequest,runTelegram,nextPartnerEvent}=await import(pathToFileURL(`${dir}/telegram.mjs`).href);
 const now=Date.parse('2026-11-18T18:15:00+03:30');
 const event={id:'a',owner_id:'internal:raman',title:'Private',date:'2026-11-18',start:'18:30',end:'19:00',reminder_minutes:15,repeat_rule:'none',visibility:'busy',shared:0};

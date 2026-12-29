@@ -1,0 +1,9 @@
+# Release-critical controls: combine with branch protection that requires owner review.
+/.github/ @ramanrohani
+/deployment/ @ramanrohani
+/scripts/ @ramanrohani
+/staging-migrations/ @ramanrohani
+/deletion-ledger-migrations/ @ramanrohani
+/package.json @ramanrohani
+/package-lock.json @ramanrohani
+/tests/cicd-* @ramanrohani

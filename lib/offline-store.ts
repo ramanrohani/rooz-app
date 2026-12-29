@@ -106,9 +106,14 @@ function deviceLease(expected:DeviceRead,entry?:Envelope){
   const latest=await readDevice();
   return latest===unreadableDevice?'unknown':latest===expected?'current':'changed';
  };
+ const status=async():Promise<'current'|'changed'|'unknown'>=>{
+  if(revoked)return 'changed';
+  const result=await relation();
+  return revoked?'changed':result;
+ };
  return {
-  readable,
-  current:async()=>!revoked&&(await relation())==='current'&&!revoked,
+  readable,status,
+  current:async()=>await status()==='current',
   async revoke(){
    if(revoked)return false;
    revoked=true;
@@ -139,10 +144,11 @@ export async function captureDevice({retryIndeterminate=false}={}){
 }
 
 async function provision(account:string,secret:string){
- const response=await fetchWithTimeout('/api/offline-key',{method:'POST',cache:'no-store',
-  headers:{'X-Rooz-Account':account,'X-Rooz-Device':secret}},6000);
- if(!response.ok)throw Error('Offline access unavailable');
- const access=await response.json() as Access;
+ const access=await fetchWithTimeout<Access>('/api/offline-key',{method:'POST',cache:'no-store',
+  headers:{'X-Rooz-Account':account,'X-Rooz-Device':secret}},6000,async response=>{
+  if(!response.ok)throw Error('Offline access unavailable');
+  return await response.json() as Access;
+ });
  if(access.account!==account||await device()!==secret)throw Error('Account changed');
  return navigator.locks.request('rooz-storage',async()=>{
   const current=await active(secret);
@@ -167,7 +173,28 @@ export async function connect(account?:string){
  const lease=deviceLease(secret,entry);
  const key=await aes(access.key);
  const id='calendar:'+access.account;
- const valid=async()=>await lease.current()&&sameEnvelope(await storage('active').catch(()=>undefined),entry)&&await lease.current();
+ const check=async():Promise<'current'|'changed'|'unknown'>=>{
+  const deviceStatus=await lease.status();
+  if(deviceStatus!=='current')return deviceStatus;
+  // Distinguish an unavailable native storage read from a confirmed absent
+  // or replaced wrapper. Neither authorizes access.
+  let stored:Envelope|undefined;
+  try{stored=await storage('active')}catch{return 'unknown'}
+  if(!sameEnvelope(stored,entry))return 'changed';
+  return lease.status();
+ };
+ const valid=async()=>await check()==='current';
+ // Only document-level refresh/navigation can recover uncertainty. Reads,
+ // writes, replay and revocation keep their single fail-closed check.
+ // An unresolved native read is not a confirmed device/wrapper replacement.
+ // Expose the third state so the document can stay quarantined without reload.
+ const validateView=async(onUnknown:()=>void):Promise<'current'|'changed'|'unknown'>=>{
+  const first=await check();
+  if(first!=='unknown')return first;
+  onUnknown();
+  await new Promise(resolve=>setTimeout(resolve,75));
+  return check();
+ };
  async function transaction(update?:(state:Vault)=>void,initial?:Data){
   return navigator.locks.request('rooz-storage',async()=>{
    if(!await valid())throw Error('Offline access unavailable');
@@ -189,7 +216,7 @@ export async function connect(account?:string){
    return state;
   });
  }
- return {valid,lease,transaction,account:access.account};
+ return {valid,validateView,lease,transaction,account:access.account};
 }
 export type Connection=NonNullable<Awaited<ReturnType<typeof connect>>>;
 
