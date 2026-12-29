@@ -15,6 +15,44 @@ const userSql="SELECT t.user_id FROM mu_telegram t JOIN mu_users u ON u.id=t.use
 const visibleSql=`SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.kind='events' AND m.user_id=? AND s.active=1 AND (r.owner_id=? OR (s.kind='couple' AND json_extract(r.body,'$.shared')=1 AND json_extract(r.body,'$.visibility')='details')) AND ${telegramEventAllowedSql}`;
 const ownSql=`SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND r.owner_id=? AND r.kind='events' AND m.user_id=? AND s.active=1 AND ${telegramEventAllowedSql}`;
 const taskSql="SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE r.id=? AND m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple'))";
+// Apply the date window before the bounded fetch. Uncertain/unsupported
+// recurrence is retained for completeness checking rather than discarded.
+const availabilityDate="json_extract(r.body,'$.date')";
+const availabilityEnd="json_extract(r.body,'$.end_date')";
+const availabilityRule="COALESCE(json_extract(r.body,'$.repeat_rule'),'none')";
+const availabilityUntil="json_extract(r.body,'$.repeat_until')";
+const malformedDate=(field:string)=>`(date(${field}) IS NULL OR ${field}<>date(${field}))`;
+const optionalMalformedDate=(field:string)=>`(COALESCE(${field},'')<>'' AND ${malformedDate(field)})`;
+const availabilityWindow=`
+ AND COALESCE(json_extract(r.body,'$.invitation_status'),'')<>'declined'
+ AND COALESCE(json_extract(r.body,'$.transparency'),'')<>'transparent'
+ AND (${malformedDate(availabilityDate)} OR (${availabilityDate}<=?
+  AND (json_extract(r.body,'$.recurrence_unsupported')=1
+   OR ${availabilityRule} NOT IN ('','none','daily','daily_except_friday','weekly','monthly')
+   OR (${availabilityRule} IN ('daily','daily_except_friday','weekly','monthly')
+    AND (COALESCE(${availabilityUntil},'')='' OR ${optionalMalformedDate(availabilityUntil)} OR ${availabilityUntil}>=?))
+   OR ${availabilityDate}>=? OR ${availabilityEnd}>=? OR ${optionalMalformedDate(availabilityEnd)})))`;
+const availabilityUnavailable='امکان بررسی کامل زمان‌های آزاد نیست. زمان آزاد را از روی این پاسخ قطعی در نظر نگیر.';
+const calendarDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+function availabilityOccurrences(rows:{id:string;body:string}[],from:string,to:string,limit:number){
+ if(rows.length>limit)return null;
+ try{
+  const records=rows.map(row=>({...JSON.parse(row.body),id:row.id})).filter(e=>e.invitation_status!=='declined'&&e.transparency!=='transparent');
+  if(records.some(e=>!calendarDate(e.date)||e.end_date&&!calendarDate(e.end_date)||e.repeat_until&&!calendarDate(e.repeat_until)||
+    !['','none','daily','daily_except_friday','weekly','monthly','custom_rrule'].includes(e.repeat_rule||'')))return null;
+  // Request a complete expansion and check its completeness status before
+  // counting intervals. No truncated result may be presented as free time.
+  const expanded=expandEvents(records,from,to,true);
+  if(expanded.incompleteRecurrence||expanded.some(e=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.start)||!/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(e.end)||minutes(e.end)<=minutes(e.start)))return null;
+  return expanded;
+ }catch{return null}
+}
+async function verifiedAvailability(env:MultiEnv,scopeQuery:string,scopeArgs:string[],from:string,to:string,limit:number){
+ try{
+  const rows=(await env.DB.prepare(`${scopeQuery} ${availabilityWindow} ORDER BY r.updated DESC LIMIT ?`).bind(...scopeArgs,to,from,from,from,limit+1).all<{id:string;body:string}>()).results;
+  return availabilityOccurrences(rows,from,to,limit);
+ }catch{return null}
+}
 async function taskById(env:MultiEnv,user:string,id:string){return env.DB.prepare(taskSql).bind(id,user,user).first<any>()}
 async function listTasks(env:MultiEnv,user:string,chat:string,send:Send,completed=false,overdue=false,todayOnly=false){
  const day=key(today()),rows=(await env.DB.prepare("SELECT r.* FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id JOIN mu_members m ON m.space_id=s.id WHERE m.user_id=? AND s.active=1 AND ((r.kind='personal_tasks' AND r.owner_id=?) OR (r.kind='tasks' AND s.kind='couple')) ORDER BY r.updated DESC LIMIT 100").bind(user,user).all<any>()).results.filter((r:any)=>{const task=JSON.parse(r.body),remindDay=task.remind_at?new Date(Date.parse(task.remind_at)+12600000).toISOString().slice(0,10):'';return Boolean(task.done)===completed&&(!overdue||task.due&&task.due<day||task.remind_at&&Date.parse(task.remind_at)<Date.now())&&(!todayOnly||task.due===day||remindDay===day)});
@@ -238,8 +276,9 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
  if(!await rateLimit(env,'telegram-assistant:'+user,30,60000)){await say(send,chatId,'کمی بعد دوباره تلاش کن.');return true}
  if(s==='یادآوری‌ها'||s==='تنظیمات'||s==='/settings'){const pref=await db.prepare('SELECT count FROM mu_limits WHERE key=?').bind('telegram-digest:'+user).first<any>();await say(send,chatId,`خلاصهٔ برنامهٔ صبح: ${pref?.count?'روشن':'خاموش'}`,[[{text:'🔔 روشن',callback_data:'m:digest_on'},{text:'🔕 خاموش',callback_data:'m:digest_off'}]]);return true}
  if(/این هفته.*سرم خلوته/.test(s)){
-  const start=today(),from=key(start),to=key(add(start,6));const rows=(await db.prepare(`SELECT r.id,r.body FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE r.owner_id=? AND m.user_id=? AND r.kind='events' AND s.active=1 AND ${telegramEventAllowedSql} ORDER BY r.updated DESC LIMIT 200`).bind(user,user).all<any>()).results;
-  const events=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),from,to).filter((e:any)=>e.invitation_status!=='declined'&&e.transparency!=='transparent');
+  const start=today(),from=key(start),to=key(add(start,6)),limit=200;
+  const events=await verifiedAvailability(env,`SELECT r.id,r.body FROM mu_records r JOIN mu_members m ON m.space_id=r.space_id JOIN mu_spaces s ON s.id=r.space_id WHERE r.owner_id=? AND m.user_id=? AND r.kind='events' AND s.active=1 AND ${telegramEventAllowedSql}`,[user,user],from,to,limit);
+  if(!events){await say(send,chatId,availabilityUnavailable);return true}
   const days=Array.from({length:7},(_,i)=>key(add(start,i))),scores=days.map(day=>({day,busy:events.filter((e:any)=>e.date===day).reduce((sum:number,e:any)=>sum+Math.max(0,Math.min(1440,Number(e.end.slice(0,2))*60+Number(e.end.slice(3)))-Math.max(360,Number(e.start.slice(0,2))*60+Number(e.start.slice(3)))),0)}));
   const min=Math.min(...scores.map(x=>x.busy));await say(send,chatId,`خلوت‌ترین روزهای این هفته: ${scores.filter(x=>x.busy===min).map(x=>x.day).join('، ')}. فقط برنامه‌های حساب خودت بررسی شدند.`);return true;
  }
@@ -247,8 +286,9 @@ export async function telegramAssistantUpdate(env:MultiEnv,update:any,send:Send)
   const couple=await coupleFor(env,user);if(!couple){await say(send,chatId,'برای زمان آزاد مشترک، از تنظیمات روز پارتنر را وصل کن.');return true}
   const candidate=dateOf(s);if(candidate.error||candidate.warnings?.some(w=>w.includes('تاریخ مشخص نشده'))){await say(send,chatId,'روز موردنظر را بگو؛ مثلاً «جمعه وقت آزاد داریم؟».');return true}
   const day=candidate.draft!.date,members=(await db.prepare('SELECT user_id FROM mu_members WHERE space_id=? AND kind=\'couple\' LIMIT 2').bind(couple.space_id).all<any>()).results;if(members.length!==2){await say(send,chatId,'اتصال دونفره فعال نیست.');return true}
-  const rows=(await db.prepare(`SELECT r.body,r.id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id WHERE r.kind='events' AND s.active=1 AND ${telegramEventAllowedSql} AND ((s.kind='solo' AND r.owner_id IN (?,?)) OR (s.kind='couple' AND r.space_id=?)) ORDER BY r.updated DESC LIMIT 250`).bind(members[0].user_id,members[1].user_id,couple.space_id).all<any>()).results;
-  const busy=expandEvents(rows.map((r:any)=>({...JSON.parse(r.body),id:r.id})),day,day).filter((e:any)=>e.invitation_status!=='declined'&&e.transparency!=='transparent');
+  const limit=250;
+  const busy=await verifiedAvailability(env,`SELECT r.body,r.id FROM mu_records r JOIN mu_spaces s ON s.id=r.space_id WHERE r.kind='events' AND s.active=1 AND ${telegramEventAllowedSql} AND ((s.kind='solo' AND r.owner_id IN (?,?)) OR (s.kind='couple' AND r.space_id=?))`,[members[0].user_id,members[1].user_id,couple.space_id],day,day,limit);
+  if(!busy){await say(send,chatId,availabilityUnavailable);return true}
   const slots=freeSlots(members as any,busy as any,day,30).slice(0,6);await say(send,chatId,slots.length?`زمان‌های آزاد مشترک ${day}:\n`+slots.map(([a,b])=>`${String(Math.floor(a/60)).padStart(2,'0')}:${String(a%60).padStart(2,'0')} تا ${String(Math.floor(b/60)).padStart(2,'0')}:${String(b%60).padStart(2,'0')}`).join('\n'):'برای این روز وقت آزاد مشترک پیدا نشد.');return true;
  }
  if(/^(کارهای من|کارهای امروز|کارهای انجام نشده|کارهای انجام‌نشده|کارهای عقب افتاده|کارهای عقب‌افتاده|کارهای تکمیل شده|کارهای تکمیل‌شده)$/.test(s)||/کارهای عقب افتاده/.test(s)){await listTasks(env,user,chatId,send,/تکمیل/.test(s),/عقب افتاده/.test(s),/امروز/.test(s));return true}

@@ -9,7 +9,10 @@ function parseRruleUntil(raw:string){
  const m=raw.trim().match(/^(\d{4})(\d{2})(\d{2})/);
  return m?`${m[1]}-${m[2]}-${m[3]}`:'';
 }
-function expandCustomRrule(e:Event,from:string,to:string,excluded:Set<string>):string[]{
+// A caller must not classify an incompletely expanded recurrence as free time.
+export class RecurrenceExpansionIncomplete extends Error {}
+type RecurrenceWork={remaining:number;incomplete?:true};
+function expandCustomRrule(e:Event,from:string,to:string,excluded:Set<string>,work:RecurrenceWork,requireComplete:boolean):string[]{
  const line=(e.rrule_raw||[]).find(l=>/^RRULE:/i.test(l));
  if(!line)return e.date>=from&&e.date<=to&&!excluded.has(e.date)?[e.date]:[];
  const kv=Object.fromEntries(line.replace(/^RRULE:/i,'').split(';').map(p=>{const eq=p.indexOf('=');return eq>-1?[p.slice(0,eq).toUpperCase(),p.slice(eq+1).toUpperCase()]:[p.toUpperCase(),'']}));
@@ -21,31 +24,73 @@ function expandCustomRrule(e:Event,from:string,to:string,excluded:Set<string>):s
  const byMonthDay=kv.BYMONTHDAY?kv.BYMONTHDAY.split(',').map(Number).filter(Number.isFinite):[];
  const byMonth=kv.BYMONTH?kv.BYMONTH.split(',').map(Number).filter(Number.isFinite):[];
  const start=parse(e.date),startDom=start.getDate(),startMon=start.getMonth()+1,startYear=start.getFullYear(),startDow=start.getDay();
- const maxSpan=Math.min(1462,Math.max(0,Math.round((+parse(last)-+start)/86400000)));
+ const firstOffset=Math.max(0,Math.round((+parse(from)-+start)/86400000));
+ const lastOffset=Math.round((+parse(last)-+start)/86400000);
+ if(!Number.isInteger(firstOffset)||!Number.isInteger(lastOffset)||!Number.isInteger(interval)||!Number.isFinite(interval)||Number.isNaN(maxCount)){
+  if(requireComplete)throw new RecurrenceExpansionIncomplete('Invalid recurrence');
+  return [];
+ }
+ const maxSpan=Math.min(firstOffset+1462,lastOffset);
  const out:string[]=[];let count=0;
  const startWeekBase=+start-startDow*86400000;
- for(let i=0;i<=maxSpan&&count<maxCount;i++){
-  const d=add(start,i),k=key(d),mon=d.getMonth()+1,dom=d.getDate(),dow=d.getDay();
-  if(byMonth.length&&!byMonth.includes(mon))continue;
+ const matches=(i:number)=>{
+  const d=add(start,i),mon=d.getMonth()+1,dom=d.getDate(),dow=d.getDay();
+  if(byMonth.length&&!byMonth.includes(mon))return false;
   let ok=false;
   if(freq==='DAILY')ok=i%interval===0&&(!byDay.length||byDay.some(b=>b.dow===dow));
   else if(freq==='WEEKLY'){const wDiff=Math.round(((+d-dow*86400000)-startWeekBase)/(7*86400000));if(wDiff>=0&&wDiff%interval===0)ok=byDay.length?byDay.some(b=>b.dow===dow):dow===startDow}
   else if(freq==='MONTHLY'){const mDiff=(d.getFullYear()-startYear)*12+(mon-startMon);if(mDiff>=0&&mDiff%interval===0){if(byMonthDay.length)ok=byMonthDay.includes(dom);else if(byDay.length)ok=byDay.some(b=>{if(b.dow!==dow)return false;if(!b.ord)return true;if(b.ord>0)return Math.ceil(dom/7)===b.ord;const dim=new Date(d.getFullYear(),mon,0).getDate();return Math.ceil((dim-dom+1)/7)===Math.abs(b.ord)});else ok=dom===startDom}}
   else if(freq==='YEARLY'){const yDiff=d.getFullYear()-startYear;if(yDiff>=0&&yDiff%interval===0)ok=(byMonth.length?byMonth.includes(mon):mon===startMon)&&(byMonthDay.length?byMonthDay.includes(dom):dom===startDom)}
-  if(!ok)continue;
+  return ok;
+ };
+ // COUNT limits generated occurrences, not those left after exclusions. If it
+ // cannot bind even against the number of elapsed calendar days, skip the prefix.
+ if(maxCount<=lastOffset&&firstOffset>0){
+  if(freq==='DAILY'&&!byMonth.length){
+   // A weekday mask on an interval sequence repeats after at most seven steps.
+   const steps=Math.floor((firstOffset-1)/interval)+1;
+   const block=Math.floor(steps/7),tail=steps%7;
+   for(let j=0;j<7;j++)if(!byDay.length||byDay.some(b=>b.dow===(startDow+(j*interval)%7)%7))count+=block+Number(j<tail);
+  }else{
+   // This shared budget bounds the work across all complex counted histories.
+   // An exhausted prefix is unknown, not an empty (free) calendar.
+   const stride=freq==='DAILY'?interval:1;
+   for(let i=0;i<firstOffset&&count<maxCount;i+=stride){
+    if(--work.remaining<0)throw new RecurrenceExpansionIncomplete('Recurrence counting budget exceeded');
+    if(matches(i))count++;
+   }
+  }
+ }
+ for(let i=firstOffset;i<=maxSpan&&count<maxCount;i++){
+  if(!matches(i))continue;
   count++;
+  const k=key(add(start,i));
   if(k>=from&&k<=last&&!excluded.has(k))out.push(k);
+ }
+ if(maxSpan<lastOffset&&count<maxCount){
+  if(requireComplete)throw new RecurrenceExpansionIncomplete('Recurrence range exceeds visible budget');
+  work.incomplete=true;
  }
  return out;
 }
-export function expandEvents(rows:Event[],from:string,to:string){
- const result:Event[]=[];
+export type EventExpansion=Event[]&{incompleteRecurrence?:true};
+export function expandEvents(rows:Event[],from:string,to:string,requireComplete=false){
+ const result:EventExpansion=[];
+ const work:RecurrenceWork={remaining:100000};
  for(const e of rows){
+  if(e.recurrence_unsupported&&e.date<=to&&e.invitation_status!=='declined'&&e.transparency!=='transparent'){
+   if(requireComplete)throw new RecurrenceExpansionIncomplete('Unsupported recurrence');
+   result.incompleteRecurrence=true;
+  }
   const excluded=new Set(e.excluded_occurrence_dates||[]);
   if(!e.repeat_rule||e.repeat_rule==='none'){
    if(e.end_date&&e.end_date>e.date){
     if(e.end_date<from||e.date>to)continue;
     const first=parse(e.date>from?e.date:from),stop=e.end_date<to?e.end_date:to;
+    if(key(add(first,366))<stop){
+     if(requireComplete)throw new RecurrenceExpansionIncomplete('Multi-day range exceeds visible budget');
+     result.incompleteRecurrence=true;
+    }
     for(let i=0;i<=366;i++){
      const d=add(first,i),k=key(d);if(k>stop)break;
      if(excluded.has(k))continue;
@@ -59,13 +104,26 @@ export function expandEvents(rows:Event[],from:string,to:string){
    continue;
   }
   if(e.repeat_rule==='custom_rrule'){
-   for(const k of expandCustomRrule(e,from,to,excluded))result.push({...e,date:k,source_date:e.date});
+   try{for(const k of expandCustomRrule(e,from,to,excluded,work,requireComplete))result.push({...e,date:k,source_date:e.date});if(work.incomplete)result.incompleteRecurrence=true}
+   catch(error){
+    if(requireComplete||!(error instanceof RecurrenceExpansionIncomplete))throw error;
+    // Listing remains useful for other events; omit only the unproven series.
+    result.incompleteRecurrence=true;
+    if(e.date>=from&&e.date<=to&&!excluded.has(e.date))result.push({...e,recurrence_unsupported:true});
+   }
    continue;
   }
   const start=parse(e.date),last=e.repeat_until&&e.repeat_until<to?e.repeat_until:to;
   if(last<from)continue;
-  const maxDays=e.repeat_until?366:Math.min(1462,Math.max(0,Math.round((+parse(last)-+start)/86400000)));
-  const minOffset=Math.max(0,Math.floor((+parse(from)-+start)/86400000)-1);
+  // Bound work by the requested window, not by the age of the original series.
+  // Keep i relative to DTSTART so weekly phase and month-end rules are unchanged.
+  const minOffset=Math.max(0,Math.round((+parse(from)-+start)/86400000));
+  const lastOffset=Math.round((+parse(last)-+start)/86400000);
+  const maxDays=Math.min(minOffset+(e.repeat_until?366:1462),lastOffset);
+  if(maxDays<lastOffset){
+   if(requireComplete)throw new RecurrenceExpansionIncomplete('Recurrence range exceeds visible budget');
+   result.incompleteRecurrence=true;
+  }
   for(let i=minOffset;i<=maxDays;i++){let d=add(start,i),k=key(d);if(k>last)break;if(k<from||excluded.has(k))continue;
    if(e.repeat_rule==='daily'||e.repeat_rule==='daily_except_friday'&&d.getDay()!==5||e.repeat_rule==='weekly'&&i%7===0||e.repeat_rule==='monthly'&&d.getDate()===start.getDate())result.push({...e,date:k,source_date:e.date});
   }
@@ -116,9 +174,13 @@ export function parsePlanner(input:string){
  if(duration<15||duration>720)return{error:'مدت را بین ۱۵ دقیقه و ۱۲ ساعت انتخاب کن.'};
  return{duration,nextWeek:/هفته آینده|هفته بعد/.test(s),evening:/عصر|شب/.test(s)};
 }
-export function suggestedSlots(members:Member[],rows:Event[],duration:number,nextWeek=false,evening=false){
+export function suggestedSlotSnapshot(members:Member[],rows:Event[],duration:number,nextWeek=false,evening=false){
  const base=today(),offset=nextWeek?7-((base.getDay()+1)%7):0,first=add(base,offset),last=add(first,nextWeek?6:6-((base.getDay()+1)%7));
  const events=expandEvents(rows,key(first),key(last)),result:{date:string;range:number[]}[]=[];
+ if(events.incompleteRecurrence)return {complete:false,slots:result};
  for(let d=first;d<=last;d=add(d,1)){for(let [a,b] of freeSlots(members,events,key(d),duration)){if(evening)a=Math.max(a,17*60);if(b-a>=duration)result.push({date:key(d),range:[a,a+duration]})}}
- return result.slice(0,6);
+ return {complete:true,slots:result.slice(0,6)};
+}
+export function suggestedSlots(members:Member[],rows:Event[],duration:number,nextWeek=false,evening=false){
+ return suggestedSlotSnapshot(members,rows,duration,nextWeek,evening).slots;
 }

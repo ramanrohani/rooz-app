@@ -48,8 +48,7 @@ that run checks credentials and schema but does not deploy.
 ## Reproduce the local checks
 
 Use Node.js 22.22.0 (the CI version) on a clean checkout of the revision under review.
-The [shared staging checks](.github/actions/staging-checks/action.yml) list the full
-hosted sequence. For local checks:
+The [reusable CI checks](.github/workflows/checks.yml) run typechecking, lint, unit tests, audit, build, and both browser engines in parallel. The existing `verify` status waits for every required check; CodeQL then runs once in the main verification workflow. The managed-release and exact-SHA eligibility checks remain separate. For local checks:
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund

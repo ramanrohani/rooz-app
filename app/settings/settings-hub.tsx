@@ -468,8 +468,9 @@ export default function SettingsHub(props: SettingsHubProps) {
    if(!connection&&!props.deviceLease){
     // An online-only view needs a fresh authenticated account check. It
     // must not log out B when the visible settings still belong to A.
-    const scope=await fetchWithTimeout('/api/calendar',{credentials:'include',cache:'no-store'});
-    if(!scope.ok||(await scope.json() as {me?:string}).me!==props.account)throw new Error();
+    await fetchWithTimeout('/api/calendar',{credentials:'include',cache:'no-store'},undefined,async scope=>{
+     if(!scope.ok||(await scope.json() as {me?:string}).me!==props.account)throw new Error();
+    });
    }
    if(lease.readable&&!await lease.current())throw new Error();
    const response = await fetch('/api/auth/logout', { method: 'POST' });

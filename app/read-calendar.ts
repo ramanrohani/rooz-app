@@ -13,10 +13,11 @@ const maxGoalPages=100;
 const badGoalPage=()=>new Unavailable('سینک جلسات هدف انجام نشد.');
 
 async function read(url:string,headers?:Record<string,string>){
- const response=await fetchWithTimeout(url,{credentials:'include',cache:'no-store',...(headers?{headers}:{})});
- if(response.status===401||response.status===403)throw new SessionEnded('نشست ورود روی این دستگاه معتبر نیست. دوباره وارد شو. کد خطا: CALENDAR_401');
- if(!response.ok)throw new Unavailable('سینک انجام نشد.');
- return await response.json() as Page;
+ return await fetchWithTimeout<Page>(url,{credentials:'include',cache:'no-store',...(headers?{headers}:{})},undefined,async response=>{
+  if(response.status===401||response.status===403)throw new SessionEnded('نشست ورود روی این دستگاه معتبر نیست. دوباره وارد شو. کد خطا: CALENDAR_401');
+  if(!response.ok)throw new Unavailable('سینک انجام نشد.');
+  return await response.json() as Page;
+ });
 }
 
 function checkScope(data:Page,next:Page){

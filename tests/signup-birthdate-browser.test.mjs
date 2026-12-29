@@ -9,7 +9,7 @@ try{
  server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1'),path=url.pathname;
   let response;
-  if(path==='/account'){if(req.method!=='GET')nativeSubmissions.push(req.method);response=accountPage(url.searchParams.get('mode')||'register');if(url.searchParams.get('fixtureLocale')==='en')response=new Response((await response.text()).replace('<html lang="fa" dir="rtl">','<html lang="en" dir="ltr">'),{headers:response.headers})}
+  if(path==='/account'){if(req.method!=='GET')nativeSubmissions.push(req.method);response=accountPage(url.searchParams.get('mode')||'register',url.searchParams.get('lang')==='en'?'en':'fa')}
   else if(path==='/multiuser-account.js')response=new Response(accountScript,{headers:{'Content-Type':'text/javascript'}});
   else if(path.startsWith('/api/auth/signup-')){
    let body='';for await(const chunk of req)body+=chunk;
@@ -186,7 +186,7 @@ try{
   console.log('PASS mobile signup width',width);
  }
  const english=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
- const ep=await english.newPage();await ep.goto(origin+'/account?mode=register&fixtureLocale=en');
+ const ep=await english.newPage();await ep.goto(origin+'/account?mode=register&lang=en');
  await ep.waitForFunction(()=>document.querySelector('[data-birth-calendar=gregory]')?.getAttribute('aria-pressed')==='true');
  assert.equal(await ep.locator('#birth-year-label').innerText(),'Year');
  assert.equal(await ep.locator('#birth-month [data-value="1"]').innerText(),'January');

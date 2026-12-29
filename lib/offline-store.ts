@@ -144,10 +144,11 @@ export async function captureDevice({retryIndeterminate=false}={}){
 }
 
 async function provision(account:string,secret:string){
- const response=await fetchWithTimeout('/api/offline-key',{method:'POST',cache:'no-store',
-  headers:{'X-Rooz-Account':account,'X-Rooz-Device':secret}},6000);
- if(!response.ok)throw Error('Offline access unavailable');
- const access=await response.json() as Access;
+ const access=await fetchWithTimeout<Access>('/api/offline-key',{method:'POST',cache:'no-store',
+  headers:{'X-Rooz-Account':account,'X-Rooz-Device':secret}},6000,async response=>{
+  if(!response.ok)throw Error('Offline access unavailable');
+  return await response.json() as Access;
+ });
  if(access.account!==account||await device()!==secret)throw Error('Account changed');
  return navigator.locks.request('rooz-storage',async()=>{
   const current=await active(secret);

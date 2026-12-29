@@ -141,15 +141,15 @@
         },
         {
           "title": "کنترل داده‌ها و اتصال‌ها",
-          "body": "در تنظیمات برنامه می‌توانید اتصال پارتنر، تلگرام، اعلان وب و Google Calendar را مدیریت یا قطع کنید، اشتراک چرخه را خاموش کنید، داده‌های چرخه را پاک کنید، تحلیل اختیاری را خاموش کنید و هنگام قطع اتصال گوگل، رویدادهای واردشده را حذف یا به‌صورت محلی حفظ کنید."
+          "body": "در تنظیمات برنامه می‌توانید اتصال پارتنر و قابلیت‌های فعال تلگرام، اعلان وب و Google Calendar را مدیریت یا قطع کنید، اشتراک چرخه را خاموش کنید، داده‌های چرخه را پاک کنید، تحلیل اختیاری را خاموش کنید و هنگام قطع اتصال گوگل، رویدادهای واردشده را حذف یا به‌صورت محلی حفظ کنید."
         },
         {
           "title": "درخواست حریم خصوصی و دسترسی به داده‌ها",
-          "body": "برای درخواست اصلاح، دسترسی، حذف اطلاعات یا گزارش اشتراک ناخواسته، از راه تماس این صفحه استفاده کنید. برای محافظت از حساب ممکن است تأیید هویت لازم باشد. رمز عبور، کد تأیید یا توکن دسترسی گوگل را در پیام پشتیبانی نفرستید."
+          "body": "برای درخواست اصلاح، دسترسی، حذف اطلاعات یا گزارش اشتراک ناخواسته، از راه‌های فعال اعلام‌شده در بخش تماس این صفحه استفاده کنید. برای محافظت از حساب ممکن است تأیید هویت لازم باشد. رمز عبور، کد تأیید یا توکن دسترسی گوگل را در پیام پشتیبانی نفرستید."
         },
         {
           "title": "نشانی تماس مصوب برای انتشار",
-          "body": "نشانی انتخاب‌شده برای پشتیبانی و درخواست‌های حریم خصوصی support@roozama.ir است. فعال بودن و دریافت پیام این صندوق باید قبل از انتشار تأیید شود. تا آن زمان از راه‌های فعال اعلام‌شده در انتهای صفحه استفاده کنید."
+          "body": "نشانی انتخاب‌شده برای پشتیبانی و درخواست‌های حریم خصوصی support@roozama.ir است. فعال بودن و دریافت پیام این صندوق باید قبل از انتشار تأیید شود. این نشانی فقط پس از تأیید دریافت پیام و اعلام آن به‌عنوان راه تماس فعال در انتهای صفحه قابل استفاده است."
         }
       ],
       "contact": "گزارش مشکل و تماس"
@@ -325,15 +325,15 @@
         },
         {
           "title": "Data and integration controls",
-          "body": "In Settings you can disconnect a partner, Telegram, Web Push or Google Calendar (choosing to delete or keep imported Google events locally), turn off cycle sharing, erase Cycle Tracker data and toggle optional analytics."
+          "body": "In Settings you can disconnect a partner and manage enabled integrations (Telegram, Web Push or Google Calendar, choosing to delete or keep imported Google events locally), turn off cycle sharing, erase Cycle Tracker data and toggle optional analytics."
         },
         {
           "title": "Privacy and data access requests",
-          "body": "Use this page's contact channel to request correction, access or deletion, or report unintended sharing. Identity verification may be needed to protect your account. Do not send passwords, verification codes or Google access tokens to support."
+          "body": "Use an available contact channel listed on this page to request correction, access or deletion, or report unintended sharing. Identity verification may be needed to protect your account. Do not send passwords, verification codes or Google access tokens to support."
         },
         {
           "title": "Approved launch contact",
-          "body": "The selected support and privacy address is support@roozama.ir. Mailbox activation and delivery must be verified before publication. Until then, use the active contact channels listed below."
+          "body": "The selected support and privacy address is support@roozama.ir. Mailbox activation and delivery must be verified before publication. Do not use this address unless delivery has been confirmed and it is listed below as an available contact channel."
         }
       ],
       "contact": "Bug reports and contact"

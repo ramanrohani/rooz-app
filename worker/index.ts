@@ -148,10 +148,10 @@ const worker = {
        if(!await needsOnboarding(multi,user.id)&&new URL(request.url).searchParams.get('revisit')!=='1')return Response.redirect(new URL('/',request.url).href,302);
       }
       if(path==='/login'||path==='/account'){
-       const mode=new URL(request.url).searchParams.get('mode')||'login';
+       const params=new URL(request.url).searchParams,mode=params.get('mode')||'login';
        if(['partner','disconnect'].includes(mode))return Response.redirect(new URL('/?page=settings',request.url).href,302);
        if(mode==='register'&&await currentUser(request.headers.get('cookie')||'',multi))return Response.redirect(new URL('/',request.url).href,302);
-       return accountPage(mode);
+       return accountPage(mode,params.get('lang')==='en'?'en':'fa');
       }
       if(path.startsWith('/api/')){
        if(path==='/api/analytics/preferences'||path==='/api/analytics/activity')

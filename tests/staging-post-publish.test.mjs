@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {publicPage} from '../lib/public-pages.ts';
+import {publicPage} from './helpers/public-pages.mjs';
 import {assertPublishedStagingHealthy} from '../deployment/staging-post-publish.mjs';
 
 const origin='https://therealraman.shop';

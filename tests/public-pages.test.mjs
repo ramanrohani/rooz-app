@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {publicPage} from '../lib/public-pages.ts';
+import {publicPage} from './helpers/public-pages.mjs';
 
 test('staging public pages and language navigation',async()=>{
  for(const path of ['/','/privacy','/terms','/support','/data-deletion']){
