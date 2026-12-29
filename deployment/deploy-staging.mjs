@@ -11,6 +11,9 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const config='deployment/wrangler.staging.json';
 const workflow='ramanrohani/rooz-app/.github/workflows/deploy-cloudflare.yml@refs/heads/feature/multiuser-staging';
 const sha=process.env.GITHUB_SHA;
+if(process.env.ROOZ_PUBLISH_STAGING==='true'&&process.env.ROOZ_CANONICAL_RELEASES==='enabled'){
+ throw Error('Legacy Staging publication is disabled in canonical release mode.');
+}
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
  process.env.GITHUB_WORKFLOW_REF!==workflow||!/^[a-f0-9]{40}$/.test(sha||'')||
  execFileSync('/usr/bin/git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha){
