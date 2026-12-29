@@ -26,23 +26,32 @@ export async function getRecord(target,action,sha){
  const prefix='/repos/'+CONTROL+'/contents/approvals/'+target+'/'+action+'/'+sha+'.json?ref='+branch.commit.sha;
  const rec=await gh(prefix,token);must(rec.type==='file'&&rec.encoding==='base64'&&rec.size>0&&rec.size<65536,'invalid release record');const bytes=Buffer.from(rec.content,'base64');must(bytes.length===rec.size,'invalid record length');return {record:verifySignedRecord(bytes,process.env.RELEASE_APPROVAL_PUBLIC_KEY,target,action,sha),anchor:branch.commit.sha,recordDigest:digest(bytes)};
 }
-export async function gate(target,action,sha,{wait=false,ownerRun=false}={}){
+export function releaseWorkflowFiles(target,action,{canonicalActionlint=false}={}){
+ const files=['ci.yml','migration-smoke.yml','sonarcloud.yml'];
+ if(target==='staging'&&action==='release')files.push('managed-build.yml');
+ if(canonicalActionlint){must(target==='staging'&&action==='release','canonical CI gate applies only to staging release');files.push('actionlint.yml');}
+ return files;
+}
+export function verifyCanonicalActionlintRun(run,sha){
+ must(run.path==='.github/workflows/actionlint.yml'&&run.status==='completed'&&run.conclusion==='success'&&run.head_sha===sha&&run.head_branch===BRANCH&&run.event==='push'&&String(run.head_repository?.id)===REPO_ID,'exact canonical Actionlint push gate failed');
+}
+export async function gate(target,action,sha,{wait=false,ownerRun=false,canonicalActionlint=false}={}){
  verifyContext(process.env,target,action);
  const repo=await ghRepo('');must(repo.full_name===REPO&&String(repo.id)===REPO_ID&&repo.default_branch===BRANCH&&(repo.private===true||(repo.private===false&&process.env.ROOZ_APPROVED_REPOSITORY_VISIBILITY==='public')),'source repo/visibility not approved');
  const b=await ghRepo('/branches/'+esc(BRANCH));must(b.protected===true&&b.commit.sha===sha,'not current protected control SHA');
  const metaToken=process.env.POLICY_READ_TOKEN||process.env.GH_TOKEN;const bp=await ghRepo('/branches/'+esc(BRANCH)+'/protection',metaToken);verifySourceProtection(bp,readFileSync('.github/CODEOWNERS','utf8'));const env=await ghRepo('/environments/'+target,metaToken);const policy=await ghRepo('/environments/'+target+'/deployment-branch-policies?per_page=100',metaToken);
  must(policy.total_count===policy.branch_policies.length,'incomplete branch policy');verifyProtection(env,policy.branch_policies,target);
  if(target==='production'&&ownerRun){const approvals=await ghRepo('/actions/runs/'+process.env.GITHUB_RUN_ID+'/approvals?per_page=100');verifyApproval(approvals,env.id);}
- const files=['ci.yml','migration-smoke.yml','sonarcloud.yml'];if(target==='staging'&&action==='release')files.push('managed-build.yml');
+ const files=releaseWorkflowFiles(target,action,{canonicalActionlint});
  const until=Date.now()+(wait?45*60000:0);for(;;){let pending=false;for(const file of files){
- const search=new URLSearchParams({branch:BRANCH,event:'push',head_sha:sha,per_page:'10'});const res=await ghRepo('/actions/workflows/'+file+'/runs?'+search);const run=res.workflow_runs[0];if(!run||run.status!=='completed'){pending=true;continue;}must(run.conclusion==='success'&&run.head_sha===sha&&run.head_branch===BRANCH&&run.event==='push'&&String(run.head_repository?.id)===REPO_ID,'exact CI gate failed: '+file);
+ const search=new URLSearchParams({branch:BRANCH,event:'push',head_sha:sha,per_page:'10'});const res=await ghRepo('/actions/workflows/'+file+'/runs?'+search);const run=res.workflow_runs[0];if(!run||run.status!=='completed'){pending=true;continue;}must(run.conclusion==='success'&&run.head_sha===sha&&run.head_branch===BRANCH&&run.event==='push'&&String(run.head_repository?.id)===REPO_ID,'exact CI gate failed: '+file);if(file==='actionlint.yml')verifyCanonicalActionlintRun(run,sha);
  }if(!pending)return;if(Date.now()>=until)throw Error('exact-SHA CI not complete');await sleep(20000);}
 }
 // Bind archive ID and tree to a successful protected-branch push. Build once; Vinext BUILD_ID can be random.
 export function verifyBuildProof(r,w,run,artifact){
  must(w.path==='.github/workflows/managed-build.yml'&&run.workflow_id===w.id&&run.path===w.path&&run.id===r.buildRunId&&run.run_attempt===r.buildAttempt&&run.event==='push'&&run.status==='completed'&&run.conclusion==='success'&&run.head_branch===BRANCH&&run.head_sha===r.sourceSha&&String(run.head_repository?.id)===REPO_ID,'untrusted build run');
  const a=artifact;must(a.id===r.artifactId&&a.expired===false&&a.name==='rooz-dist-'+r.buildRunId+'-'+r.buildAttempt&&a.digest==='sha256:'+r.archiveSha256&&a.workflow_run?.id===r.buildRunId&&a.workflow_run.head_sha===r.sourceSha&&a.workflow_run.head_branch===BRANCH&&String(a.workflow_run.repository_id)===REPO_ID&&String(a.workflow_run.head_repository_id)===REPO_ID,'artifact identity mismatch or expired');}
-async function buildProof(r){const [w,run,a]=await Promise.all([ghRepo('/actions/workflows/managed-build.yml'),ghRepo('/actions/runs/'+r.buildRunId),ghRepo('/actions/artifacts/'+r.artifactId)]);verifyBuildProof(r,w,run,a);}
+export async function buildProof(r){const [w,run,a]=await Promise.all([ghRepo('/actions/workflows/managed-build.yml'),ghRepo('/actions/runs/'+r.buildRunId),ghRepo('/actions/artifacts/'+r.artifactId)]);verifyBuildProof(r,w,run,a);}
 export async function inventory(target){
  const t=TARGETS[target],p=account+'/workers/scripts/'+t.name;
  const [worker,domainData,routes,schedules,deployments,versions,builds,subdomain]=await Promise.all([cf(account+'/workers/workers/'+t.id),cf(account+'/workers/domains?per_page=100'),cf('/zones/'+t.zone+'/workers/routes'),cf(p+'/schedules'),cf(p+'/deployments'),cf(p+'/versions?per_page=10'),cf(account+'/builds/workers/'+t.id+'/triggers'),cf(p+'/subdomain')]);
@@ -94,7 +103,7 @@ export async function runRelease(target,action,r,io){
  let healthy=false;for(let i=0;i<6;i++){try{await io.health(target,r);healthy=true;break;}catch{if(i<5)await io.delay();}}
  must(healthy,'code activated but HEALTH FAILED; freeze releases; reviewed CODE-ONLY rollback required');const final=await io.inventory(target);confirm(final);return {deploymentId:id,versionId:version,previousVersion:before.version.id,previousDeployment:before.active.id,health:'verified'};
 }
-async function main(){const [op,target,action]=process.argv.slice(2),sha=process.env.GITHUB_SHA;verifyContext(process.env,target,action);must(process.env.ROOZ_MANAGED_RELEASES==='enabled','release control not enabled');must(cmd('git',['rev-parse','HEAD']).trim()===sha,'controller checkout SHA mismatch');
+async function main(){const [op,target,action]=process.argv.slice(2),sha=process.env.GITHUB_SHA;verifyContext(process.env,target,action);must(process.env.ROOZ_MANAGED_RELEASES==='enabled','release control not enabled');must(target!=='staging'||process.env.ROOZ_CANONICAL_RELEASES!=='enabled','legacy staging writes blocked while canonical release mode is enabled');must(cmd('git',['rev-parse','HEAD']).trim()===sha,'controller checkout SHA mismatch');
  if(op==='policy'){await gate(target,action,sha,{wait:true});return;}
  must(['prepare','apply'].includes(op),'unknown operation');
  await gate(target,action,sha,{ownerRun:op==='apply'});const {record:r,anchor,recordDigest}=await getRecord(target,action,sha);

@@ -8,7 +8,17 @@ on:
         description: Reviewed target and action (production requires owner approval)
         type: choice
         required: true
-        options: [production-release, production-rollback, staging-release, staging-rollback]
+        options: [production-release, production-rollback, staging-release, staging-rollback, canonical-staging-release]
+      canonical_record_mode:
+        description: Canonical Staging record custody only
+        type: choice
+        required: true
+        default: private-repository
+        options: [private-repository, protected-environment-secret]
+      canonical_receipt_digest:
+        description: Exact SHA-256 of the signed environment receipt (secret mode only)
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -19,14 +29,20 @@ concurrency:
 env:
   ROOZ_APPROVED_REPOSITORY_VISIBILITY: ${{ vars.ROOZ_APPROVED_REPOSITORY_VISIBILITY }}
   ROOZ_MANAGED_RELEASES: ${{ vars.ROOZ_MANAGED_RELEASES }}
+  ROOZ_CANONICAL_RELEASES: ${{ vars.ROOZ_CANONICAL_RELEASES }}
 jobs:
   policy:
-    if: github.repository == 'ramanrohani/rooz-app' && github.ref == 'refs/heads/feature/multiuser-staging' && vars.ROOZ_MANAGED_RELEASES == 'enabled'
+    if: >-
+      github.repository == 'ramanrohani/rooz-app' &&
+      github.ref == 'refs/heads/feature/multiuser-staging' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.operation == 'canonical-staging-release' && vars.ROOZ_CANONICAL_RELEASES == 'enabled') ||
+      (inputs.operation != 'canonical-staging-release' && vars.ROOZ_MANAGED_RELEASES == 'enabled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     outputs:
       target: ${{ steps.select.outputs.target }}
       action: ${{ steps.select.outputs.action }}
+      profile: ${{ steps.select.outputs.profile }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with: { persist-credentials: false }
@@ -35,24 +51,44 @@ jobs:
       - id: select
         env:
           OP: ${{ inputs.operation }}
+          RECORD_MODE: ${{ inputs.canonical_record_mode }}
+          EXPECTED_DIGEST: ${{ inputs.canonical_receipt_digest }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then OP=staging-release; fi
           case "$OP" in
-            production-release|production-rollback|staging-release|staging-rollback) ;;
+            canonical-staging-release)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 && "$ROOZ_CANONICAL_RELEASES" == enabled ]]
+              case "$RECORD_MODE" in
+                private-repository) [[ -z "$EXPECTED_DIGEST" ]];;
+                protected-environment-secret) [[ "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]];;
+                *) exit 1;;
+              esac
+              printf 'target=staging\naction=release\nprofile=canonical-deferred\n' >> "$GITHUB_OUTPUT"
+              exit 0;;
+            staging-release|staging-rollback) [[ "$ROOZ_CANONICAL_RELEASES" != enabled ]];;
+            production-release|production-rollback) ;;
             *) exit 1;;
           esac
-          printf 'target=%s\naction=%s\n' "${OP%-*}" "${OP#*-}" >> "$GITHUB_OUTPUT"
+          printf 'target=%s\naction=%s\nprofile=standard\n' "${OP%-*}" "${OP#*-}" >> "$GITHUB_OUTPUT"
       - name: Check protections and exact-SHA CI before requesting environment access
         env:
           GH_TOKEN: ${{ github.token }}
           POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
           TARGET: ${{ steps.select.outputs.target }}
           OPERATION: ${{ steps.select.outputs.action }}
-        run: node deployment/release/control.mjs policy "$TARGET" "$OPERATION"
+          PROFILE: ${{ steps.select.outputs.profile }}
+          CANONICAL_DISPATCH_MODE: ${{ inputs.canonical_record_mode }}
+          EXPECTED_CANONICAL_RECEIPT_DIGEST: ${{ inputs.canonical_receipt_digest }}
+        run: |
+          if [[ "$PROFILE" == canonical-deferred ]]; then
+            node deployment/release/canonical-release-control.mjs policy
+          else
+            node deployment/release/control.mjs policy "$TARGET" "$OPERATION"
+          fi
   prepare-staging:
     needs: policy
-    if: needs.policy.outputs.target == 'staging'
+    if: needs.policy.outputs.target == 'staging' && needs.policy.outputs.profile == 'standard'
     environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -79,6 +115,7 @@ jobs:
         run: node deployment/release/control.mjs prepare staging "$OPERATION"
   apply-staging:
     needs: [policy, prepare-staging]
+    if: needs.policy.outputs.profile == 'standard'
     environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -113,6 +150,79 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with: { name: 'staging-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
+  prepare-canonical:
+    needs: policy
+    if: needs.policy.outputs.target == 'staging' && needs.policy.outputs.profile == 'canonical-deferred'
+    environment: staging-canonical
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source_sha: ${{ steps.prepare.outputs.source_sha }}
+      build_run: ${{ steps.prepare.outputs.build_run }}
+      artifact_id: ${{ steps.prepare.outputs.artifact_id }}
+      anchor: ${{ steps.prepare.outputs.anchor }}
+      digest: ${{ steps.prepare.outputs.record_digest }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          CANONICAL_DISPATCH_MODE: ${{ inputs.canonical_record_mode }}
+          ROOZ_CANONICAL_RECORD_MODE: ${{ vars.ROOZ_CANONICAL_RECORD_MODE }}
+          EXPECTED_CANONICAL_RECEIPT_DIGEST: ${{ inputs.canonical_receipt_digest }}
+          ROOZ_CANONICAL_SIGNED_RECEIPT: ${{ secrets.ROOZ_CANONICAL_SIGNED_RECEIPT }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/canonical-release-control.mjs prepare
+  apply-canonical:
+    needs: [policy, prepare-canonical]
+    if: needs.policy.outputs.profile == 'canonical-deferred'
+    environment: staging-canonical
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22.22.0 }
+      - name: Install locked controller Wrangler; no lifecycle scripts, no credentials
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.prepare-canonical.outputs.artifact_id }}
+          run-id: ${{ needs.prepare-canonical.outputs.build_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rooz-built/dist
+          merge-multiple: true
+      - name: Validate signed artifact, preserve live bindings, deploy and check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_READ_TOKEN: ${{ secrets.ROOZ_POLICY_METADATA_READ }}
+          RECORDS_READ_TOKEN: ${{ secrets.RECORDS_READ_TOKEN }}
+          RELEASE_CONTROL_REPO_ID: ${{ vars.RELEASE_CONTROL_REPO_ID }}
+          RELEASE_CONTROL_BRANCH: ${{ vars.RELEASE_CONTROL_BRANCH }}
+          RELEASE_APPROVAL_PUBLIC_KEY: ${{ vars.RELEASE_APPROVAL_PUBLIC_KEY }}
+          CANONICAL_DISPATCH_MODE: ${{ inputs.canonical_record_mode }}
+          ROOZ_CANONICAL_RECORD_MODE: ${{ vars.ROOZ_CANONICAL_RECORD_MODE }}
+          EXPECTED_CANONICAL_RECEIPT_DIGEST: ${{ inputs.canonical_receipt_digest }}
+          ROOZ_CANONICAL_SIGNED_RECEIPT: ${{ secrets.ROOZ_CANONICAL_SIGNED_RECEIPT }}
+          CF_TOKEN: ${{ secrets.ROOZ_CANONICAL_CF_TOKEN }}
+          CF_READ_TOKEN: ${{ secrets.ROOZ_CANONICAL_CF_READ_TOKEN }}
+          D1_READ_TOKEN: ${{ secrets.ROOZ_CANONICAL_D1_READ_TOKEN }}
+          RECORD_ANCHOR: ${{ needs.prepare-canonical.outputs.anchor }}
+          RECORD_DIGEST: ${{ needs.prepare-canonical.outputs.digest }}
+          OPERATION: ${{ needs.policy.outputs.action }}
+        run: node deployment/release/canonical-release-control.mjs apply
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: { name: 'canonical-staging-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
   apply-production:
     needs: policy
     if: needs.policy.outputs.target == 'production' && github.event_name == 'workflow_dispatch'
@@ -152,8 +262,11 @@ jobs:
         with: { name: 'production-report-${{ github.run_id }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/release-report/report.json', if-no-files-found: ignore, retention-days: 14 }
 
   release-summary:
-    needs: [policy, prepare-staging, apply-staging, apply-production]
-    if: always() && github.repository == 'ramanrohani/rooz-app' && vars.ROOZ_MANAGED_RELEASES == 'enabled'
+    needs: [policy, prepare-staging, apply-staging, prepare-canonical, apply-canonical, apply-production]
+    if: >-
+      always() && github.repository == 'ramanrohani/rooz-app' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.operation == 'canonical-staging-release' && vars.ROOZ_CANONICAL_RELEASES == 'enabled') ||
+      (inputs.operation != 'canonical-staging-release' && vars.ROOZ_MANAGED_RELEASES == 'enabled'))
     permissions:
       contents: none
     runs-on: ubuntu-24.04
@@ -167,10 +280,12 @@ jobs:
           PREP: ${{ needs.prepare-staging.result }}
           STAGE: ${{ needs.apply-staging.result }}
           PROD: ${{ needs.apply-production.result }}
+          CANON_PREP: ${{ needs.prepare-canonical.result }}
+          CANON_APPLY: ${{ needs.apply-canonical.result }}
         run: |
           python3 - <<'PY'
           import json, os
-          data = {k: os.environ.get(k) for k in ('TARGET','OP','POLICY','PREP','STAGE','PROD','GITHUB_SHA')}
+          data = {k: os.environ.get(k) for k in ('TARGET','OP','POLICY','PREP','STAGE','PROD','CANON_PREP','CANON_APPLY','GITHUB_SHA')}
           safe = json.dumps(data, sort_keys=True)
           with open(os.environ['RUNNER_TEMP']+'/release-outcome.json','w') as out: out.write(safe+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out: out.write('### Release gates\n```json\n'+safe+'\n```\n')
