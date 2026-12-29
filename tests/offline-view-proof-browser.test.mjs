@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {test} from 'node:test';
 import {createHash,X509Certificate} from 'node:crypto';
 import {createServer} from 'node:https';
 import {execFileSync} from 'node:child_process';
@@ -10,6 +11,7 @@ import {chromium,webkit} from 'playwright';
 import {database} from './helpers/d1.mjs';
 import {buildOffline} from '../scripts/build-offline.mjs';
 
+test('offline view proof and held requests never reveal revoked identity or stale editor',async()=>{
 const dir=mkdtempSync(tmpdir()+'/rooz-offline-');
 const {sql,db}=database();
 let browser,server;
@@ -508,3 +510,4 @@ try{
  sql.close();
  rmSync(dir,{recursive:true,force:true});
 }
+});

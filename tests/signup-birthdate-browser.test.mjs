@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {test} from 'node:test';
 import {createServer} from 'node:http';
 import {chromium,webkit} from 'playwright';
 import {accountPage,accountScript} from '../lib/multiuser-pages.ts';
 
+test('birthdate signup validates wheel, exact Tehran cutoff, languages and no-script form boundaries',async()=>{
 let browser,server;
 try{
  const completed=[],nativeSubmissions=[];
@@ -221,3 +223,4 @@ try{
  await noJs.close();
  console.log('PASS: touch/keyboard/scroll wheel, neutral/invalid/underage and exact Tehran cutoff, leap Esfand/February, calendar conversion, required explicit gender and canonical synthetic request at 320/375/390/430; Gregorian in English-root fixture');
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve))}
+});

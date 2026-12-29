@@ -127,3 +127,14 @@ test('owner-approved launch decisions are bilingual and remain draft pending enf
   assert.ok((await get('/support')).includes('support@roozama.ir'));
  }
 });
+
+test('support contact keeps established address grammar and rejects oversized or ambiguous addresses',async()=>{
+ const render=async email=>publicPage(new Request('https://therealraman.shop/support?lang=en'),{APP_ENV:'staging',APP_ORIGIN:'https://therealraman.shop',SUPPORT_EMAIL:email},'/support').text();
+ for(const email of ['a@b.c.','a@.b.c','a@b..',' support@example.test ']){
+  assert.ok((await render(email)).includes(`href="mailto:${email.trim()}"`),email);
+ }
+ assert.ok((await render('a&b@example.test')).includes('href="mailto:a&amp;b@example.test"'));
+ for(const email of ['a@.b','a@b.','a@@b.c','a b@c.d','a@b\tc.d','a@'+'b'.repeat(100000)+'.c']){
+  assert.ok(!(await render(email)).includes('mailto:'),'invalid or oversized address must not produce a mailto link');
+ }
+});

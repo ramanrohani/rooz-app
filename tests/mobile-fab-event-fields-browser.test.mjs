@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {test} from 'node:test';
 import {createServer} from 'node:http';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 
+test('mobile FAB and event fields remain usable across widths, themes, directions and glass mode',async()=>{
 const dir=mkdtempSync(tmpdir()+'/rooz-mobile-fab-');
 let server,browser;
 try{
@@ -106,3 +108,4 @@ try{
  if(server)await new Promise(resolve=>server.close(resolve));
  rmSync(dir,{recursive:true,force:true});
 }
+});

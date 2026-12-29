@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {test} from 'node:test';
 import {createHash,X509Certificate,randomBytes} from 'node:crypto';
 import {createServer} from 'node:https';
 import {execFileSync} from 'node:child_process';
@@ -11,6 +12,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {buildOffline} from '../scripts/build-offline.mjs';
 import {importTestBundle} from './helpers/coverage.mjs';
 
+test('D1 cutover and rollback preserve encrypted own data and replay only to the correct account',async()=>{
 const dir=mkdtempSync(tmpdir()+'/rooz-cutover-');
 const old=database(),fresh=database(),records=new DatabaseSync(':memory:'),checkpoint=new DatabaseSync(':memory:');
 let server,browser,origin;
@@ -280,3 +282,4 @@ try{
  server?.closeAllConnections();server?.close();
  old.sql.close();fresh.sql.close();records.close();checkpoint.close();rmSync(dir,{recursive:true,force:true});
 }
+});

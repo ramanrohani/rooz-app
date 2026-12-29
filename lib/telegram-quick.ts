@@ -33,7 +33,12 @@ const comparable=(s:string)=>s.replace(/‌/g,' ');
 const titleEnds=/(?:^|\s)(?:دارم|داریم|دارم میرم|قراره برم)$/u;
 const explicitIntent=/(?:^|[\s،,:])(?:لطفاً\s+|لطفا\s+)?(?:(?:رویداد|قرار|برنامه)\s*[:：]|(?:تو(?:ی)?|در)\s+تقویم\s+(?:بذار|بزار|ثبت کن)|(?:اضافه|ثبت)\s+کن)(?=$|[\s،,:])/gu;
 const conversationalQuestion=/(?:[؟?]|^(?:آیا|چطور|چجوری|میشه|می شه|چرا|کِی|کی|آخه|امیدوارم|فکر کنم|شاید|احتمالا|احتمالاً|اگه|اگر|خبر داری)(?:\s|$)|(?:میشه|می شه|چطوره|چطوری|خوبه|حاضری|میای|می آی|بریم|باهام میای)[.!؟?]*$)/u;
-const cleanEdges=(s:string)=>s.replace(/^[\s،,:؛.]+|[\s،,:؛.!]+$/g,'');
+const cleanEdges=(s:string)=>{
+ let start=0,end=s.length;
+ while(start<end&&/[\s،,:؛.]/u.test(s[start]))start++;
+ while(end>start&&/[\s،,:؛.!]/u.test(s[end-1]))end--;
+ return s.slice(start,end);
+};
 const timeNow=(now:Date)=>minutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now));
 function resolveDay(raw:string,base:Date){
  const day=raw.replace(/^هر\s+/,'').replace(/پس\s*فردا/,'پس فردا');
@@ -52,13 +57,13 @@ const isEvening=(p:string)=>/^(?:بعد\s*از\s*ظهر|عصر|شب)$/.test(p);
 const isMidnight=(p:string)=>/^(?:نیمه\s*شب|بامداد)$/.test(p);
 function clockMinute(part:ClockPart):number|undefined{
  let {hour}=part;const {minute,period:p}=part;
- if(hour<0||hour>23||minute>59)return NaN;
+ if(hour<0||hour>23||minute>59)return Number.NaN;
  if(!p&&hour>=1&&hour<=12)return undefined;
  if(p&&hour<=12){
   if(isEvening(p)&&hour<12)hour+=12;
   else if(hour===12&&(p==='صبح'||p==='شب'||isMidnight(p)))hour=0;
-  else if(p==='ظهر'&&hour!==12)return NaN;
- }else if(p&&((hour<12&&isEvening(p))||(hour>=13&&!isEvening(p))))return NaN;
+  else if(p==='ظهر'&&hour!==12)return Number.NaN;
+ }else if(p&&((hour<12&&isEvening(p))||(hour>=13&&!isEvening(p))))return Number.NaN;
  return hour*60+minute;
 }
 function quickQuestion(p:PendingQuick){
@@ -229,13 +234,18 @@ export const isQuickUndoRequest=(s:string)=>undoIntent.test(s);
 function correctionCommand(input:string):{slot:'date'|'time';value:string}|undefined{
  const s=cleanEdges(normalize(input));
  if(/[؟?]/.test(s))return;
- const date=s.match(/^(?:بندازش(?:\s+(?:برای|به))?|تاریخش|روزش)(?=$|[\s:：])\s*[:：]?\s*(.*)$/u);
- if(date)return{slot:'date',value:cleanEdges(date[1])};
- const time=s.match(/^ساعتش(?=$|[\s:：])\s*[:：]?\s*(.*)$/u);
- if(time)return{slot:'time',value:cleanEdges(time[1])};
- const no=s.match(/^نه[\s،,:؛]+(.+)$/u);
- if(!no)return;
- const v=cleanEdges(no[1]);
+ const valueAfter=(prefix:string)=>{
+  const rest=s.slice(prefix.length).trimStart();
+  return cleanEdges(rest[0]===':'||rest[0]==='：'?rest.slice(1):rest);
+ };
+ // normalize() collapses whitespace, so a bounded prefix match plus a
+ // single tail scan avoids competing repetitions over the same input.
+ const date=s.match(/^(?:بندازش(?: (?:برای|به))?|تاریخش|روزش)(?=$|[ :：])/u);
+ if(date)return{slot:'date',value:valueAfter(date[0])};
+ const time=s.match(/^ساعتش(?=$|[ :：])/u);
+ if(time)return{slot:'time',value:valueAfter(time[0])};
+ if(!/^نه[ ،,:؛]/u.test(s))return;
+ const v=cleanEdges(s.slice(2));
  const day=[...v.matchAll(dateToken)][0];
  if(day?.[0]===v&&!v.startsWith('هر '))return{slot:'date',value:v};
  if(/^ساعت(?=$|\s)/u.test(v)||readTime(v))return{slot:'time',value:v};

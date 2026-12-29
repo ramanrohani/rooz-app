@@ -15,7 +15,9 @@ const deletionGuide={
 
 function supportEmail(env:MultiEnv):string|null{
  const raw=(env as MultiEnv&{SUPPORT_EMAIL?:string}).SUPPORT_EMAIL?.trim()||'';
- return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)&&raw.length<=160?raw:null;
+ if(raw.length>160||/\s/u.test(raw))return null;
+ const at=raw.indexOf('@'),dot=raw.indexOf('.',at+2);
+ return at>0&&at===raw.lastIndexOf('@')&&dot!==-1&&dot<raw.length-1?raw:null;
 }
 
 function contactSentence(lang:Language,email:string|null):string{

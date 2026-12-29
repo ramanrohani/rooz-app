@@ -137,3 +137,18 @@ test('without every optional trigger the save still succeeds but Undo is not off
  await f.msg('لغو ثبت آخر');assert.equal(f.rows().length,1);
  assert.match(f.last().text,/دیگر قابل لغو نیست/);
 });
+
+test('correction prefixes handle long whitespace and delimiter runs without changing the saved draft contract',async t=>{
+ const f=setup(t);
+ await f.msg('فردا ساعت ۱۷ جلسه');
+ const first=JSON.parse(f.latestPreview().body);
+ await f.msg('تاریخش'+' '.repeat(4000)+'： پس‌فردا');
+ const shifted=JSON.parse(f.latestPreview().body);
+ assert.deepEqual(shifted,{...first,date:key(add(today(),2))});
+ await f.msg('ساعتش：'+'،'.repeat(4000)+' ۱۹:۰۰');
+ const changed=JSON.parse(f.latestPreview().body);
+ assert.deepEqual(changed,{...shifted,start:'19:00',end:'20:00'});
+ await f.msg('نه'+'،'.repeat(4000)+' ساعت ۸ شب');
+ assert.deepEqual(JSON.parse(f.latestPreview().body),{...changed,start:'20:00',end:'21:00'});
+ assert.equal(f.rows().length,0,'preview corrections do not save an event');
+});

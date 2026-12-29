@@ -75,7 +75,7 @@ export async function goalsRequest(req:Request,env:MultiEnv){
   const planTo=goals.reduce((max,g)=>g.deadline>max?g.deadline:max,today);
   const windows=[{from:today,to:planTo<horizon?planTo:horizon}];
   const sessionDates=new Set(sessions.filter(s=>s.status==='scheduled'&&s.date>=today).map(s=>s.date));
-  for(const when of [...sessionDates].sort()){
+  for(const when of [...sessionDates].sort((a,b)=>a.localeCompare(b,'en'))){
    const last=windows[windows.length-1];
    if(when<=last.to)continue;
    if(when<=windowEnd(last.from)){last.to=when;continue}

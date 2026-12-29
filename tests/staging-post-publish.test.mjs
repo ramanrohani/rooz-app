@@ -109,5 +109,9 @@ test('published Staging accepts identifiable real landing on a chunk boundary',a
   if(index>=contents.length)return controller.close();
   controller.enqueue(contents.subarray(index,index+137)); index+=137;
  }}));
- await fixture(()=>Response.json(healthy),landing).result;
+ const {checks,delays,result}=fixture(()=>Response.json(healthy),landing);
+ await result;
+ assert.deepEqual(checks.map(check=>check.url),[origin+'/health',origin+'/']);
+ assert.deepEqual(delays,[]);
+ assert.ok(index>137,'The landing response was actually read from multiple chunks');
 });
